@@ -19,7 +19,7 @@ In keys, `secondary` is cmd on macOS and ctrl elsewhere. The [command palette](#
 
 A repository opened for the first time shows its merge conflicts, else its uncommitted changes, else its README or first file. Opened again it shows the tabs it had (see [Panes and tabs](#panes-and-tabs)).
 
-Outside a repository, or with every tab closed, the window shows a welcome page: the pull requests on github.com that wait for your review, the repositories shown lately, and what to do in the one shown. Until a repository was opened it also signs you in to GitHub and has the line that connects an agent.
+Outside a repository, or with every tab closed, the window shows a welcome page: the pull requests on github.com that wait for your review, the repositories shown lately, and what to do in the one shown. Open Pull Request, Issue, or Link... on it takes a link or `OWNER/NAME#N`. Until a repository was opened it also signs you in to GitHub and has the line that connects an agent.
 
 Compare With..., or a click on the revisions over a work tree diff, lists the last commit, the last review, the branches, and the last 50 commits. The diff goes from where the chosen one and `HEAD` meet (their merge base) to the work tree, so a branch shows what you changed since you left it.
 
@@ -43,7 +43,7 @@ The changed files are listed on the left, beside the diff of the selected one. C
 | `alt-f8`, `alt-shift-f8` | the next or previous problem a language server reports in the file |
 | `secondary-f`, then `f3` and `shift-f3` | text in the file, or with All files in the bar in every file of the diff |
 
-Finding ignores case unless you type a capital. [Definitions, references, and the rest](#find-your-way) work in a diff as in a file, in the revision of the row.
+Finding ignores case unless you type a capital. The bar's buttons, or `alt-c`, `alt-w`, and `alt-r` in its box (`cmd-alt-c`, `cmd-alt-w`, `cmd-alt-r` on macOS), have it match the same case, whole words, or a regular expression. [Definitions, references, and the rest](#find-your-way) work in a diff as in a file, in the revision of the row.
 
 ### Choose how it shows
 
@@ -118,7 +118,7 @@ The other places of the name at the cursor are filled in the file. The path over
 1. the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`)
 2. the lines that contain the text, by file, from the shown file and those nearest to it first
 
-Each list stops at 500. Lines are listed for the first 8 files, and Show all lists the rest. Case is ignored unless you type a capital.
+Each list stops at 500. Lines are listed for the first 8 files, and Show all lists the rest. Case is ignored unless you type a capital. From a diff, `escape` goes back to it.
 
 | Keys | Match |
 |------|-------|
@@ -143,6 +143,7 @@ Go > Open in GitHub (`ctrl-shift-b`, `cmd-ctrl-b` on macOS) opens the selected l
 - **Markdown** files show drawn with `secondary-shift-v` (View > Preview Markdown), or as text again. Links to files of the repository open in the tab. The README a repository opens on is drawn.
 - **Images** up to 20 MB are drawn. An SVG file opens as text, and Show Image draws it.
 - **Long lines** are wrapped, except in a file over 5,000 lines or 1 MiB. `alt-z` (`cmd-alt-z` on macOS) turns that on or off for the file, and `wrap_lines` in the settings for all.
+- **Hidden characters**, which are not drawn or reorder the code around them ("Trojan Source"), show as a filled box in diffs and conflicts. A file that has some says so in a bar over it, with a button that goes to the next one.
 - **A file that is not text** says so, with buttons to open it on GitHub or show it in the file tree.
 - **The status bar** has the cursor's position (click it to go to a line), the language, its server, and the line ending.
 
@@ -163,15 +164,26 @@ Files of the work tree can be edited. Other revisions are read-only.
 | `alt-up`, `alt-down` | move them |
 | `ctrl-alt-shift-up`, `ctrl-alt-shift-down` (`alt-shift-up`, `alt-shift-down` on macOS) | copy them above or below |
 | `secondary-shift-k` | delete them |
-| `shift-alt-up`, `shift-alt-down`, or alt-click | add a cursor on the line above or below, or where you click; `escape` leaves one |
+| `shift-alt-up`, `shift-alt-down` (`cmd-alt-up`, `cmd-alt-down` on macOS), or alt-click | add a cursor on the line above or below, or where you click; `escape` leaves one |
 
 Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file and writes the others. Undoing it in the shown file takes it back in all of them. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
 
-Tab and `enter` indent as the file does, with tabs or by its number of spaces.
+Tab and `enter` indent as the file does, with tabs or by its number of spaces. Typing `(`, `[`, `{`, or a quote adds the closing one, unless `close_brackets` is `false` in the [settings](settings.md); a closing bracket typed on a line of its own moves to the indentation of the line that opens it.
 
 With nothing selected, cut and copy take the cursor's whole line, and pasting puts it above the cursor's line. Dragging with alt and shift held selects a block of columns, with a cursor on each line. Typing, pasting, and the keys for lines work at every cursor; with as many lines copied as there are cursors, each gets one.
 
-A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. After a crash the unsaved edits of files up to 1 MiB are back once the file is opened, and the status bar says so. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
+A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice.
+
+When a file with unsaved edits changes on disk, a bar over it stays until one of the two gives way:
+
+| Button | Does |
+|--------|------|
+| Merge | puts what changed on disk into your text, still to be saved. When both changed the same lines it does nothing and says so |
+| Compare | shows a diff from the file on disk to your text |
+| Reload | drops your edits, after asking |
+| Keep Mine | saves over the file on disk |
+
+A file deleted while open keeps its text, and saving writes it again. After a crash the unsaved edits of files up to 1 MiB are back once the file is opened, and the status bar says so. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
 
 [Vim mode](vim.md) (`vim = true` in the settings) makes files and diffs take vim's keys.
 
@@ -219,7 +231,7 @@ A highlight marks lines or characters, with a style (focus, info, warning, error
 - **Yours**: `alt-h` highlights the selected lines, or takes that off, and `alt-shift-h` adds a note (`cmd-ctrl-h` and `cmd-ctrl-shift-h` on macOS). They have a dot beside the line number and last between runs. They follow your edits, and are found again by their first line after another program changes the file. Go > Go to Highlight... lists the repository's.
 - **An agent's**: its number is beside the line number. See [Working with an agent](agents.md).
 
-Activity in the side panel lists your highlights, to go to, note, or remove, and under them what you and the agent did: highlights, comments, viewed files, reviews. `alt-]` and `alt-[` (`cmd-alt-]` and `cmd-alt-[` on macOS) step through it. An entry whose tab you closed opens it again.
+Activity in the side panel lists your highlights, to go to, note, or remove, and under them what you and the agent did: highlights, comments, viewed files, reviews, and what became of its questions, tours, patches, and findings, with "not read yet" on a result the agent has not read. `alt-]` and `alt-[` (`cmd-alt-]` and `cmd-alt-[` on macOS) step through it. An entry whose tab you closed opens it again.
 
 ## Review snapshots
 
@@ -243,9 +255,11 @@ A window is split into panes, and each pane holds tabs.
 | New window | `secondary-shift-n` |
 | Hide or show the file tree, the side panel | `secondary-b`, `secondary-alt-b` |
 
-Splitting moves the shown tab to the new pane. A file that is the pane's only tab shows in both, to read two places of it.
+Splitting moves the shown tab to the new pane. A file that is the pane's only tab shows in both, to read two places of it. Closing a pane goes to the one used before it.
 
-Drag a tab onto another to put it before that one, onto a pane to put it last, or onto the right or bottom quarter of a pane to split it. The right-click menu of a tab closes others, and copies its path, or the link, number, or branch of a pull request.
+The [command palette](#command-palette) also has Split File Right and Split File Down, which show the file in both, Focus Pane Left, Right, Above, and Below, and Show Previous, for what was shown before. [Vim mode](vim.md#tabs-panes-and-commands) has keys for them, and the [settings](settings.md) can give them others.
+
+Drag a tab onto another to put it before that one, onto a pane to put it last, or onto the right or bottom quarter of a pane to split it. `escape` dismisses what the bar at the window's foot says. The right-click menu of a tab closes others, and copies its path, or the link, number, or branch of a pull request.
 
 A repository opened again shows the panes and tabs its window had, when it was opened as a folder (not on a file, and not by an agent). Files open on the line you were at. Unsaved edits and conflict views are not kept. With `restore_tabs = false` in the [settings](settings.md) it opens on the changes instead.
 
@@ -282,4 +296,4 @@ A link opens from a folder that has its repository: one opened lately, or a clon
 
 `secondary-shift-p` (View > Command Palette...) lists every command that can be run in the view, with its menu and its key, and says below the list what the chosen one does. The last five run come first. Type to filter by name (`clos tab`), by menu (`git`), or by a word of what it does (`dark`). The settings are found from here too. In a diff, `?` opens it.
 
-After the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`), a box at the bottom right shows what can follow. [Key bindings](keys.md) lists every default, and the [settings](settings.md#key-bindings) change them.
+After the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`), a box at the bottom right shows what can follow. [Key bindings](keys.md) (Help > Key Bindings) lists every default, and the [settings](settings.md#key-bindings) change them.

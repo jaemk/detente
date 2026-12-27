@@ -61,7 +61,9 @@ Commit the index with a message; amend; sign-off and signing follow git config.
 Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
 alt-m, goes to it, from any view of the repository; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
 and, when it cannot, why. Amend gives the last commit's message to edit when none is written, and says when
-a remote's branch has that commit. The
+a remote's branch has that commit. It is for the commit it was ticked for (`staging::Amended`): when another one is the last,
+as after one made in a terminal, it is off again, says so, and its message goes unless it was edited, and one asked for
+before that was seen is refused. secondary-enter commits from the two boxes too. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
 git or a hook says when it fails shows over the message, which is kept. While it runs the box says so in the
 place of its button, with Cancel, which ends its hooks too. After a hook refused one (`Repo::refused_by_hook`) a box, Skip hooks, is
@@ -96,8 +98,10 @@ front (also of conflicts and of an issue) or the last one's when it is of none. 
 with git's progress and a Cancel in the activity indicator (WORKSP-15), which ends what git started too (a
 pull's `git fetch`, `ssh`, a hook), as ctrl-c does: an interrupt, for a hook to clean up after, then after 5 s
 a request to end, and 2 s later a kill (`git.rs`, `end`). What git or a hook said by then is said after
-"cancelled". A pull that merges or rebases what it fetched is left to finish then
-(`Repo::git_pull`), and one that fails is taken back only when it had begun to. What each did shows in
+"cancelled", and of a push once its commits were sent, that the remote may have them. A pull that merges or rebases what it fetched is left to finish then
+(`Repo::git_pull`), and one that fails is taken back only when it had begun to. None is begun while a merge,
+rebase, or other operation is in progress: its conflicts are shown, or it is named. Git is waited for, not
+what a hook leaves running in the background (`git.rs`, `Printed`). What each did shows in
 the notice bar, a failure until it is dismissed or other git work begins. In the file tree's header, also when it
 lists what changed, the count of commits the branch is ahead of its upstream is a button that pushes, and the
 count behind one that pulls. An up arrow without a count
@@ -126,7 +130,10 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
 - A push that is refused for what the remote has (`Pushed::Refused`) asks to do what it needs: Pull, for
   commits the branch does not have; Push with Force, for those it had before it was amended, rebased, or
   reset; Fetch, for a push with force over commits that were not seen here. When the branch it goes to is not
-  the upstream, Pull makes it that where there is none, and else Fetch reads it, to be merged by its name.
+  the upstream, Pull makes it that where there is none, and else Fetch reads it, to be merged by its name. So
+  it is for a branch that git is not configured to fetch, as in a clone of a single branch
+  (`Repo::fetch_from`), which can not be followed. Where it was pushed is kept then too, for a push with force.
+- An answer does nothing but say so when another branch is checked out by then, or it is pushed elsewhere.
 - Push with Force asks first, naming the branch and the repository, and replaces only what was last seen
   here (`--force-with-lease=NAME:COMMIT`): it is refused when the remote has more. When it has commits the
   branch never had, by its reflog, or commits by others (not the name or address git gives yours) that are gone
@@ -157,7 +164,7 @@ list in the palette (WORKSP-12):
   name typed in SwitchBranch and of a tag's.
 - DeleteBranch lists the local branches that are not checked out. One whose commits are all on
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
-  one with commits of its own it asks, saying how many.
+  one with commits of its own it asks, saying how many, and again when it has more by the answer.
 - A branch checked out in another folder (`git worktree`, as REVIEW-8 makes) is listed with it. Switching
   to it, here or in the commit graph, shows that folder in a window. Deleting it asks once, naming the folder and
   how many commits are lost with it, then removes the folder first (`Repo::remove_folder`), which is kept, as
@@ -169,7 +176,8 @@ BRANCH to Here... moves the branch checked out (`Repo::reset_to`), after a quest
 commits it leaves behind and how many of those no other ref has (`Repo::left_by`). Keep Changes is
 `git reset --soft`: what they changed is staged. Drop Changes, and a move forward, is
 `git reset --keep`, which is refused when it would lose changes that are not committed. Neither is done
-while an operation is in progress.
+while an operation is in progress, nor once another branch is checked out or this one is at another commit than
+when it was asked about.
 
 Tests: `branches.rs` in the core, and `branches.rs` and `graph.rs` in `crates/detente-gui/tests/`.
 
@@ -181,7 +189,7 @@ reorder, pick, reword, squash, fixup, drop.
 Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
 RebaseBranch (Git menu) list the branches that are not checked out, a remote's that is at another commit
 than the local one of its name after that, and a commit's menu in the graph (GITOPS-8) starts any of the
-four with it. Each runs off the UI thread. One that stops for
+four with it, if the branch the graph showed as checked out still is. Each runs off the UI thread. One that stops for
 conflicts opens the conflict view (GITOPS-6). One that fails for another reason, e.g. a
 cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
@@ -198,11 +206,15 @@ the view's status when the operation ended there, says that the stash is kept.
 An operation or a pull that git does not begin, for changes that are not committed (`Started::WouldLose`),
 offers Stash and Merge, Stash and Rebase, Stash and Pull, and so on (`Repo::with_changes_aside`): they are
 stashed, untracked files too, and put back once it is done, those staged staged where that does not
-conflict. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
-says so. An untracked file that is there by then is left as it is, named, and the rest put back: the stash is
-kept for it. So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
+conflict. Nothing is stashed when another branch is checked out by the time that is answered (`Repo::still_on`), or
+when another operation is in progress, which a stash would end. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
+says so. An untracked file whose place is taken by then, by a file or for a folder it was in, is named, and the
+rest put back: the stash is kept for it (`Started::StashKept`). So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
 that can not be written, are put back at once and nothing begins. Quitting, or closing the last window, while
-they are set aside asks first (`busy::steps`, `guard.rs`): Quit When Done, Quit Now, or Cancel.
+they are set aside asks first (`busy::steps`, `guard.rs`): Quit When Done, Quit Now, or Cancel. Quit When Done
+asks about unsaved edits and text only then, and does not quit when the changes are not all back, for that to be
+seen. Once its window is closed, with others open, the one in front says what is left to do. Only the fetch of a
+pull can be cancelled.
 
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
@@ -217,7 +229,7 @@ place of the graph, oldest first. Commits with a merge among them are refused.
   copies it), with each new message in a file of `.git/detente/rebase/`, read by an `exec` after
   the commit's `pick`, which does nothing when that commit was skipped at a conflict. When the pick
   conflicts, Continue (GITOPS-6) shows the message in that file and writes the edited one to it.
-- It is refused when the branch moved since the commits were listed. When it stops for conflicts
+- It is refused when the branch moved since the commits were listed, or another is checked out. When it stops for conflicts
   the conflict view opens. When it fails otherwise, e.g. a hook refuses a message, the branch is as
   it was, and the edited list stays with the error over it. The notice of one that is done says the
   commit the branch was at.
@@ -317,7 +329,8 @@ are searched.
 
 Up and down select a commit; enter, or a click, shows what it changed. Its right-click menu copies
 the hash, compares the commit with the work tree, switches to a branch there, checks the commit out, makes a branch or tag at it or resets the
-branch checked out to it (GITOPS-4), and starts the operations of GITOPS-5.
+branch checked out to it (GITOPS-4), and starts the operations of GITOPS-5. OpenCommitMenu (shift-f10, or the menu key) opens it
+for the commit selected. InteractiveRebase starts from the commit selected in the graph in front.
 
 Tests: `graph.rs` in the core and `crates/detente-gui/tests/graph.rs`, and the acceptance suite's
 `graph`.

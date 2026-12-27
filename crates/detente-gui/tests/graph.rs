@@ -396,6 +396,17 @@ fn a_branch_is_reset_and_tags_made_at_a_commit(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(subject(), "second");
 
+    // Another branch, checked out before the answer, is not moved.
+    choose(vcx, &ws, &graph, "first", reset);
+    git(d, &["switch", "-q", "-c", "other"]);
+    vcx.simulate_prompt_answer("Drop Changes");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert!(said.ends_with("main is not checked out any more"), "{said}");
+    assert_eq!(subject(), "second");
+    git(d, &["switch", "-q", "main"]);
+    git(d, &["branch", "-q", "-D", "other"]);
+
     choose(vcx, &ws, &graph, "first", reset);
     vcx.simulate_prompt_answer("Keep Changes");
     vcx.run_until_parked();
@@ -578,6 +589,44 @@ fn commits_are_edited_and_rebased(cx: &mut TestAppContext) {
     vcx.update(|_, cx| assert!(graph.read(cx).planning.is_none()));
     // The graph shows what was made.
     assert_eq!(subjects(vcx, &graph)[0], "fifth");
+}
+
+#[gpui::test]
+fn a_merge_or_rebase_is_of_the_branch_the_menu_names(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, graph, vcx) = open(cx, d);
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.run_until_parked();
+    let choices: Vec<GitChoice> = vcx.update(|_, cx| {
+        let graph = graph.read(cx);
+        let commit = graph.commits.iter().find(|c| c.subject == "aside");
+        let items = graph.menu(commit.expect("the other branch's")).into_iter();
+        let begins = ["Merge ", "Rebase ", "Cherry-Pick"];
+        let started = (items.flatten())
+            .filter(|(title, _)| begins.iter().any(|begin| title.starts_with(begin)));
+        started
+            .map(|(_, action)| {
+                let choice = action.as_any().downcast_ref::<GitChoice>().unwrap();
+                GitChoice(choice.0.clone(), choice.1.clone())
+            })
+            .collect()
+    });
+    assert_eq!(choices.len(), 3);
+    git(d, &["switch", "-q", "-c", "other"]);
+    let refs = || git(d, &["for-each-ref"]);
+    let before = refs();
+    for GitChoice(choice, repo) in choices {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.notice = None;
+                ws.git_choice(choice, repo, window, cx)
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(notice(vcx, &ws), "main is not checked out any more");
+    }
+    assert_eq!(refs(), before);
 }
 
 #[gpui::test]

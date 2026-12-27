@@ -68,6 +68,7 @@ fn open<'a>(cx: &'a mut TestAppContext, d: &Path) -> (Entity<DiffView>, &'a mut 
         rev: None,
         path: None,
         pane: None,
+        lines: None,
     };
     run(cx, command).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -211,6 +212,86 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(staged(vcx, &diff), [no]);
     assert!(vcx.debug_bounds("nothing-changed").is_none());
+}
+
+#[gpui::test]
+fn a_work_tree_is_read_in_full_only_once_it_is_another(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let (no, all) = (Staged::No, Staged::All);
+    let poll = |vcx: &mut VisualTestContext| {
+        (vcx.executor()).advance_clock(std::time::Duration::from_millis(2001));
+        vcx.run_until_parked();
+    };
+    let checks = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).full_checks);
+    // Settles within a few checks, and none is made after.
+    let settled = |vcx: &mut VisualTestContext, after: &str| {
+        (0..3).for_each(|_| poll(vcx));
+        let before = checks(vcx);
+        (0..3).for_each(|_| poll(vcx));
+        assert_eq!(checks(vcx), before, "{after}");
+    };
+    let rows = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            diff.rows_text(0..diff.diff.rows.len())
+        })
+    };
+    settled(vcx, "opened");
+
+    // The text of the shown file, twice, as the list stays the same.
+    for text in ["again", "twice"] {
+        std::fs::write(d.join("a.rs"), format!("{text}\n")).unwrap();
+        poll(vcx);
+        assert!(rows(vcx).contains(text), "{}", rows(vcx));
+        settled(vcx, text);
+    }
+
+    // The index, by another program.
+    git(d, &["add", "b.rs"]);
+    poll(vcx);
+    assert_eq!(staged(vcx, &diff), [no, all, no]);
+    settled(vcx, "staged elsewhere");
+
+    // A box here, and the file shown.
+    click(vcx, "stage-0");
+    assert_eq!(staged(vcx, &diff), [all, all, no]);
+    settled(vcx, "staged here");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.select(1, window, cx)));
+    vcx.run_until_parked();
+    settled(vcx, "another file shown");
+
+    // The list of files.
+    std::fs::write(d.join("newer.rs"), "n\n").unwrap();
+    poll(vcx);
+    assert_eq!(staged(vcx, &diff), [all, all, no, no]);
+    settled(vcx, "a file is new");
+
+    // The commit.
+    git(d, &["commit", "-qm", "two"]);
+    poll(vcx);
+    assert_eq!(staged(vcx, &diff), [no, no]);
+    settled(vcx, "committed elsewhere");
+
+    // The message git has for the next one.
+    let other = git(d, &["rev-parse", "HEAD~1"]);
+    std::fs::write(d.join(".git/MERGE_MSG"), "Merge x\n").unwrap();
+    std::fs::write(d.join(".git/MERGE_HEAD"), other).unwrap();
+    poll(vcx);
+    let message = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).staging.message.read(cx).value().to_string())
+    };
+    assert_eq!(message(vcx).trim(), "Merge x");
+    settled(vcx, "a merge is prepared");
+
+    // What none of that tells of shows within a minute.
+    let before = checks(vcx);
+    vcx.executor()
+        .advance_clock(detente_gui::looks::SETTLED_FOR);
+    vcx.run_until_parked();
+    poll(vcx);
+    assert_eq!(checks(vcx), before + 1);
 }
 
 #[gpui::test]
@@ -628,6 +709,7 @@ fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
             rev: None,
             path: None,
             pane: None,
+            lines: None,
         };
         if !cx.update(|cx| cx.has_global::<Instance>()) {
             cx.update(detente_gui::init);
@@ -720,6 +802,16 @@ fn the_last_commit_is_undone_with_its_message(cx: &mut TestAppContext) {
         assert_eq!(subjects(), left);
     }
     undone(vcx);
+
+    // Another branch at the same commit keeps it.
+    click(vcx, "commit");
+    git(d, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    git(d, &["switch", "-q", "-c", "other"]);
+    vcx.simulate_prompt_answer("Undo Commit");
+    vcx.run_until_parked();
+    assert_eq!(subjects(), "change\none\n");
 }
 
 #[gpui::test]
@@ -760,12 +852,13 @@ fn the_commit_box_says_that_a_commit_is_being_made(cx: &mut TestAppContext) {
     write(vcx, &diff, "change");
     // As a hook that takes its time.
     let work = vcx.update(|_, cx| {
-        diff.update(cx, |diff, _| diff.staging.working = true);
-        detente_gui::busy::transfer(
-            "Committing...",
-            cx,
-            std::future::pending::<Result<(), String>>(),
-        )
+        let (id, work) =
+            detente_gui::busy::transfer_as("Committing...", cx, std::future::pending::<()>());
+        diff.update(cx, |diff, _| {
+            diff.staging.working = true;
+            diff.staging.committing = Some(id);
+        });
+        work
     });
     for _ in 0..20 {
         vcx.executor()
@@ -912,4 +1005,61 @@ fn commits_are_listed_and_show_what_they_changed(cx: &mut TestAppContext) {
         });
         assert_eq!(shown, [Path::new(path)]);
     }
+}
+
+#[gpui::test]
+fn amend_is_for_the_commit_it_was_ticked_for(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    for (text, message) in [("two\n", "two"), ("three\n", "three")] {
+        std::fs::write(d.join("b.rs"), text).unwrap();
+        git(d, &["add", "b.rs"]);
+        git(d, &["commit", "-qm", message, "--", "b.rs"]);
+    }
+    git(d, &["branch", "side", "HEAD~1"]);
+    let (diff, vcx) = open(cx, d);
+    let of = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let staging = &diff.read(cx).staging;
+            (
+                staging.amend,
+                staging.message.read(cx).value().trim().to_owned(),
+            )
+        })
+    };
+    let tick = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(true, window, cx)));
+        vcx.run_until_parked();
+    };
+    tick(vcx);
+    assert_eq!(of(vcx), (true, "three".into()));
+
+    // Undone, its message is there for a commit of its own.
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    assert_eq!(of(vcx), (false, "three".into()));
+    vcx.dispatch_action(detente_gui::WriteCommit);
+    vcx.run_until_parked();
+    // From the box to tick as well.
+    vcx.simulate_keystrokes("tab secondary-enter");
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "three\ntwo\none\n");
+
+    // Another branch is checked out meanwhile.
+    tick(vcx);
+    git(d, &["checkout", "-q", "side"]);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_work_tree(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(of(vcx), (false, String::new()));
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone().unwrap());
+    assert!(notice.starts_with("Amend is off: "), "{notice}");
+
+    // Not known yet when it is pressed, the commit is refused.
+    tick(vcx);
+    write(vcx, &diff, "mine");
+    git(d, &["checkout", "-q", "main"]);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit(window, cx).unwrap()));
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "three\ntwo\none\n");
+    assert_eq!(of(vcx), (false, "mine".into()));
 }

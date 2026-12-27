@@ -872,6 +872,7 @@ fn an_edit_keeps_a_crlf_file_s_line_breaks(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| {
         let taken = v.take(Path::new("one"), 1, None, Some("r\ns".into()), false, cx);
         assert_eq!(taken, Ok(()));
+        v.credit(Path::new("one"), 1, conflicts::By::default(), None, cx);
     });
     assert_eq!(result(cx), "p\r\nq\r\nkeep\r\nr\r\ns\r\n");
     // Which is still the agent's, to be changed by it.
@@ -1443,12 +1444,12 @@ fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
     cx.simulate_input("needle");
     cx.run_until_parked();
     let place = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, cx| {
+        view.read_with(cx, |v, _| {
             let at = v
                 .find
                 .at
                 .map(|i| (v.find.found[i].region, v.find.found[i].side));
-            (v.find_place(cx), at)
+            (v.find_place(), at)
         })
     };
     assert_eq!(place(cx), ("1 of 3".into(), Some((0, Side::Ours))));
@@ -1483,6 +1484,33 @@ fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_counts_as_a_match_is_chosen_in_conflicts(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, long_file(), None);
+    let place = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.find_place())
+    };
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("line 3");
+    assert_eq!(place(cx), "1 of 11", "line 3 and line 30 to 39");
+    let word = cx.debug_bounds("match-word").expect("the button");
+    cx.simulate_click(word.center(), gpui::Modifiers::none());
+    assert_eq!(place(cx), "1 of 1");
+    let regex = cx.debug_bounds("match-expression").expect("the button");
+    cx.simulate_click(regex.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("line [12]0");
+    assert_eq!(place(cx), "1 of 2");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(place(cx), "2 of 2");
+    cx.simulate_input("(");
+    assert_eq!(place(cx), "not a regular expression: unclosed group");
+    // Finished, it goes on from where it was.
+    cx.simulate_input("|x)");
+    assert_eq!(place(cx), "2 of 2");
+}
+
+#[gpui::test]
 fn vim_s_capital_n_goes_back_through_a_search(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, long_file(), None);
     cx.update(|_, cx| {
@@ -1500,7 +1528,7 @@ fn vim_s_capital_n_goes_back_through_a_search(cx: &mut TestAppContext) {
     cx.simulate_input("needle");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    let place = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.find_place(cx));
+    let place = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.find_place());
     assert_eq!(place(cx), "1 of 3");
     cx.simulate_keystrokes("n n");
     assert_eq!(place(cx), "3 of 3");
@@ -1517,8 +1545,8 @@ fn a_match_in_collapsed_text_is_shown(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-f");
     cx.simulate_input("line 30");
     cx.run_until_parked();
-    view.read_with(cx, |v, cx| {
-        assert_eq!(v.find_place(cx), "1 of 1", "unchanged text counts once");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.find_place(), "1 of 1", "unchanged text counts once");
         assert_eq!(v.find.found[0].line, 30);
     });
     for line in ["Ours-1-7", "Result-1-7", "Theirs-1-7"] {
@@ -2344,6 +2372,7 @@ fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
         take,
         text: None,
         replace: false,
+        note: None,
     };
     let refused = run(cx, resolve(0, Some(Take::Wand))).unwrap_err();
     assert_eq!(
@@ -3150,6 +3179,7 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
         take: Some(take),
         text: None,
         replace: false,
+        note: None,
     };
     let mark = |path: &str| Cmd::MarkResolved {
         repo: d.to_path_buf(),
@@ -3255,6 +3285,7 @@ fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
         take: Some(Take::Ours),
         text: None,
         replace: false,
+        note: None,
     };
     run(cx, resolve).unwrap();
     let mark = || Cmd::MarkResolved {
@@ -3315,6 +3346,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         base: sides[1].into(),
         theirs: sides[2].into(),
         result: result.map(Into::into),
+        note: None,
     };
     let first = ["A b c\n", "a b c\n", "a b C\n"];
     let second = ["x = 2\n", "x = 1\n", "x = 3\n"];
@@ -3352,6 +3384,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         take,
         text: text.map(Into::into),
         replace: false,
+        note: None,
     };
     for (command, refusal) in [
         (
@@ -3512,6 +3545,7 @@ fn a_conflict_an_agent_settles_is_shown(cx: &mut TestAppContext) {
             take: Some(Take::Ours),
             text: None,
             replace: false,
+            note: None,
         },
     );
     assert_eq!(shown(cx), Some(1));
@@ -3532,6 +3566,7 @@ fn agents_leave_the_conflict_a_busy_user_is_at(cx: &mut TestAppContext) {
         take: Some(take),
         text: None,
         replace: false,
+        note: None,
     };
     let mark = || Cmd::MarkResolved {
         repo: d.to_path_buf(),
@@ -3570,28 +3605,345 @@ fn agents_leave_the_conflict_a_busy_user_is_at(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_narrow_view_leaves_the_code_the_room_of_what_settled_a_result(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, session(), None);
+fn a_narrow_view_says_only_what_settled_a_conflict(cx: &mut TestAppContext) {
+    // A region only ours changed, then a conflict.
+    let file = FileResolution::new("f".into(), "a\n-\nb\n", "A\n-\nx\n", "a\n-\ny\n");
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
     view.update(cx, |v, cx| {
-        v.magic_wand();
+        v.set(State::Chosen(Choice::Ours));
         cx.notify();
     });
     let labels = |cx: &mut VisualTestContext, width: f32| {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
         cx.run_until_parked();
-        [
-            "settled-0",
-            "settled-1",
-            "settled-2",
-            "settled-3",
-            "settled-4",
-        ]
-        .into_iter()
-        .filter(|id| cx.debug_bounds(id).is_some())
-        .count()
+        ["settled-0", "settled-2"].map(|id| {
+            let label = cx.debug_bounds(id);
+            label.is_some_and(|label| label.right() <= gpui::px(width))
+        })
     };
-    assert!(labels(cx, 1400.) > 0, "a wide view has them");
-    assert_eq!(labels(cx, 720.), 0, "a narrow one does not");
+    assert_eq!(labels(cx, 1400.), [true, true]);
+    assert_eq!(labels(cx, 720.), [false, true], "the code has the room");
+}
+
+/// Conflict 1 of the merge in `d` ([`wand_then_conflict`]), settled with ours by the agent of
+/// window 1, and the conflict view.
+fn agent_takes_ours(d: &Path, note: Option<&str>, cx: &mut TestAppContext) -> Entity<ConflictView> {
+    use detente_core::command::{Command as Cmd, Target};
+
+    let repo = d.to_path_buf();
+    run(cx, Cmd::GetConflicts { repo: repo.clone() }).unwrap();
+    let resolve = Cmd::ResolveConflict {
+        repo,
+        path: "file".into(),
+        conflict: 1,
+        take: Some(Take::Ours),
+        text: None,
+        replace: false,
+        note: note.map(Into::into),
+    };
+    run_in(cx, Target::Window(1), resolve).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+    cx.update(|cx| conflicts::view_of(&root, cx)).unwrap()
+}
+
+#[gpui::test]
+fn what_an_agent_settled_is_told_from_the_users(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Outcome};
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let d = dir.path();
+    let view = agent_takes_ours(d, Some("Ours has the fix."), cx);
+    let get = Cmd::GetConflicts {
+        repo: d.to_path_buf(),
+    };
+    let Ok(Outcome::Conflicts { files, .. }) = run(cx, get) else {
+        panic!("no conflicts");
+    };
+    let notes = files[0].conflicts.iter().map(|c| c.note.as_deref());
+    assert_eq!(notes.collect::<Vec<_>>(), [None, Some("Ours has the fix.")]);
+
+    let vcx = VisualTestContext::from_window(cx.windows()[0], cx).into_mut();
+    let label = |vcx: &mut VisualTestContext| view.read_with(vcx, |v, _| v.settled_label(0, 2));
+    let marks = ["agent-settled-0", "settled-2", "agent-note-2"];
+    assert_eq!(label(vcx), Some(("agent: ours", "the agent took ours")));
+    for width in [1600., 1000.] {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        for id in marks {
+            let shown = vcx.debug_bounds(id);
+            assert!(
+                shown.is_some_and(|shown| shown.right() <= gpui::px(width)),
+                "{id} at {width}: {shown:?}"
+            );
+        }
+    }
+
+    // The user taking the same makes it theirs.
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.select_region(2);
+            v.set(State::Chosen(Choice::Ours));
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(label(vcx), Some(("ours", "took ours")));
+    assert_eq!(
+        marks.map(|id| vcx.debug_bounds(id).is_some()),
+        [false, true, false]
+    );
+}
+
+#[gpui::test]
+fn an_agent_is_told_what_the_user_made_of_a_conflict_it_settled(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Outcome, Target};
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let view = agent_takes_ours(dir.path(), None, cx);
+    let on = |cx: &mut TestAppContext, command| run_in(cx, Target::Window(1), command).unwrap();
+    let count = |cx: &mut TestAppContext| match on(cx, Cmd::CountMessages) {
+        Outcome::MessageCount { count, .. } => count,
+        other => panic!("{other:?}"),
+    };
+    let messages = |cx: &mut TestAppContext| match on(cx, Cmd::GetMessages) {
+        Outcome::Messages { messages, .. } => {
+            (messages.into_iter().map(|m| m.note)).collect::<Vec<String>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let changed = |now: &str| {
+        format!(
+            "The user changed conflict 1 of file, which you settled with ours: it is now {now}."
+        )
+    };
+    assert_eq!(count(cx), 0, "nothing of its own choice");
+
+    let set = |cx: &mut TestAppContext, choice| {
+        view.update(cx, |v, _| {
+            v.select_region(2);
+            v.set(State::Chosen(choice));
+        });
+    };
+    set(cx, Choice::Theirs);
+    assert_eq!(count(cx), 1);
+    assert_eq!(messages(cx), [changed("theirs")]);
+    assert_eq!((count(cx), messages(cx)), (0, Vec::new()), "told once");
+    // As it is when the agent asks.
+    set(cx, Choice::Base);
+    set(cx, Choice::Custom("x = 9\n".into()));
+    assert_eq!(
+        messages(cx),
+        [changed(
+            "text they wrote (get_conflicts has it, with settled: true)"
+        )]
+    );
+    view.update(cx, |v, _| {
+        v.undo();
+        v.undo();
+        v.undo();
+    });
+    assert_eq!(messages(cx), [changed("ours")], "taken back");
+}
+
+#[gpui::test]
+fn an_agent_is_told_what_became_of_its_conflicts_once_the_view_is_past_them(
+    cx: &mut TestAppContext,
+) {
+    use detente_core::command::{Command as Cmd, OperationStep, Outcome, Target};
+
+    cx.update(detente_gui::init);
+    let messages = |cx: &mut TestAppContext| match run_in(cx, Target::Window(1), Cmd::GetMessages) {
+        Ok(Outcome::Messages { messages, .. }) => {
+            (messages.into_iter().map(|m| m.note)).collect::<Vec<String>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let ended = [
+        "The user changed conflict 1 of file, which you settled with ours: it ended as \
+                  theirs.",
+    ];
+    let dir = wand_then_conflict();
+    let d = dir.path();
+    let users = |cx: &mut TestAppContext| {
+        let view = agent_takes_ours(d, None, cx);
+        view.update(cx, |v, _| {
+            v.select_region(2);
+            v.set(State::Chosen(Choice::Theirs));
+        });
+        view
+    };
+    let _ = users(cx);
+    let step = Cmd::StepOperation {
+        repo: d.to_path_buf(),
+        step: OperationStep::Abort,
+    };
+    run_in(cx, Target::Window(1), step).unwrap();
+    assert_eq!(messages(cx), ended);
+    assert_eq!(messages(cx), [""; 0], "told once");
+
+    // The tab closed.
+    git(d, &["merge", "-q", "topic"]);
+    let view = users(cx).downgrade();
+    let handle = cx.windows()[0];
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    let ws = workspace(vcx);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let id = ws.tabs().find(|t| t.view.conflicts().is_some()).unwrap().id;
+            ws.close_asking(vec![id], window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Discard");
+    vcx.run_until_parked();
+    assert!(view.upgrade().is_none());
+    assert_eq!(messages(cx), ended);
+}
+
+#[gpui::test]
+fn an_agent_without_a_window_is_told_in_the_one_it_opens(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Outcome, Request, Target};
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let repo = dir.path().to_path_buf();
+    // The user has the conflicts open.
+    run(cx, Cmd::GetConflicts { repo: repo.clone() }).unwrap();
+    let send = |cx: &mut TestAppContext, connection, target, command| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("repo".into()),
+            named: false,
+            command,
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                detente_gui::instance::run(Some(connection), request, cx).await
+            })
+        });
+        let result = cx.foreground_executor().block_test(running);
+        cx.run_until_parked();
+        result.unwrap()
+    };
+    let resolve = Cmd::ResolveConflict {
+        repo: repo.clone(),
+        path: "file".into(),
+        conflict: 1,
+        take: Some(Take::Ours),
+        text: None,
+        replace: false,
+        note: None,
+    };
+    let settled = send(cx, 1, Target::New, resolve);
+    assert_eq!(settled.window(), None, "it is in the user's window");
+    let root = Repo::discover(&repo).unwrap().root().to_path_buf();
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    view.update(cx, |v, _| {
+        v.select_region(2);
+        v.set(State::Chosen(Choice::Theirs));
+    });
+
+    // Another session of the same name is not told.
+    let mut told = |connection| {
+        let open = Cmd::Open {
+            repo: repo.clone(),
+            path: "file".into(),
+            rev: Some("HEAD".into()),
+            lines: None,
+            pane: None,
+        };
+        let window = send(cx, connection, Target::New, open).window().unwrap();
+        match send(cx, connection, Target::Window(window), Cmd::GetMessages) {
+            Outcome::Messages { messages, .. } => messages.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!((told(2), told(1)), (0, 1));
+}
+
+#[gpui::test]
+fn a_place_in_a_file_with_conflicts_opens_the_conflict_there(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Finding, Lines, Place, Severity};
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let d = dir.path();
+    let finding = |line| Finding {
+        severity: Severity::High,
+        title: "here".into(),
+        body: String::new(),
+        place: Place {
+            repo: d.to_path_buf(),
+            path: "file".into(),
+            rev: None,
+            lines: Some(Lines {
+                start: line,
+                end: line,
+            }),
+            diff: false,
+            base: None,
+            pull: None,
+        },
+    };
+    let add = Cmd::AddFindings {
+        findings: vec![finding(1), finding(3)],
+    };
+    run(cx, add).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+    let vcx = VisualTestContext::from_window(cx.windows()[0], cx).into_mut();
+    let ws = workspace(vcx);
+    let mut cursor = |id| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.select_finding(id, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = conflicts::view_of(&root, cx).expect("the conflicts are open");
+            assert!(matches!(
+                ws.read(cx).active_view(),
+                Some(View::Conflicts(shown)) if *shown == view
+            ));
+            view.read(cx).cursor
+        })
+    };
+    // By the lines of the result, as `get_conflicts` counts them.
+    assert_eq!(cursor(2), at(0, 2));
+    assert_eq!(cursor(1), at(0, 0));
+
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    let id = cx.update(|cx| {
+        let ws = cx.global::<Instance>().windows[0].workspace.read(cx);
+        ws.shown().unwrap()
+    });
+    let lines = Lines { start: 3, end: 3 };
+    let scroll = Cmd::Scroll {
+        view: id,
+        lines: Some(lines),
+        path: None,
+    };
+    run(cx, scroll).unwrap();
+    assert_eq!(cx.read(|cx| view.read(cx).cursor), at(0, 2));
+    let annotate = Cmd::Annotate {
+        view: id,
+        path: None,
+        lines,
+        note: "why".into(),
+        style: None,
+    };
+    let refused = run(cx, annotate).unwrap_err();
+    assert_eq!(
+        refused,
+        format!(
+            "view {id} shows conflicts, not a file: say why you settled one with the note of \
+             resolve_conflict"
+        )
+    );
 }
 
 #[gpui::test]
@@ -3659,4 +4011,87 @@ fn a_narrow_view_gives_its_columns_some_of_the_files_room(cx: &mut TestAppContex
     let (wide, narrow) = (files(1400.), files(720.));
     assert!(narrow < wide, "{narrow:?} of {wide:?}");
     assert_eq!(files(1400.), wide);
+}
+
+#[gpui::test]
+fn a_place_stays_on_its_conflict_as_those_before_it_are_settled(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Finding, Lines, Outcome, Place, Severity};
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let write = |a: &str, b: &str| {
+        let text = format!("1\n2\n3\na {a}\n5\n6\n7\nb {b}\n9\n");
+        std::fs::write(d.join("file"), text).unwrap();
+        git(d, &["add", "file"]);
+        git(d, &["commit", "-qm", a]);
+    };
+    git(d, &["init", "-q"]);
+    write("base", "base");
+    git(d, &["checkout", "-qb", "topic"]);
+    write("theirs", "theirs");
+    git(d, &["checkout", "-q", "main"]);
+    write("ours", "ours");
+    git(d, &["merge", "-q", "topic"]);
+
+    let repo = d.to_path_buf();
+    let read = run(cx, Cmd::GetConflicts { repo: repo.clone() }).unwrap();
+    let Outcome::Conflicts { files, .. } = read else {
+        panic!("{read:?}");
+    };
+    let lines: Vec<usize> = files[0].conflicts.iter().map(|c| c.line).collect();
+    assert_eq!(lines, [4, 8]);
+    let finding = Finding {
+        severity: Severity::High,
+        title: "here".into(),
+        body: String::new(),
+        place: Place {
+            repo: repo.clone(),
+            path: "file".into(),
+            rev: None,
+            lines: Some(Lines { start: 8, end: 8 }),
+            diff: false,
+            base: None,
+            pull: None,
+        },
+    };
+    let findings = vec![finding];
+    run(cx, Cmd::AddFindings { findings }).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    let at = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        let Ok(Outcome::Findings { findings, .. }) = run(cx, Cmd::ListFindings) else {
+            panic!("no findings");
+        };
+        findings[0].finding.place.lines.unwrap().start
+    };
+    assert_eq!(at(cx), 8);
+    let choose = |cx: &mut TestAppContext, region, choice| {
+        view.update(cx, |v, cx| {
+            v.select_region(region);
+            v.set(State::Chosen(choice));
+            cx.notify();
+        });
+    };
+    choose(cx, 1, Choice::OursThenTheirs);
+    assert_eq!(at(cx), 9);
+    let vcx = VisualTestContext::from_window(cx.windows()[0], cx).into_mut();
+    let ws = workspace(vcx);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.select_finding(1, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let cursor = view.read_with(vcx, |v, _| v.cursor);
+    assert_eq!(cursor, Some(Cursor { file: 0, region: 3 }));
+
+    // Written to disk, which had both conflicts' markers, it is where it was.
+    choose(cx, 3, Choice::Ours);
+    let path = "file".into();
+    run(cx, Cmd::MarkResolved { repo, path }).unwrap();
+    assert_eq!(at(cx), 9);
+    git(d, &["commit", "-qm", "merged"]);
+    let text = std::fs::read_to_string(d.join("file")).unwrap();
+    assert_eq!(text.lines().nth(at(cx) - 1), Some("b ours"));
 }

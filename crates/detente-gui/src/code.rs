@@ -38,10 +38,12 @@ mod changes;
 mod choices;
 pub mod find;
 pub mod history;
+mod invisible;
 mod job_log;
 mod lines;
 mod notes;
 pub(crate) mod occurrences;
+pub(crate) mod on_disk;
 mod place;
 mod preview;
 mod problems;
@@ -50,11 +52,12 @@ pub mod replace;
 pub(crate) mod results;
 pub(crate) mod server;
 mod symbols;
-pub(crate) use place::GoBeside;
 use place::Landing;
 pub use place::Visited;
+pub(crate) use place::{GoBeside, SearchLeft};
 pub use symbols::RunTestAt;
 
+use crate::find_bar::Part;
 use crate::lsp::{Ask, ByName, found_by};
 use crate::peek::Peek;
 use crate::picture::{self, Picture};
@@ -291,7 +294,7 @@ pub(crate) fn block_char(text: &ropey::Rope, at: usize) -> Option<Option<char>> 
 /// Lines of a file marked in a style (WORKSP-4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Highlight {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,
@@ -560,12 +563,14 @@ pub struct CodeView {
     listed: choices::Listed,
     /// What the choices are, shown over them.
     pub choices_title: String,
+    /// What to say when the search is closed, when it was begun from another view.
+    pub(crate) search_from: Option<SearchLeft>,
     /// The name being searched for, while a search runs.
     pub searching: Option<String>,
     /// Which search `searching` and its result belong to: a search that is not the latest
     /// (started, or cancelled, since) is dropped when it finishes.
     pub search_id: u64,
-    picker: FocusHandle,
+    pub(crate) picker: FocusHandle,
     /// Whether the picker is a search everywhere, with its query box.
     pub finding: bool,
     /// Whether the search box filters the shown file's outline (NAVIGA-6) instead.
@@ -617,8 +622,10 @@ pub struct CodeView {
     texts_put: usize,
     /// The last edit made in several files at once, which undoing it here takes back in all.
     together: Option<refactor::Together>,
-    /// Contents on disk that differ from the edited text, already reported.
-    stale: Option<String>,
+    /// What is on disk, once it was seen that the unsaved edits were not made to that.
+    stale: Option<on_disk::Stale>,
+    /// What of the shown file's text hides or reorders its code.
+    hidden: invisible::Hidden,
     /// The shown file's size and modification time when it was last read from disk.
     pub(crate) disk_stamp: Option<(u64, std::time::SystemTime)>,
     /// Whether the shown work tree file was deleted on disk since it was read.
@@ -670,6 +677,9 @@ pub struct CodeView {
     problem_tally: (usize, usize),
     /// What is in view, kept there when the lines wrap anew, and where the view goes.
     kept: place::Kept,
+    /// Whether the editor adds the closing bracket or quote to an opening one, as it does until
+    /// told otherwise.
+    closes_brackets: bool,
     /// Whether the shown file's lines are soft wrapped: by the `wrap_lines` setting and its size
     /// ([`wraps`]), or as
     /// `ToggleWrap` last set it.
@@ -841,7 +851,7 @@ impl CodeView {
                         this.vim_replace_typed(&event.keystroke, cx);
                     }
                     // A macro has the keys typed in the search box too.
-                    this.vim_macro_key(&event.keystroke);
+                    this.vim_macro_key(&event.keystroke, cx);
                     if in_editor
                         && this.vim_refuses(&event.keystroke, &event.context_stack, window, cx)
                     {
@@ -863,7 +873,10 @@ impl CodeView {
                 this.texts_put -= 1;
                 return;
             }
-            this.vim_text_changed();
+            if let Some(stale) = &mut this.stale {
+                stale.edited();
+            }
+            this.vim_text_changed(cx);
             this.lsp_synced = false;
             this.diagnostics_stale = true;
             this.follow_edits(before.as_ref(), cx);
@@ -920,6 +933,7 @@ impl CodeView {
             previews: Vec::new(),
             listed: Default::default(),
             choices_title: String::new(),
+            search_from: None,
             searching: None,
             search_id: 0,
             picker: cx.focus_handle(),
@@ -948,6 +962,7 @@ impl CodeView {
             texts_put: 0,
             together: None,
             stale: None,
+            hidden: Default::default(),
             disk_stamp: None,
             gone: false,
             in_front: std::cell::Cell::new(true),
@@ -975,6 +990,7 @@ impl CodeView {
             problem_tally: (0, 0),
             kept: Default::default(),
             // The editor's default.
+            closes_brackets: true,
             wrapped: true,
             tabs: TabSize::default(),
             scratch: scratch.is_some(),
@@ -1636,15 +1652,10 @@ impl CodeView {
         .detach();
     }
 
-    /// Changes what the search everywhere takes for a match, and searches again.
-    pub(crate) fn match_as(
-        &mut self,
-        change: impl FnOnce(&mut Matching),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Turns a part of what the search everywhere takes for a match on or off, and searches again.
+    pub(crate) fn match_as(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         if self.finds_in_files() {
-            change(&mut self.matching);
+            *part(&mut self.matching) ^= true;
             self.find_run(window, cx);
         }
     }
@@ -1683,6 +1694,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        self.search_from = None;
         let named = self.names_file(ix);
         self.keep_results(Some(ix), cx);
         self.clear_choices();
@@ -1703,6 +1715,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        self.search_from = None;
         self.keep_results(Some(ix), cx);
         self.chosen = ix;
         if self.names_file(ix) {
@@ -1721,6 +1734,9 @@ impl CodeView {
         self.status.clear();
         let editor = self.editor.focus_handle(cx);
         window.focus(&editor, cx);
+        if let Some(left) = self.search_from.take() {
+            cx.emit(left);
+        }
     }
 
     /// Highlights `lines` of the shown file, with `note` drawn below them.
@@ -2113,13 +2129,13 @@ impl CodeView {
         ranges: Vec<std::ops::Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        let color = cx.theme().yellow.opacity(0.35);
+        let color = crate::chrome::tint(cx.theme().yellow, 0.35);
         let next = of.as_ref().and_then(|of| of.next.clone());
         let fills = ranges
             .into_iter()
             .map(|range| {
                 let color = match next.as_ref() == Some(&range) {
-                    true => cx.theme().yellow.opacity(0.75),
+                    true => crate::chrome::tint(cx.theme().yellow, 0.75),
                     false => color,
                 };
                 RangeDecoration::new(range)
@@ -2170,7 +2186,9 @@ impl CodeView {
         // Whole lines are banded across the editor; only some columns are filled.
         *self.decorations.bands.colors.borrow_mut() = drawn
             .iter()
-            .map(|(_, color, _, whole, share)| whole.then(|| color.opacity(0.18 * share)))
+            .map(|(_, color, _, whole, share)| {
+                whole.then(|| crate::chrome::tint(*color, 0.18 * share))
+            })
             .collect();
         let fills = drawn
             .iter()
@@ -2178,7 +2196,7 @@ impl CodeView {
             .map(|(range, color, _, _, share)| {
                 RangeDecoration::new(range.clone())
                     .with_style(RangeDecorationStyle::Fill)
-                    .with_color(color.opacity(0.25 * share))
+                    .with_color(crate::chrome::tint(*color, 0.25 * share))
             })
             .collect();
         let gutter = drawn
@@ -2433,7 +2451,7 @@ impl CodeView {
             Some(disk) if *disk != edits.0 => BACK_TO_CHANGED,
             _ => BACK,
         };
-        self.stale = disk.filter(|disk| *disk != edits.0);
+        self.stale = (disk.filter(|disk| *disk != edits.0)).map(on_disk::Stale::new);
         self.unsaved.insert(path.to_owned(), edits);
         Some(says)
     }
@@ -2457,6 +2475,8 @@ impl CodeView {
         match self.save_shown(overwrite.as_deref(), window, cx) {
             Ok(path) => self.status = format!("saved {}", path.display()),
             Err(SaveError::ChangedOnDisk(disk)) => {
+                let text = String::from_utf8(disk.clone()).ok();
+                self.stale = text.map(on_disk::Stale::new);
                 self.overwrite = Some(disk);
                 self.status = "changed on disk; save again to overwrite it".into();
             }
@@ -2546,6 +2566,7 @@ impl CodeView {
         self.write_file(&path, &saved, &text, overwrite)?;
         crate::lsp::saved(self.repo.root(), &path, &text, false, cx);
         self.overwrite = None;
+        self.stale = None;
         self.gone = false;
         if crate::lsp::running(self.repo.root(), &path, cx).is_some() {
             self.lsp_synced = true;
@@ -2554,6 +2575,7 @@ impl CodeView {
             self.end_lines_with_crlf(&typed, window, cx);
         }
         self.saved = text;
+        self.hidden.now(&self.saved);
         self.settle_bookmarks(cx);
         self.keep_unsaved(cx);
         Ok(path)
@@ -2660,7 +2682,9 @@ impl CodeView {
         // Not read again while its size and time stay, once they have settled.
         let stamp = self.disk_stamp_of(&path);
         let settled = stamp.is_some_and(|(_, at)| at.elapsed().is_ok_and(|age| age > DISK_SETTLED));
-        if settled && stamp == self.disk_stamp {
+        // What is on disk was not shown for the edits' sake, which are undone.
+        let undone = self.stale.is_some() && !self.modified(cx);
+        if settled && stamp == self.disk_stamp && !undone {
             return false;
         }
         self.disk_stamp = stamp;
@@ -2690,9 +2714,9 @@ impl CodeView {
             return false;
         }
         if self.modified(cx) {
-            if self.stale.as_ref() != Some(&disk) {
+            if self.stale.as_ref().is_none_or(|stale| stale.text != disk) {
                 self.status = "changed on disk; your unsaved edits are kept".into();
-                self.stale = Some(disk);
+                self.stale = Some(on_disk::Stale::new(disk));
                 cx.notify();
             }
             return false;
@@ -2731,10 +2755,22 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reload_as(text.clone(), text, window, cx);
+    }
+
+    /// [`Self::reload_text`] of a file that holds `saved`, showing `text` as edits of it.
+    fn reload_as(
+        &mut self,
+        saved: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = self.editor.read(cx).cursor_position();
         let was = self.editor.read(cx).text().clone();
         self.vim_settle(cx);
-        self.saved = text.clone();
+        self.saved = saved;
+        self.hidden.now(&self.saved);
         self.stale = None;
         self.overwrite = None;
         let path = self.location.path.clone();
@@ -2821,12 +2857,16 @@ impl CodeView {
                     }
                     self.unsaved.remove(&to.path);
                     self.overwrite = None;
+                    if back.is_none() {
+                        self.stale = None;
+                    }
                     self.gone = restored && self.missing(&to.path);
                     self.disk_stamp = match self.rev {
                         None if !restored => self.disk_stamp_of(&to.path),
                         _ => None,
                     };
                     self.saved = saved;
+                    self.hidden = invisible::Hidden::of(&self.saved);
                     let language = crate::language_for(&to.path, &shown).unwrap_or("text");
                     self.kind = crate::chrome::FileKind::of(&to.path, &self.saved);
                     // Wrapping stops before the text changes and starts after, so the larger
@@ -3500,6 +3540,11 @@ impl Render for CodeView {
             let tabs = self.tabs;
             (self.editor).update(cx, |editor, cx| editor.set_tab_size(tabs, cx));
         }
+        let closes = crate::settings::settings(cx).close_brackets;
+        if self.closes_brackets != closes {
+            self.closes_brackets = closes;
+            (self.editor).update(cx, |editor, cx| editor.set_auto_close(closes, window, cx));
+        }
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (
             theme.background,
@@ -3666,6 +3711,8 @@ impl Render for CodeView {
             }))
         });
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
+            .children(self.disk_bar(modified, cx))
+            .children(self.hidden_bar(cx))
             .children(self.find_bar(cx))
             .child(
                 div()
@@ -3711,7 +3758,11 @@ impl Render for CodeView {
             .child(
                 crate::chrome::status_bar(cx)
                     .child(div().flex_auto().min_w_0().truncate().child(match mode {
-                        Some(mode) => format!("{mode}  {}", self.status),
+                        Some(mode) => {
+                            let recording = self.vim_recording(cx);
+                            let said = recording.map(|said| said + "  ").unwrap_or_default();
+                            format!("{mode}  {said}{}", self.status)
+                        }
                         None => self.status.clone(),
                     }))
                     .children(self.searching.as_ref().map(|name| {

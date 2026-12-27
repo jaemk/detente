@@ -29,7 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   open with every file in one scroll).
 - The other places of the name at the cursor are filled, in files and in diffs.
 - Setting `tab_width` (4): the columns between the tab stops of code, in files, diffs, and conflicts.
-- `f4` and `shift-f4` (Go > Next Commit, Previous Commit), a click on the revisions over a pull request's
+- `f4` and `shift-f4` (Go > In a Diff > Next Commit, Previous Commit), a click on the revisions over a pull request's
   diff, or the arrows beside the commit shown go through a pull request one commit at a time.
 - The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
   folder.
@@ -47,6 +47,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Resolve over the commit message and `merge` beside the branch in the file tree.
 - `detente config check` exits 1 with what is wrong in the settings file.
 - A click on a severity's count over the findings chooses every finding of it, or none.
+- The result of a tour says which steps you saw (`seen`), names the `finding` of each in a tour of findings, and
+  has status `ended`, rather than `done`, when you ended it before the last step.
+- Activity lists what became of an agent's questions, tours, and patches, with your answers and whether the
+  agent has read them, and the findings added, sent, fixed, and removed. A click leads to the code or the
+  finding.
+- An agent marks a finding as fixed (`update_finding` with `"status": "fixed"` and a `note`). It stays in the
+  list, struck through, and you can tick it again.
 - A patch of several files has All and None over its files.
 - Menus Pull Request and Agent, with what was at the end of a Review menu longer than the window, and
   View > Appearance, with the theme and the fonts.
@@ -144,6 +151,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   folder, a `git worktree`), which opens in a window. Switch Branch goes to the folder of a branch that has
   one, and deleting such a branch removes the folder, once asked.
 - An agent can propose a patch as edits, a text of a file and what it becomes, in place of a diff.
+- An agent can show what a branch changed since it left another (`main...` as the `base` of a diff, a finding,
+  a tour step, or an option), as `/detente review` does.
+- An agent that adds findings gets the command to wait for "Ask the agent to fix" with.
 - Findings an agent adds to a window that is not in front are notified about, as its questions are.
 - `detente config keys` and the key bindings page list the actions without a default key, and
   `detente auth logout` is in the help.
@@ -151,9 +161,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diff or the pull request says, and `!@` those without one. A file's tooltip names its owners.
 - `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
   references, definitions, callers, or lines last listed without the list, saying which of how many it is.
-- Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box. It
-  asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at,
+- Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box.
+  Undoing several one after the other keeps all their messages. It asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at,
   also when they stopped for conflicts.
+- Characters that are not drawn or that reorder the code around them ("Trojan Source") show as a filled box in
+  diffs and conflicts, and a file that has some says so in a bar that leads to them.
+- An agent can open a diff at lines of a file, and `open` and `open_diff` put a `note` on the lines.
+- `highlight` and `annotate` take a `path` without a `view`: the view that shows the file.
 - An agent can highlight and annotate lines of any changed file of a diff (`path`), not only of the one it
   shows, and is told which file it marked. It can move a finding to other lines with `update_finding`.
 - The box for messages to the agent says whether the agent is waiting for them, was told of one, or reads them
@@ -161,6 +175,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `get_messages` lists the questions, tours, and patches of an agent that wait for you, and those you decided
   whose result it has not read, so that an agent that lost its place finds them again.
 - A click on a conflicted file that is not text to merge, as one that one side deleted, shows it.
+- A file with unsaved edits that changed on disk has a bar that stays, with buttons that merge the two, show
+  how they differ, reload the file, or save over it.
+- Agents are told which views have unsaved edits and which files changed on disk since (`open`, `get_layout`,
+  `get_visible`, `get_selection`, `get_status`).
+- What the agent settled in the conflict view says so (`agent: ours`), as does a file of the list with
+  such conflicts. The agent can say why (`note` of `resolve_conflict`), which is under the result.
+- An agent that waits for messages is told when you settle a conflict otherwise than it did, also once the
+  merge is over.
+- Lines an agent names in a file with conflicts, in an option, a tour step, or a finding, open the
+  conflict there.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
 - `ctrl-shift-g` shows the changes since `HEAD` (Show Changes), and `alt-m` goes to the commit message from any
@@ -173,10 +197,29 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the cursor's whole line, which pastes above the line the cursor is in.
 - Find in File and its replace match whole words or a regular expression, whose groups can go in what replaces
   it. `f3` and `shift-f3` go to the next and previous match in a file, with the bar closed too.
+- Find in a diff and in the conflict view match the same case, whole words, or a regular expression as well, by the
+  buttons of the bar or `alt-c`, `alt-w`, and `alt-r` in it (with `cmd` on macOS). A find bar's buttons stay in
+  place as the count changes.
 - Edits of files that were not saved survive a crash. They are back, not saved, when the file is opened again
   or its tab is restored, and the status bar says so, also when the file changed on disk since. They are kept
   outside the repository, readable by you only, for files up to 1 MiB. The notice at the start opens them all, or
   discards them. They are kept when you log out too.
+- Actions, without keys but in vim mode, that focus the pane to the left, right, above, or below, show the file in a
+  new pane as well as in its own (Split File Right and Down), and show what was shown before (Show Previous).
+- Conflicts > Show Conflicts shows the conflicts of the repository, also once their tab was closed. Reopen Closed Tab
+  opens it again too.
+- Setting `close_brackets` (`true`): whether typing an opening bracket or a quote adds the closing one.
+- `escape` dismisses what the bar at the window's foot says when nothing else takes it.
+- `shift-f10` opens the menu of the commit chosen in the commit graph.
+- In vim mode diffs take counts (`12j`, `3]c`), `V` to select rows, `w b 0 ^ $`, `{ }`, `* #`, `ctrl-e ctrl-y`,
+  `zz zt zb`, and `H M L`, and `G` with a count goes to that line of the new version. The commit graph and the page of
+  a rebase take `j k`, `gg G`, `ctrl-d ctrl-u`, and `/`, and the latter `J K` to move a commit.
+- Vim's `gf`, `ZZ`, `ZQ`, and `ctrl-^`, and `ctrl-w` with `h j k l` or an arrow, which goes to the pane on that side and
+  from the leftmost to the file tree.
+- Vim's ex commands `:y`, `:>`, `:<`, `:j`, `:u`, `:red`, `:bn`, `:bp`, `:bd`, and `:s` alone, `:d` and `:y` with a
+  register, and commands cut short (`:wri`, `:vsp`). `\U`, `\L`, `\u`, and `\l` in what replaces a match set its case.
+- The boxes of vim's searches and commands go through what was entered before (`up`, `down`), complete a file (`tab`),
+  and take a register or the word at the cursor (`ctrl-r`, `ctrl-r ctrl-w`).
 
 ### Changed
 
@@ -359,6 +402,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's step, option, or finding with a `base` is of a diff without `diff` set, and one with lines its file does
   not have is refused with how many it has, as is a file opened at a line past its end.
 - An agent's question takes plain strings as options.
+- The ids of an agent's findings, questions, tours, patches, and highlights are counted for the whole app.
+  They began at 1 again in each window, so an id from a window that was closed named something else in the
+  next one.
+- When some of an agent's findings, tour steps, options, or review comments are refused, the error names
+  all of them, each by its number from 1 and its title, and says that nothing was added. It named the first
+  alone, counted from 0.
 - An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
   of git's words.
 - A pull into a branch that has commits of its own asks whether to merge or rebase, when git is not configured
@@ -372,16 +421,46 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What the window and a diff have to say is over the foot of the panes, which no longer move as it comes and
   goes.
 - A commit being made says so in its box, with Cancel there.
-- Undoing several commits one after the other keeps all their messages. The box for the message is up to 10
-  lines high.
+- The box for the commit message is up to 10 lines high.
 - Deleting a branch that is checked out in another folder asks once, saying how many commits are lost.
 - The counts that push and pull are beside Changes and Files too, when the file tree lists what changed.
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
+- A window left open runs a tenth of the git commands it did: a work tree diff and the file tree's marks are
+  read again in full only when `git status` or a changed file is another than before. In a repository where
+  that is slow they are looked at less often.
+- The light theme's colors for what is added, a warning, an error, and other information are darker, so that text
+  in them (line counts, marks in the file tree, severities, checks) reads well. Fills are as they were.
+- An agent that waits for its patch is told when you could not accept it for unsaved edits. The patch stays.
+  It is told of those edits when it proposes the patch too.
+- `detente agent` names the sessions that have a window in the repository when the one it was given has none.
+- What an agent is refused says what to do: the views there are when it names one that is not, and how a
+  session without a window gets one to be written to. `detente wait` no longer says that you closed a window
+  that may never have been.
+- `await_patch` and `cancel_patch` take the id as `patch` too, and `annotate` the note as `text`.
+- What the tools say of themselves, which an agent reads at its start, is shorter.
 - A failure stays in the notice only until other git work begins.
+- Closing a pane gives the keys to the one that had them before, not to the one beside it.
+- A closing bracket typed on a line of its own goes where the line that opens it starts.
+- Searching everywhere from a diff opens the file on its new side, and `escape` goes back to the diff.
+- Vim's registers, macros, last change, last search, and uppercase marks are the same in every file and window.
+- Vim's `:sp` and `:vs` without a file, and `ctrl-w` with `s` or `v`, show the file in both panes. They moved its tab.
+- `u` in the conflict view with vim mode takes back the last choice, as `secondary-z` does. It reopened the conflict.
+- `enter` in the find bar of a diff or the conflict view with vim mode gives the keys back, for `n` and `N`.
+- `detente agent --help` names the skill and `detente wait`.
+- Once the last patch is decided, the side panel goes to the section that has something new, as open findings.
+- The bar for a move of an agent's that waits for you names the file and the lines, not the tab's title.
 
 ### Fixed
 
+- Conflicts are the ones git has where a side deleted or added lines next to others like them, such as paragraphs
+  between blank lines. Part of the other side's deletion was applied outside the conflict without a question, so
+  taking Ours could lose lines of ours.
+- A conflicted file is no longer called edited by hand when git paired its lines another way, or was told not to
+  merge it (`-merge` or `binary` in `.gitattributes`).
+- Merge, Rebase, Cherry-Pick, and Revert in the commit graph's menu, and an interactive rebase, are refused
+  once another branch is checked out than when you chose them. They were done to that one.
+- Deleting a branch asks again when it got more commits than the question told of.
 - The file tree went on showing a rebase and its changed files after Continue, Skip, or Abort ended it in the
   conflict view, and changed files after a commit, until something else drew the window.
 - The magic wand made a version neither side wrote: `0.2.1` of `0.1.1` and `0.2.0`. A version, or a date, is
@@ -390,8 +469,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the window's foot.
 - In the conflict view, the file list can be dragged wider, keeps that width, and has each path in its
   tooltip. Opening the commit message box, or the question of Skip or Abort, no longer moves the toolbar's
-  buttons: both open under it. A narrow tab leaves out the chip saying what settled a result, which took
-  the code's room.
+  buttons: both open under it. In a narrow tab the chip saying what settled a result, which took the
+  code's room, is under it.
 - A side kept of a file that is not a text merge (deleted on one side, binary, a link) can be undone with
   Undo like other choices. Its row stays in place, marked, until then.
 - In vim mode an operator followed by keys that are no command (`dgx`, `d[{`, `dx`) does nothing. It ran
@@ -409,8 +488,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
   merges or rebases what it fetched, it finishes.
 - Cancel ends git as ctrl-c does, so that a hook can clean up after itself, and shows what the hook said. It
-  killed them.
+  killed them. Of a push whose commits were sent already it says that the remote may have them.
 - Cancel ends the wait it is beside. It ended every slow one, and a newer wait took its place over it.
+- A commit, push, merge, or rebase ends once git does. One whose hook leaves something running in the background (e.g. an
+  index of tags being made) lasted until that ended too.
+- In a clone of a single branch, a branch that was pushed can be pushed again with force. It was refused, asking
+  to fetch each time.
 - A `git` or `ssh` that wants a passphrase asks in its window, or fails saying to run `ssh-add`, also when
   detente was started from a terminal. It asked in the terminal, unseen, and the push or fetch went on waiting.
 - Toggle Comment keeps the blanks at the end of a line it uncomments.
@@ -572,10 +655,25 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   git shows it. All of it was one conflict, and all of it was filled as changed.
 - A conflict or a change of thousands of lines no longer slows the conflict view: only its lines near the
   view are laid out.
-- Run failed after Run Test Here on a module or a file with `cargo nextest` ran no test, as the failed ones
-  were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- A failed check of a pull request was left out when a later run of another workflow with the same name had a
+  check of that name.
+- When a comment has several suggestions, the button says that it commits the first.
+- "Ask the agent to fix" also sends your notes on findings that you marked "Not an issue".
+- The steps of a tour, their notes, and the places of a question's options stay on their lines while their files
+  are edited, as findings do.
+- In a tour, `secondary-alt-a` and `secondary-alt-d` agree with and dismiss the step shown. They accepted or
+  dismissed the finding last selected in the list, which the tour hides. `f9` on the last step ends the tour,
+  as Done does.
+- An agent's question asked right after you answered one gets the keys: what you typed went into the file
+  under the panel.
+- A question or a tour that the agent cancels while you write in its box stays until you close it, with what
+  you wrote, as does the note or the edit that you were writing for a patch. The rest of it went into the
+  file under the panel. The agent gets the text written so far with the `cancelled` answer of a question.
+- The panel said that an agent was waiting for messages, or was told of one, for up to 30 seconds after its
+  `detente wait` was killed. An answer given then counted as read, and `get_messages` no longer listed it.
+- A patch that no longer applied said that the agent was told when none was waiting for it.
 - Marking the work tree reviewed is listed as yours in the activity panel, not as the agent's.
 - Rename Symbol and code actions put their edits in the wrong places of a file left with unsaved edits, and
   wrote over one with unsaved edits in another tab. The first gets them where they belong, and the second
@@ -603,8 +701,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode text objects and inserts take counts (`d2aw`, `c2iw`, `3ix`, `2o`), a text object typed again
   selects more (`viwiw`, `vapap`), `aw` on a blank takes the word after it too, and `ciw` works on an empty
   line. `.` with a count, which later ones keep, no longer drops digits that were typed (`i100`, `r3`).
-- Files with unsaved edits are saved before the tests of the work tree run, all of them. Run Test Here saved
-  only the one in front, and Run Tests ran without the edits and did not say so. With a file changed on disk
+- Files with unsaved edits are saved before the tests of the work tree run, all of them. Run Tests
+  ran without the edits and did not say so. With a file changed on disk
   since, nothing runs. A test asked for while others run is not started, and the window says what still runs.
 - The text of a file deleted on disk is kept as unsaved edits are: going to another file in its tab, or
   closing the tab or the window, dropped it without asking.
@@ -666,6 +764,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With several patches of an agent waiting, Accept applied the oldest one also while the diff of another was in
   front. The side panel is about the one in front, its arrows go to the others' diffs, and only a patch whose
   diff is in view can be accepted. A click on a notification goes to the patch or question it was about.
+- The status bar of a narrow diff cut its words in the middle.
+- The window that an agent's question, tour, or findings made lists the files of its repository.
 - An agent's patch is not applied to a file with unsaved edits in any window, nor taken back from one: either
   the edits or what the patch changed was lost. The same goes for a file it renames.
 - An agent that starts again in the same directory takes back the window it left, with its findings and
@@ -685,10 +785,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A message sent from a window that is no agent's goes to the agent connected, when there is only one, and
   the panel says so. It waited there unread. With several, or none, the panel says that nobody reads it.
 - `detente wait` for a question, tour, or patch says that it was cancelled and why when you close its window
-  or quit the app. It failed with `no window 1`.
-- An agent's tools answer with less: settling a conflict gives that conflict and how many are left, adding
-  findings their ids, and reading a pull request leaves out its conversation, its resolved threads, and
-  files after 100 unless asked for them. Places and diagnostics stop at 100, or at `limit`, errors first.
+  or quit the app, and goes on when only its connection dropped. It failed with `no window 1`.
+- An agent's tools answer with less: settling a conflict gives its number, what settled it, and how many are
+  left, adding or removing findings their ids, and reading a pull request leaves out its conversation, its
+  resolved threads, and files after 100 unless asked for them. Places and diagnostics stop at 100, or at
+  `limit`, errors first. `get_conflicts` leaves out the texts of settled conflicts without `"settled": true`.
+  `layout`, `focus`, `scroll`, and `close` name the repository once, not for each tab. How to wait for you
+  (`next`) is said once in a session's window.
 - An agent connected before an upgrade can still start the app and wait for you afterwards: it looked for
   `detente (deleted)`. When the app and a command or an agent's server do not understand each other, the
   error says which of them is older and what to restart.
@@ -696,8 +799,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It found none, as sending them unticks them.
 - An agent waiting for you to decide on a patch is told when it could not be applied, and why. It went on
   waiting while only the window showed the error.
-- In a file tab restored from the last run, Preview of Replace Everywhere and a click on a test's mark did
-  nothing.
+- In a file tab restored from the last run, Preview of Replace Everywhere did nothing.
 - Enter in the box for a new file's path, before its name or with one that is taken, closed the box, and what
   was typed next went into the file in front. The box stays and says why, as do those for a folder, a copy, and
   another name, and every list stays open while nothing in it can be chosen.
@@ -716,12 +818,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Back and Forward show the text scrolled as it was. A definition, a reference, or a line found that is not
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
 - Back and Forward go to the lines you were on, wherever edits have moved them since, and so do vim's
-  `ctrl-o`, `''`, `g;`, and `gi`. `gv` and `'<,'>` take the lines last selected after an edit, too. They
+  `ctrl-o`, `g;`, and `gi`. `gv` and `'<,'>` take the lines last selected after an edit, too. They
   kept to the old places in the text.
 - A file renamed or moved in the file tree is found by Back and Forward in every tab that showed it before,
   and vim's marks and `u` go along. Only a tab that was showing it followed, and `u` had nothing to undo.
-- After vim's `*` or `#`, `:%s//new/g` and `:g//d` take the word whole. They changed words that only have it
-  in them too, as did `&` and `g&`.
+- After vim's `*` or `#`, `:%s//new/g` takes the word whole. It changed words that only have it in them
+  too, as did `&` and `g&`.
 - Vim's `ctrl-d`, `ctrl-u`, `ctrl-f`, and `ctrl-b` scroll the text, with the cursor where vim leaves it. They
   moved the cursor, so the text stood still until it reached an edge of the view.
 - In vim mode the first keys of a command (`di`, `g`, `z`) wait for the rest however long it takes. They were
@@ -757,7 +859,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   comment was written.
 - An agent that opened a file or moved the view while you wrote took the keys: the next letters went into
   the file it showed. While you type in a file or in a diff's comment box its moves wait behind the bar at the
-  top, and a box of the side panel keeps the keys. So it does when you choose an option by its key or step a tour.
+  bottom, and a box of the side panel keeps the keys. So it does when you choose an option by its key or step a tour.
 - `secondary-enter` that sent a comment or a message also answered an agent's open question, with whatever was
   chosen. In the question's own box it answered and then said that there is no open question.
 - An agent's findings, and highlights and notes in a file or a diff, stay on their lines when the agent or
@@ -796,6 +898,21 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It asked for a message, then showed git's refusal.
 - Coming back to the conflict tab while its result is edited gives the editor the keys. Typing did nothing
   until a click.
+- Amend replaced another commit than the one it was ticked for when one was made meanwhile, as in a terminal, with
+  the message of the first. It is off again then.
+- With vim mode, the keys typed right after `:e FILE` went into the file shown before.
+- With vim mode, `:e`, `:sp`, and `:vs` could open the file of that name in the repository of the tab shown before.
+- A vim macro goes on in the file it opens, or closes to, and ends when a command fails there. While one is recorded
+  the status line says so.
+- `3R` puts in again only what was typed in one place, `3.` before any change does nothing, and `:2,5>` leaves the
+  cursor on the last line.
+- With vim mode, `/` in the file tree did nothing, so that what was typed after it renamed files or moved them to the
+  trash. It searches the repository.
+- `escape` in the finder while it still searched ended the search only. It closes the finder.
+- `ctrl-w`, `ctrl-u`, and `ctrl-h` in the boxes of vim's searches and commands closed the tab, or did nothing.
+- `ctrl-o` and `ctrl-i` in a diff, the file tree, and the commit graph with vim mode go back and forward.
+- An interactive rebase asked for in the commit graph starts from the commit chosen there.
+- After a commit with vim mode the keys go back to the diff, not to a box with nothing to type.
 
 ## [0.16.0] - 2026-12-24
 

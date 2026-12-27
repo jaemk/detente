@@ -42,7 +42,7 @@ Docs: https://jaemk.github.io/detente/";
 ///
 /// With no command, opens the app on the repository containing PATH (the current directory by
 /// default): its merge conflicts if it has any, else the tabs it had when it was open last, else
-/// its uncommitted changes, else its README. Outside a repository, shows a welcome page.
+/// its uncommitted changes, else its README or first file. Outside a repository, shows a welcome page.
 #[derive(Debug, Parser)]
 #[command(
     name = "detente",
@@ -71,7 +71,7 @@ enum Command {
     /// Exits 2 when it can't be read or shown.
     Review {
         /// `N` or `#N` (of the repository's GitHub remote, upstream first),
-        /// `OWNER/NAME#N`, or a URL.
+        /// `OWNER/NAME#N`, `HOST/OWNER/NAME#N`, or a URL.
         pull: Option<String>,
         /// Open in the window with this id.
         #[arg(long, conflicts_with = "new_window", requires = "pull")]
@@ -175,7 +175,7 @@ enum Command {
         #[arg(long)]
         force: bool,
         /// Keep one side of files that are not text merges (deleted on a side, binary, a link,
-        /// or a submodule): its version, or no file when that side deleted it.
+        /// or a submodule): its version, or no file when that side deleted it. Needs the files named.
         #[arg(long, value_enum, requires = "files")]
         keep: Option<KeepSide>,
     },
@@ -218,6 +218,11 @@ enum Command {
     /// the tools and `detente agent tools TOOL` prints one's description and arguments. Calls
     /// with the same session name share a window; `detente agent end` marks it disconnected.
     /// Exits 1 when the tool fails and 2 on a bad call.
+    ///
+    /// The `detente` skill tells an agent when to use which tool:
+    /// https://github.com/jaemk/detente/tree/main/skills/detente. `ask`, `tour`, and
+    /// `propose_patch` return at once with `wait`, a `detente wait` command: run it in the
+    /// background, and it prints the user's decision when it ends.
     Agent {
         /// The tool to call, `tools`, or `end`.
         tool: String,
@@ -425,6 +430,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
         }
     };
     let start = Instant::now();
+    let (mut answers, mut dropped) = (false, false);
     loop {
         let held = Instant::now();
         let left = timeout.map_or(Duration::MAX, |secs| {
@@ -436,7 +442,16 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
             timeout_ms: hold.as_millis() as u64,
         };
         let answered = client.call(target, wait);
-        if let Some(why) = gone(target, &answered) {
+        // The connection may have gone with the app still there.
+        if !dropped
+            && answered.as_ref().is_err_and(dropped_by)
+            && let Ok(again) = reach()
+        {
+            client = again;
+            (answers, dropped) = (false, true);
+            continue;
+        }
+        if let Some(why) = gone(target, &answered, answers) {
             return match cancelled(&check, &why) {
                 Some(ended) => {
                     println!("{ended}");
@@ -459,6 +474,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
                 return ExitCode::from(2);
             }
         };
+        (answers, dropped) = (true, false);
         let pending = outcome.pending();
         let late = timeout.is_some_and(|secs| start.elapsed() >= Duration::from_secs(secs));
         if !pending || late {
@@ -485,22 +501,37 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
     }
 }
 
-/// Why there is no more window to ask, when what the app `answered` for `target` says so.
+/// Why there is no window to ask, when what the app `answered` for `target` says so; `before`,
+/// when it was there.
 #[cfg(unix)]
 fn gone(
     target: Target,
     answered: &std::io::Result<Result<detente_core::command::Outcome, String>>,
+    before: bool,
 ) -> Option<String> {
-    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
-
     match (answered, target) {
         (Ok(Err(error)), Target::Window(id)) if *error == format!("no window {id}") => {
-            Some(format!("window {id} is not open: the user closed it"))
+            Some(match before {
+                true => format!("window {id} is not open: the user closed it"),
+                false => format!(
+                    "window {id} is not open: the user closed it, the app quit since, or there \
+                     never was one; what was asked in it has to be asked again"
+                ),
+            })
         }
-        (Err(error), _) => matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
-            .then(|| "the detente app quit, and its windows with it".into()),
+        (Err(error), _) => {
+            dropped_by(error).then(|| "the detente app quit, and its windows with it".into())
+        }
         _ => None,
     }
+}
+
+/// Whether `error` is that the other end of a connection closed it.
+#[cfg(unix)]
+fn dropped_by(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+
+    matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
 }
 
 /// How what `check` asks about ended when its window is gone, and `why`. Messages do not end.
@@ -511,7 +542,7 @@ fn cancelled(check: &detente_core::command::Command, why: &str) -> Option<serde_
     let outcome = match *check {
         Cmd::GetAnswer { question } => Outcome::Answer {
             question,
-            answer: Answer::Cancelled,
+            answer: Answer::Cancelled { text: None },
         },
         Cmd::GetTour { tour } => Outcome::Tour {
             tour,
@@ -1599,6 +1630,7 @@ fn diff(
         base,
         rev,
         pane: None,
+        lines: None,
     };
     match connect().and_then(|mut client| client.call(target, diff)) {
         Ok(Ok(Outcome::Opened { window, view, .. })) => {
@@ -1638,7 +1670,9 @@ fn review(arg: &str, target: Target) -> ExitCode {
 
     let cwd = std::env::current_dir().unwrap_or_default();
     if github::parse_pull(arg).is_none() {
-        eprintln!("error: {arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)");
+        eprintln!(
+            "error: {arg}: not a pull request (N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL)"
+        );
         return ExitCode::from(2);
     }
     let loaded = github::pull_host(&cwd, arg)
@@ -2041,12 +2075,34 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
             Err(error) => return print_result(Err(error)),
         }
     };
-    let mut server = Server::new(cwd, call)
+    let mut server = Server::new(cwd.clone(), call)
         .with_window(window)
         .with_recent(detente_core::recent::path())
         // Pending results name this program, which may not be on the agent's `PATH`.
         .with_exe(detente_core::update::program);
-    print_result(server.call(tool, &args))
+    let result = server.call(tool, &args);
+    print_result(
+        result.map_err(|error| match error.contains("the session has no window") {
+            true => format!("{error}{}", sessions_in(cwd)),
+            false => error,
+        }),
+    )
+}
+
+/// What to add to the refusal of a tool for a session without a window: the sessions that have one
+/// where the agent works in `dir`, of which it may have lost the name.
+#[cfg(unix)]
+fn sessions_in(dir: std::path::PathBuf) -> String {
+    use detente_core::command::{Command as Cmd, Outcome};
+
+    let read = reach().and_then(|mut app| app.call(Target::Focused, Cmd::SessionsIn { dir }));
+    match read {
+        Ok(Ok(Outcome::Sessions { names })) if !names.is_empty() => format!(
+            ". Sessions with a window here: {}. If one is yours, pass its name with --session",
+            names.join(", ")
+        ),
+        _ => String::new(),
+    }
 }
 
 /// Whether `tool` reads GitHub only, so `detente agent` does not start the app for it.

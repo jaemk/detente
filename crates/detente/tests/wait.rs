@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 
 use assert_cmd::Command;
 use detente_core::command::{
-    Answer, Command as Cmd, Outcome, ProposalStatus, Request, Target, TourStatus,
+    Answer, Command as Cmd, Outcome, ProposalStatus, Request, Response, Target, TourStatus,
 };
 use detente_core::ipc::{self, Bound};
 
 /// A stand-in app that records requests, each an `await` it answers at once. Question 7 is
 /// answered, tour 3 done, and two messages wait from the third time they are asked about;
-/// proposal 4 stays pending; there is nothing else. Window 6 is closed.
+/// proposal 4 stays pending; there is nothing else. Window 6 is closed, and window 8 after the
+/// first request.
 fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
@@ -29,8 +30,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
             let Cmd::Await { check, .. } = request.command else {
                 return Err("not an await".into());
             };
-            if request.target == Target::Window(6) {
-                return Err("no window 6".into());
+            match request.target {
+                Target::Window(6) => return Err("no window 6".into()),
+                Target::Window(8) if seen.len() > 1 => return Err("no window 8".into()),
+                _ => {}
             }
             match *check {
                 Cmd::GetAnswer { question: 7 } => Ok(Outcome::Answer {
@@ -169,7 +172,8 @@ fn a_closed_window_cancels_what_was_asked_in_it() {
     let socket = sockets.path().join("detente.sock");
     app(&socket);
 
-    let closed = "window 6 is not open: the user closed it";
+    let closed = "window 6 is not open: the user closed it, the app quit since, or there never \
+                  was one; what was asked in it has to be asked again";
     for (what, id, outcome) in [
         ("question", "1", "answer"),
         ("tour", "2", "tour"),
@@ -183,6 +187,16 @@ fn a_closed_window_cancels_what_was_asked_in_it() {
     wait(&socket, &["message", "--window", "6"])
         .code(2)
         .stderr(format!("error: {closed}\n"));
+}
+
+#[test]
+fn a_window_that_goes_while_waiting_was_closed_by_the_user() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    app(&socket);
+    let ended = printed(wait(&socket, &["question", "7", "--window", "8"]).success());
+    assert_eq!(ended["status"], "cancelled");
+    assert_eq!(ended["reason"], "window 8 is not open: the user closed it");
 }
 
 #[test]
@@ -205,6 +219,76 @@ fn an_app_that_quits_cancels_what_was_asked_in_it() {
         ended["reason"],
         "the detente app quit, and its windows with it"
     );
+}
+
+#[test]
+fn a_dropped_connection_is_not_the_end_of_the_app() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
+            // The first one is dropped.
+            if i > 0 {
+                let request: Request = serde_json::from_str(&line).unwrap();
+                let outcome = Outcome::Answer {
+                    question: 7,
+                    answer: Answer::Dismissed,
+                };
+                let response = Response {
+                    id: request.id,
+                    result: Ok(outcome),
+                };
+                let _ = writeln!(stream, "{}", serde_json::to_string(&response).unwrap());
+            }
+        }
+    });
+    let answer = printed(wait(&socket, &["question", "7", "--window", "5"]).success());
+    assert_eq!(answer["status"], "dismissed");
+}
+
+#[test]
+fn an_app_sees_that_a_wait_was_killed() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let Ok(Bound::Server(server)) = ipc::bind(&socket) else {
+        panic!("bind {}", socket.display());
+    };
+    let (held, holds) = mpsc::channel();
+    let held = Mutex::new(held);
+    std::thread::spawn(move || {
+        server.serve_connections(
+            move |_, _, peer| {
+                let held = held.lock().unwrap();
+                held.send(peer.gone()).unwrap();
+                while !peer.gone() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                held.send(true).unwrap();
+                Err("nobody waits".into())
+            },
+            |_| {},
+        )
+    });
+    let mut waiting = std::process::Command::new(assert_cmd::cargo::cargo_bin("detente"))
+        .args(["wait", "message", "--window", "5"])
+        .env(ipc::SOCKET_ENV, &socket)
+        .spawn()
+        .unwrap();
+    let timeout = Duration::from_secs(20);
+    assert_eq!(holds.recv_timeout(timeout), Ok(false));
+    waiting.kill().unwrap();
+    waiting.wait().unwrap();
+    assert_eq!(holds.recv_timeout(timeout), Ok(true));
 }
 
 #[test]

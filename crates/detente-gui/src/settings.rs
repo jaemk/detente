@@ -445,6 +445,18 @@ fn raised(background: &str) -> Option<String> {
 /// brighter than the code and close to that of its keywords.
 const LIGHT_COMMENT: &str = "#6a737d";
 
+/// The colors of the light theme for what is good, bad, or to be seen, dark enough to read text in: the
+/// theme's own are for fills. [`crate::chrome::tint`] makes fills of these.
+const LIGHT_STATUS: [(&str, &str); 7] = [
+    ("info.background", "#0e7490"),
+    ("warning.background", "#946200"),
+    ("danger.background", "#d1242f"),
+    ("success.background", "#15803d"),
+    ("base.red", "#d1242f"),
+    ("base.green", "#15803d"),
+    ("base.yellow", "#946200"),
+];
+
 /// `config` with the colors of `palette` in place of its own.
 fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
     let mut value = match serde_json::to_value(&**config) {
@@ -457,6 +469,10 @@ fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
     if config.mode.is_dark() {
         // The theme's own is too dark to read on a table's head: without it it is that of muted text.
         value["colors"]["table.head.foreground"] = serde_json::Value::Null;
+    } else {
+        for (key, color) in LIGHT_STATUS {
+            value["colors"][key] = color.into();
+        }
     }
     for (name, color) in palette.theme_colors() {
         let key = match name {

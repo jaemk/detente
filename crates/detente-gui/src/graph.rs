@@ -297,6 +297,12 @@ impl GraphView {
         cx.notify();
     }
 
+    /// The commit chosen in the list to rebase from: none that another branch has alone.
+    pub(crate) fn rebased_from(&self) -> Option<String> {
+        let has = |hash: &String| (self.in_branch.as_ref()).is_none_or(|all| all.contains(hash));
+        self.selected.clone().filter(has)
+    }
+
     fn go_to_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
@@ -399,24 +405,26 @@ impl GraphView {
             }
         }
         items.push(None);
+        // The menu names it, or shows its commits.
+        let on = self.branch().map(str::to_owned);
         if let (Some(branch), Some(false)) = (self.branch(), has) {
             let rev = named.unwrap_or_else(|| hash.clone());
             let shown = crate::short_rev(&rev);
             items.push(choice(
                 format!("Merge {shown} into {branch}"),
-                Choice::Start(Operation::Merge, rev.clone()),
+                Choice::Start(Operation::Merge, rev.clone(), Some(on.clone())),
             ));
             items.push(choice(
                 format!("Rebase {branch} onto {shown}"),
-                Choice::Start(Operation::Rebase, rev),
+                Choice::Start(Operation::Rebase, rev, Some(on.clone())),
             ));
         }
         if has != Some(true) {
-            let pick = Choice::Start(Operation::CherryPick, hash.clone());
+            let pick = Choice::Start(Operation::CherryPick, hash.clone(), Some(on.clone()));
             items.push(choice("Cherry-Pick".into(), pick));
         }
         if has != Some(false) {
-            let revert = Choice::Start(Operation::Revert, hash.clone());
+            let revert = Choice::Start(Operation::Revert, hash.clone(), Some(on.clone()));
             items.push(choice("Revert".into(), revert));
             let edit = Choice::Edit(hash.clone());
             items.push(choice("Interactive Rebase from Here...".into(), edit));
@@ -428,10 +436,33 @@ impl GraphView {
         items
     }
 
+    /// The chosen commit's menu, under its row.
+    fn open_menu_at_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_row().is_none() {
+            self.step(0, cx);
+        }
+        let Some(at) = self.selected_row() else {
+            return;
+        };
+        self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        let (list, scrolled) = {
+            let scroll = self.scroll.0.borrow();
+            (scroll.base_handle.bounds(), scroll.base_handle.offset())
+        };
+        let under = px(ROW * (at + 1) as f32) + scrolled.y;
+        let under = under.clamp(px(0.), list.size.height);
+        self.open_menu(
+            at,
+            point(list.left() + px(ROW), list.top() + under),
+            window,
+            cx,
+        );
+    }
+
     fn open_menu(
         &mut self,
         at: usize,
-        event: &MouseDownEvent,
+        position: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -447,7 +478,7 @@ impl GraphView {
         }
         self.selected = Some(commit.hash.clone());
         window.focus(&self.focus, cx);
-        menu.show(event.position, window, cx);
+        menu.show(position, window, cx);
         // Else the view around takes the focus back from the menu, and the keys with it.
         cx.stop_propagation();
         cx.notify();
@@ -543,7 +574,9 @@ impl GraphView {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event, window, cx| this.open_menu(at, event, window, cx)),
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(at, event.position, window, cx)
+                }),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = this.commits.get(at).map(|c| c.hash.clone());
@@ -628,7 +661,7 @@ fn drawn(lanes: Lanes, colors: [Hsla; 6]) -> impl IntoElement {
 }
 
 impl Render for GraphView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(planning) = self.planning_view(cx) {
             return planning;
         }
@@ -716,7 +749,15 @@ impl Render for GraphView {
             .id("graph-view")
             .debug_selector(|| "graph-view".into())
             .track_focus(&self.focus)
-            .key_context(GRAPH_CONTEXT)
+            .key_context({
+                let mut keys = gpui::KeyContext::default();
+                keys.add(GRAPH_CONTEXT);
+                // Letters are keys only while the search box is not typed in.
+                if crate::settings::settings(cx).vim && self.focus.is_focused(window) {
+                    keys.add(crate::vim::LIST_CONTEXT);
+                }
+                keys
+            })
             .size_full()
             .relative()
             .child(crate::chrome::measured(cx, |this, width| {
@@ -725,6 +766,27 @@ impl Render for GraphView {
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::vim::FileStart, _, cx| this.step(isize::MIN, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::vim::FileEnd, _, cx| this.step(isize::MAX, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::PageDown, _, cx| {
+                this.step(
+                    crate::chrome::half_page(&this.scroll, this.commits.len()),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &crate::PageUp, _, cx| {
+                this.step(
+                    -crate::chrome::half_page(&this.scroll, this.commits.len()),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &crate::OpenCommitMenu, window, cx| {
+                this.open_menu_at_keys(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {
                 if crate::chrome::on_button(&this.focus, window) {
                     return cx.propagate();

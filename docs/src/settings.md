@@ -21,6 +21,7 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
 wrap_lines = true    # false: long lines of code scroll sideways
+close_brackets = true  # false: typing ( [ { or a quote adds no closing one
 tab_width = 4        # columns between the tab stops of code, 1 to 16
 editor = ""          # Open in Your Editor, e.g. "code"; "": $VISUAL or $EDITOR; see "Your editor"
 restore_tabs = true  # false: a repository opens on its changes, not the tabs it had
@@ -142,13 +143,13 @@ View > Zoom In (`secondary-=`) and Zoom Out (`secondary--`) add or take a point 
 
 ## Key bindings
 
-`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `FileTree`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `DiffRows`, `DiffFind`, `Picker`, `Question`, `PullList`, `PullSearch`, `Inbox`, `CommitGraph`, `Rebase`, `TestRun`, `Settings`, `Update`, `VimNormal`, `VimVisual`, `VimOperator`, `VimComment`, `VimInsert`, `VimReplace`, `VimPending`, `VimSearch`, `VimDiff`, `VimList`, `VimPicker`, `VimTree`, and `VimConflicts`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
+`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `FileTree`, `Code`, `CodeFind`, `Conflicts`, `ConflictsEnded`, `ResultEditor`, `Diff`, `DiffRows`, `DiffFind`, `Picker`, `Question`, `PullList`, `PullSearch`, `Inbox`, `CommitGraph`, `Rebase`, `TestRun`, `Settings`, `Update`, `VimNormal`, `VimVisual`, `VimOperator`, `VimComment`, `VimInsert`, `VimReplace`, `VimPending`, `VimSearch`, `VimDiff`, `VimList`, `VimPicker`, `VimTree`, and `VimConflicts`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
 
 [Key bindings](keys.md) lists every default, and `detente config keys` prints them for this platform. The command palette (`secondary-shift-p`) shows each action's title and current key. An action goes by its name there, e.g. `FindEverywhere` or `vim::NextWord`; both list the actions without a default key last. An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action or keystroke, or a context that does not parse) is skipped, the others apply, and a bar over the window says which, with a button to open the file. It also says when a context has a name that is none of those above.
 
 The settings tab lists the file's bindings, and finds the others by what is typed over them: an action, keys, or a context. Change takes the keys you press until Stop or Save (or type them), and Add Keys gives an action more. Unbind has a default binding do nothing, and Remove takes out what the file says, which gives a default back.
 
-A sequence waits a second for its next key; a key that does not continue it ends it, and keys it started that bind nothing are typed. For example:
+A sequence waits a second for its next key (in vim's normal mode, keys that are no command on their own wait however long it takes); a key that does not continue it ends it, and keys it started that bind nothing are typed. For example:
 
 ```toml
 leader = "space"
@@ -177,7 +178,7 @@ Showing a work tree file starts its [language's server](views.md#language-server
 ## Agent behavior
 
 - `raise = false`: an agent's `raise` marks the window as wanting attention (the urgency hint or dock bounce) without taking focus.
-- `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` (`cmd-ctrl-g` on macOS) goes there.
+- `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the bottom says where it moved. `alt-g` (`cmd-ctrl-g` on macOS) goes there. While you type in a file or a comment box they are held with `true` too.
 
 ## Notifications
 

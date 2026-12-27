@@ -1,6 +1,6 @@
 //! Holding an agent's moves while the user is using the window (WORKSP-7).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use detente_core::command::Lines;
@@ -8,7 +8,7 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex};
 use gpui::{AnyElement, App, Context, FocusHandle, Focusable, Window, div, prelude::*};
 
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
 /// How long after the user's last key or button press an agent's move is held.
 pub const BUSY: Duration = Duration::from_secs(5);
@@ -36,9 +36,15 @@ impl Workspace {
         }
     }
 
+    /// Notes that the box the user wrote in is gone: what they typed there was not for what has the
+    /// focus now.
+    pub(crate) fn left_box(&mut self) {
+        self.last_typed = None;
+    }
+
     /// Whether the user is writing: a text box or an editor has the focus, and they typed text
     /// within [`BUSY`].
-    fn writing(&self, window: &Window) -> bool {
+    pub(crate) fn writing(&self, window: &Window) -> bool {
         (self.last_typed).is_some_and(|at| at.elapsed() < BUSY) && crate::chrome::in_text(window)
     }
 
@@ -50,6 +56,7 @@ impl Workspace {
             .filter_map(|asked| asked.text.as_ref()))
         .chain(self.tours.iter().map(|tour| &tour.comment))
         .chain(self.proposals.iter().filter_map(|p| p.editor.as_ref()))
+        .chain(self.patches_withdrawn.iter().map(|w| &w.text))
         .chain(&self.finding_comment)
         .chain(self.composing.as_ref().map(|composing| &composing.note));
         let reasons = self.proposals.iter().filter_map(|p| p.rejecting.as_ref());
@@ -150,12 +157,12 @@ impl Workspace {
         }
     }
 
-    /// Notes that the agent moved to `place`, a file of the diff in view `view`.
-    pub(crate) fn pend_place(&mut self, view: u64, place: &detente_core::command::Place) {
+    /// Notes that the agent moved to `lines` of `path`, a file of the diff in view `view`.
+    pub(crate) fn pend_place(&mut self, view: u64, path: &Path, lines: Option<Lines>) {
         self.pending = Some(Pending {
             view,
-            lines: place.lines,
-            path: Some(place.path.clone()),
+            lines,
+            path: Some(path.to_path_buf()),
         });
     }
 
@@ -176,21 +183,42 @@ impl Workspace {
         Ok(true)
     }
 
+    /// Where [`Self::pending`] is, for the user to read: a file and its lines, and what else the
+    /// view shows, e.g. `src/a.rs, line 3 (main..work tree)`.
+    pub fn pending_place(&self, cx: &App) -> Option<String> {
+        let pending = self.pending.as_ref()?;
+        let tab = self.tabs().find(|t| t.id == pending.view)?;
+        let title = tab.view.title(cx);
+        let title = title.strip_prefix("detente: ").unwrap_or(&title);
+        let lines = match pending.lines {
+            Some(lines) if lines.end > lines.start => {
+                format!(", lines {}-{}", lines.start, lines.end)
+            }
+            Some(lines) => format!(", line {}", lines.start),
+            None => String::new(),
+        };
+        let info = self.info(tab, cx);
+        Some(match (&tab.view, &pending.path) {
+            (View::Code(_), _) => match info.rev {
+                Some(rev) => format!(
+                    "{}{lines} ({})",
+                    info.path.display(),
+                    crate::short_rev(&rev)
+                ),
+                None => format!("{}{lines}", info.path.display()),
+            },
+            (_, Some(path)) => {
+                let path = path.strip_prefix(&info.repo).unwrap_or(path);
+                format!("{}{lines} ({title})", path.display())
+            }
+            (_, None) => format!("{title}{lines}"),
+        })
+    }
+
     /// The bar saying the agent moved somewhere the window did not follow, with buttons to go
     /// there and to dismiss it.
     pub(crate) fn pending_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pending = self.pending.as_ref()?;
-        let tab = self.tabs().find(|t| t.id == pending.view)?;
-        let mut place = tab.view.title(cx);
-        if let Some(path) = &pending.path {
-            place = format!("{place}, {}", path.display());
-        }
-        if let Some(lines) = pending.lines {
-            place = match lines.end > lines.start {
-                true => format!("{place}, lines {}-{}", lines.start, lines.end),
-                false => format!("{place}, line {}", lines.start),
-            };
-        }
+        let place = self.pending_place(cx)?;
         let theme = cx.theme();
         Some(
             h_flex()
@@ -199,7 +227,7 @@ impl Workspace {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(theme.info.opacity(0.15))
+                .bg(crate::chrome::tint(theme.info, 0.15))
                 .child(div().min_w_0().child(format!("The agent moved to {place}")))
                 .child(
                     Button::new("pending-go")

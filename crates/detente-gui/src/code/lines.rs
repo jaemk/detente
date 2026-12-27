@@ -1,6 +1,7 @@
 //! Edits of the whole lines the cursors are in, and cutting and copying them when nothing is
 //! selected (NAVIGA-9).
 
+use detente_core::brackets;
 use detente_core::lines::{CommentStyle, LineEdit, comment_style, edit, texts};
 use detente_core::vim::visual_range;
 use gpui::component::input::{Copy, Cut, Paste};
@@ -19,7 +20,19 @@ impl gpui::Global for Taken {}
 impl CodeView {
     /// The actions on whole lines.
     pub(super) fn line_edits(&self, view: Div, cx: &mut Context<Self>) -> Div {
-        view.on_action(cx.listener(|this, _: &crate::ToggleComment, window, cx| {
+        // Before the editor types the key.
+        view.capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            let modifiers = event.keystroke.modifiers;
+            let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
+            let typed = event.keystroke.key_char.as_ref();
+            let mut typed = typed.map_or("", |typed| typed).chars();
+            if let (Some(closer), None, false) = (typed.next(), typed.next(), shortcut)
+                && this.close_on_own_line(closer, window, cx)
+            {
+                cx.stop_propagation();
+            }
+        }))
+        .on_action(cx.listener(|this, _: &crate::ToggleComment, window, cx| {
             if let Some(style) = this.comments_with(cx) {
                 this.edit_lines(LineEdit::Comment(style), window, cx);
             }
@@ -77,6 +90,44 @@ impl CodeView {
     /// has the focus.
     pub(super) fn types_text(&self, window: &Window, cx: &Context<Self>) -> bool {
         self.shows_text() && self.editor.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// Types the closing bracket `closer` on a line without text where the one it closes starts, or
+    /// goes behind the one that was added with that. False when it is typed as it is.
+    fn close_on_own_line(
+        &mut self,
+        closer: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(closer, '}' | ')' | ']')
+            || !self.types_text(window, cx)
+            || self.vim_normal(cx)
+            || self.vim.replacing.is_some()
+            || self.read_only().is_some()
+        {
+            return false;
+        }
+        let editor = self.editor.read(cx);
+        let selections = editor.selections();
+        let [(selected, _)] = selections.as_slice() else {
+            return false;
+        };
+        if !selected.is_empty() || !editor.is_editable() {
+            return false;
+        }
+        let text = editor.text().to_string();
+        let edit = brackets::typed(&text, selected.start, closer, self.closes_brackets);
+        let Some(edit) = edit else {
+            return false;
+        };
+        self.vim_closes_line(selected.start, &edit);
+        self.replace_span(&text, edit.range, &edit.text, window, cx);
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(edit.cursor..edit.cursor, false, cx);
+        });
+        cx.notify();
+        true
     }
 
     /// Whether the file is shown as text, and not drawn or named as unreadable in its place.

@@ -212,13 +212,23 @@ struct Change {
     repl: std::ops::Range<usize>,
 }
 
-/// The changes from `base` to `side`: what lies between the runs of tokens they share.
+/// The changes from `base` to `side`: what lies between the runs of tokens they share, where git
+/// has it (see [`compact`]).
 fn changes(base: &[&str], side: &[&str]) -> Vec<Change> {
+    let (mut old_changed, mut new_changed) = (vec![true; base.len()], vec![true; side.len()]);
+    for (old, new) in shared(Algorithm::Myers, base, side) {
+        old_changed[old] = false;
+        new_changed[new] = false;
+    }
+    compact(base, &mut old_changed, &gaps(&new_changed));
+    compact(side, &mut new_changed, &gaps(&old_changed));
+
     let mut out = Vec::new();
     let (mut old, mut new) = (0, 0);
+    let kept = |changed: Vec<bool>| (0..changed.len()).filter(move |&i| !changed[i]);
     // The end of both, as one more pair, closes the last change.
-    let pairs = shared(Algorithm::Myers, base, side)
-        .into_iter()
+    let pairs = kept(old_changed)
+        .zip(kept(new_changed))
         .chain([(base.len(), side.len())]);
     for (old_index, new_index) in pairs {
         if old_index > old || new_index > new {
@@ -232,6 +242,68 @@ fn changes(base: &[&str], side: &[&str]) -> Vec<Change> {
         new = new_index + 1;
     }
     out
+}
+
+/// Whether there are changed tokens before each kept one, and after the last.
+fn gaps(changed: &[bool]) -> Vec<bool> {
+    let mut out = vec![false];
+    for &changed in changed {
+        match out.last_mut() {
+            Some(gap) if changed => *gap = true,
+            _ => out.push(false),
+        }
+    }
+    out
+}
+
+/// Moves each run of changed tokens to where git has it (`xdl_change_compact`). A run whose last
+/// token is the same as the one before it can as well be a token higher: a deleted paragraph can
+/// start with the blank line above it or end with the one below. Runs that meet are one. A run
+/// ends as low as it can, or level with a change in the other text, whose [`gaps`] are `other`.
+/// Without this, two versions that replaced the same lines can seem to have changed separate
+/// ones.
+fn compact(tokens: &[&str], changed: &mut [bool], other: &[bool]) {
+    let len = tokens.len();
+    // The run looked at, and how many kept tokens there are before it.
+    let (mut start, mut end, mut kept) = (0, 0, 0);
+    loop {
+        while end < len && changed[end] {
+            end += 1;
+        }
+        let mut size = 0;
+        while end - start > size {
+            size = end - start;
+            while start > 0 && tokens[start - 1] == tokens[end - 1] {
+                (start, end, kept) = (start - 1, end - 1, kept - 1);
+                (changed[start], changed[end]) = (true, false);
+                while start > 0 && changed[start - 1] {
+                    start -= 1;
+                }
+            }
+            let mut level = other[kept].then_some(end);
+            while end < len && tokens[start] == tokens[end] {
+                (changed[start], changed[end]) = (false, true);
+                (start, end, kept) = (start + 1, end + 1, kept + 1);
+                while end < len && changed[end] {
+                    end += 1;
+                }
+                if other[kept] {
+                    level = Some(end);
+                }
+            }
+            if end - start > size {
+                continue;
+            }
+            while level.is_some_and(|level| end > level) {
+                (start, end, kept) = (start - 1, end - 1, kept - 1);
+                (changed[start], changed[end]) = (true, false);
+            }
+        }
+        if end >= len {
+            return;
+        }
+        (start, end, kept) = (end + 1, end + 1, kept + 1);
+    }
 }
 
 /// A side's text over base `start..end`, given the side's changes inside that range.
@@ -400,6 +472,88 @@ mod tests {
                 "2"
             ]
         );
+    }
+
+    #[test]
+    fn lines_both_sides_replaced_are_one_conflict() {
+        // Which blank line theirs kept is not known: all it deleted goes with what it changed.
+        let ours = "A\n\nb\n\nc\n\nend\n";
+        let m = Merge::lines("a\n\nb\n\nc\n\nend\n", ours, "x\n\nend\n");
+        let conflict = Conflict {
+            base: "a\n\nb\n\nc\n".into(),
+            ours: "A\n\nb\n\nc\n".into(),
+            theirs: "x\n".into(),
+        };
+        assert_eq!(
+            m.chunks,
+            [
+                Chunk::Conflict(conflict),
+                Chunk::Unchanged("\nend\n".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_paragraph_moves_to_the_change_it_can_touch() {
+        // Both deleted `b`, one with the blank line above it and one with the one below.
+        let base = "a\n\nb\n\nc\n";
+        let m = Merge::lines(base, "a\n\nc\n", "a\n\nC\n");
+        assert_eq!(m.conflicts().count(), 1, "{m:?}");
+        // Added text between other text stays what one side added.
+        let m = Merge::lines("a\n\nb\n", "a\n\nnew\n\nb\n", "a\n\nb\nlast\n");
+        assert_eq!(m.text().unwrap(), "a\n\nnew\n\nb\nlast\n");
+    }
+
+    /// The merges of `git merge-file` over random texts of few different lines: where git has no
+    /// conflict there is the same text, and where it has one, so is one here.
+    #[test]
+    fn random_texts_merge_as_git_merges_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut seed = 7_u64;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let mut wrong = Vec::new();
+        for _ in 0..300 {
+            let line = |k: u64| {
+                if k < 3 {
+                    "\n".to_owned()
+                } else {
+                    format!("{k}\n")
+                }
+            };
+            let base: Vec<String> = (0..next(14) + 2).map(|_| line(next(9))).collect();
+            let mut side = |name: u64| {
+                let mut side = base.clone();
+                for _ in 0..next(3) + 1 {
+                    let at = next(side.len() as u64 + 1) as usize;
+                    let end = (at + next(5) as usize).min(side.len());
+                    let new: Vec<String> = (0..next(3)).map(|k| line(name * 10 + k)).collect();
+                    side.splice(at..end, new);
+                }
+                side.concat()
+            };
+            let (ours, theirs) = (side(1), side(2));
+            let base = base.concat();
+            for (name, text) in [("base", &base), ("ours", &ours), ("theirs", &theirs)] {
+                std::fs::write(dir.path().join(name), text).unwrap();
+            }
+            let out = std::process::Command::new("git")
+                .args(["merge-file", "-p", "ours", "base", "theirs"])
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            let git = String::from_utf8(out.stdout).unwrap();
+            let git = (out.status.code() == Some(0)).then_some(git);
+            let own = Merge::lines(&base, &ours, &theirs).text();
+            if own != git {
+                wrong.push((base, ours, theirs, git, own));
+            }
+        }
+        assert!(wrong.is_empty(), "{}: {:#?}", wrong.len(), wrong.first());
     }
 
     #[test]

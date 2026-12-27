@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use detente_core::branches::{self, Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
-use gpui::{App, Context, PromptLevel, SharedString, Task, Window};
+use gpui::{App, AsyncApp, Context, PromptLevel, SharedString, Task, Window};
 
 use crate::palette::{Entry, Typed};
 use crate::workspace::Workspace;
@@ -26,28 +26,30 @@ pub enum Choice {
     /// Ask for a new name for this branch.
     AskRename(String),
     Rename(String, String),
-    /// Delete this branch, also with commits no other has when `true`.
-    Delete(String, bool),
+    /// Delete this branch, also with this many commits that no other has.
+    Delete(String, usize),
     /// Remove the folder this branch is checked out in, then delete it.
     DeleteWithFolder(String, PathBuf, usize),
     /// Ask for the name of a branch to make at this revision.
     NameAt(String),
     /// Say what moving the branch checked out (its name) to this revision leaves behind, and ask.
     AskReset(String, String),
-    /// Move it there, keeping what the commits left behind changed when `true`.
-    Reset(String, bool),
-    /// Take back this commit, the last one, keeping what it changed.
-    UndoCommit(String),
+    /// Move it there, keeping what the commits left behind changed when `true`, if it is as it was.
+    Reset(String, bool, Left),
+    /// Take back this commit, the last one of this branch, or of none, keeping what it changed.
+    UndoCommit(String, Option<String>),
     /// Ask for the name of a tag to make at this revision.
     TagAt(String),
     Tag(String, String),
     DeleteTag(String),
     /// Check out this commit, and no branch.
     Detach(String),
-    /// Start this operation with this branch or commit (GITOPS-5).
-    Start(Operation, String),
-    /// [`Choice::Start`] with the changes in its way set aside, and put back after it.
-    StashAndStart(Operation, String),
+    /// Start this operation with this branch or commit (GITOPS-5), if this branch, or none, is still
+    /// what is checked out, when that was said.
+    Start(Operation, String, Option<Option<String>>),
+    /// [`Choice::Start`] with the changes in its way set aside, and put back after it, if this
+    /// branch, or none, is still what is checked out.
+    StashAndStart(Operation, String, Option<String>),
     /// List the commits from this one on, to rebase them as they are edited.
     Edit(String),
     /// Set the changes aside, as this message.
@@ -60,6 +62,14 @@ pub enum Choice {
     /// Make its changes again, dropping it then when `true`.
     ApplyStash(Stash, bool),
     DropStash(Stash),
+}
+
+/// What an operation is started on.
+struct On {
+    /// The branch, or none, that has to be what is checked out still, when that matters.
+    still: Option<Option<String>>,
+    /// Whether the changes in its way are set aside.
+    stash: bool,
 }
 
 /// The entry that makes `choice` in `repo`.
@@ -180,10 +190,30 @@ fn ask_reset(
             _ => return,
         };
         let _ = this.update_in(cx, |this, window, cx| {
-            this.git_choice(Choice::Reset(rev, keep), repo, window, cx)
+            this.git_choice(Choice::Reset(rev, keep, left), repo, window, cx)
         });
     })
     .detach();
+}
+
+/// What is said of `done` when the window it was begun in is closed: what is left to look at.
+pub(crate) fn late(done: &Started) -> Option<String> {
+    match done {
+        Started::Done(_) => None,
+        Started::StashKept(said) | Started::StashConflicts(said) => Some(said.clone()),
+        Started::Conflicts => Some("there are conflicts to resolve".into()),
+        Started::WouldLose | Started::Apart { .. } => Some("it was not begun".into()),
+    }
+}
+
+/// Says in the window in front what was `late` to be said of `repo` in the one it was begun in.
+pub(crate) fn told_in_front(late: Option<String>, repo: &Repo) -> impl FnOnce(&AsyncApp) + use<> {
+    let late = late.map(|said| format!("{}: {said}", crate::conflicts::repo_name(repo)));
+    move |cx| {
+        if let Some(late) = late {
+            cx.update(|cx| crate::instance::tell_in_front(late, cx));
+        }
+    }
 }
 
 impl Workspace {
@@ -212,23 +242,33 @@ impl Workspace {
             let made = work(&repo);
             (made, repo)
         });
-        self.once_worked(working, window, cx, done)
+        self.once_worked(working, |_| None, window, cx, done)
     }
 
-    /// Does `done` with what `working` made of its repository, or says why it did not.
+    /// Does `done` with what `working` made of its repository, or says why it did not. When this
+    /// window is closed by then, an error is said in another, or what `late` has to say.
     fn once_worked<T: Send + 'static>(
         &mut self,
         working: Task<(Result<T, String>, Repo)>,
+        late: fn(&T) -> Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, T, Repo, &mut Window, &mut Context<Self>) + 'static,
     ) {
         cx.spawn_in(window, async move |this, cx| {
             let (made, repo) = working.await;
-            let _ = this.update_in(cx, |this, window, cx| match made {
+            let late = match &made {
+                Ok(made) => late(made),
+                Err(error) => Some(error.clone()),
+            };
+            let late = told_in_front(late, &repo);
+            let told = this.update_in(cx, |this, window, cx| match made {
                 Ok(made) => done(this, made, repo, window, cx),
                 Err(error) => this.tell_failed(error, cx),
             });
+            if told.is_err() {
+                late(cx);
+            }
         })
         .detach();
     }
@@ -268,9 +308,9 @@ impl Workspace {
                         let choice = match pick {
                             Pick::Switch => Choice::Switch(b),
                             Pick::Rename => Choice::AskRename(b.name),
-                            Pick::Delete => Choice::Delete(b.name, false),
-                            Pick::Merge => Choice::Start(Operation::Merge, b.rev()),
-                            Pick::Rebase => Choice::Start(Operation::Rebase, b.rev()),
+                            Pick::Delete => Choice::Delete(b.name, 0),
+                            Pick::Merge => Choice::Start(Operation::Merge, b.rev(), None),
+                            Pick::Rebase => Choice::Start(Operation::Rebase, b.rev(), None),
                         };
                         entry(&repo, choice, rev, doc)
                     })
@@ -452,9 +492,9 @@ impl Workspace {
                 let work = move |repo: &Repo| repo.rename_branch(&from, &to);
                 self.with_repo(repo, "Renaming the branch...", window, cx, work, Self::did);
             }
-            Choice::Delete(name, force) => {
+            Choice::Delete(name, alone) => {
                 let of = name.clone();
-                let work = move |repo: &Repo| repo.delete_branch(&of, force);
+                let work = move |repo: &Repo| repo.delete_branch(&of, alone);
                 self.with_repo(
                     repo,
                     "Deleting the branch...",
@@ -466,14 +506,7 @@ impl Workspace {
             }
             Choice::DeleteWithFolder(name, folder, alone) => {
                 let of = name.clone();
-                let work = move |repo: &Repo| {
-                    repo.remove_folder(&folder)?;
-                    match repo.delete_branch(&of, false)? {
-                        // Those its question told of.
-                        Deleted::Unmerged(count) if count == alone => repo.delete_branch(&of, true),
-                        done => Ok(done),
-                    }
-                };
+                let work = move |repo: &Repo| repo.delete_with_folder(&of, &folder, alone);
                 self.with_repo(
                     repo,
                     "Removing the folder...",
@@ -487,7 +520,11 @@ impl Workspace {
             Choice::AskReset(branch, rev) => {
                 let read = {
                     let rev = rev.clone();
-                    move |repo: &Repo| repo.left_by(&rev)
+                    let branch = branch.clone();
+                    move |repo: &Repo| {
+                        let left = repo.left_by(&rev)?;
+                        repo.still_on(Some(&branch)).map(|()| left)
+                    }
                 };
                 self.with_repo(
                     repo,
@@ -498,12 +535,13 @@ impl Workspace {
                     move |_, left, repo, window, cx| ask_reset(branch, rev, left, repo, window, cx),
                 );
             }
-            Choice::Reset(rev, keep) => {
-                let work = move |repo: &Repo| repo.reset_to(&rev, keep);
+            Choice::Reset(rev, keep, left) => {
+                let work = move |repo: &Repo| repo.reset_to(&rev, keep, &left);
                 self.with_repo(repo, "Resetting...", window, cx, work, Self::did);
             }
-            Choice::UndoCommit(oid) => {
+            Choice::UndoCommit(oid, on) => {
                 let work = move |repo: &Repo| {
+                    repo.still_on(on.as_deref())?;
                     let undone = repo.undo_commit(&oid)?;
                     // There are none when it changed nothing.
                     let changes = crate::diff::Read::new(repo, "HEAD", None, None).ok();
@@ -551,8 +589,17 @@ impl Workspace {
                     |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
                 );
             }
-            Choice::Start(op, rev) => self.start(op, rev, false, repo, window, cx),
-            Choice::StashAndStart(op, rev) => self.start(op, rev, true, repo, window, cx),
+            Choice::Start(op, rev, on) => {
+                let on = On {
+                    still: on,
+                    stash: false,
+                };
+                self.start(op, rev, on, repo, window, cx)
+            }
+            Choice::StashAndStart(op, rev, on) => {
+                let still = Some(on);
+                self.start(op, rev, On { still, stash: true }, repo, window, cx)
+            }
             Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
             Choice::Stash(message) => self.stash(message, None, repo, window, cx),
             Choice::StashThen(message, next) => self.stash(message, Some(*next), repo, window, cx),
@@ -614,17 +661,16 @@ impl Workspace {
             return;
         };
         let read = |repo: &Repo| {
-            let oid = repo.head_id().ok_or("there is no commit to undo")?;
-            let message = repo.last_message().unwrap_or_default();
+            let (oid, message) = repo.last_commit().ok_or("there is no commit to undo")?;
             let subject = message.lines().next().unwrap_or_default().to_owned();
-            Ok((oid, subject, repo.is_pushed()))
+            let undo = Choice::UndoCommit(oid, repo.checked_out().ok());
+            Ok((undo, subject, repo.is_pushed()))
         };
         let ask = |this: &mut Self,
-                   (oid, subject, pushed): (String, String, bool),
+                   (choice, subject, pushed): (Choice, String, bool),
                    repo,
                    window: &mut Window,
                    cx: &mut Context<_>| {
-            let choice = Choice::UndoCommit(oid);
             if !pushed {
                 return this.git_choice(choice, repo, window, cx);
             }
@@ -683,7 +729,7 @@ impl Workspace {
             Deleted::Unmerged(count) => {
                 let commits = crate::remotes::commits(count);
                 let detail = format!("It has {commits} no other branch has.");
-                let choice = Choice::Delete(name.clone(), true);
+                let choice = Choice::Delete(name.clone(), count);
                 (format!("Delete {name}?"), detail, "Delete", choice)
             }
             Deleted::InFolder(folder, alone) => {
@@ -772,13 +818,13 @@ impl Workspace {
         self.with_repo(repo, STASHING, window, cx, work, done)
     }
 
-    /// Starts `op` with `rev`, setting changes in its way aside when told to `stash`, and asking
-    /// whether to otherwise.
+    /// Starts `op` with `rev` `on` what it was asked for, asking whether to set changes in its way
+    /// aside, or doing so when that was the answer.
     fn start(
         &mut self,
         op: Operation,
         rev: String,
-        stash: bool,
+        on: On,
         repo: Repo,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -792,25 +838,40 @@ impl Workspace {
         };
         let of = rev.clone();
         self.forget_failure();
-        let working = match stash {
-            true => crate::busy::steps(label, cx, async move {
-                let start = |repo: &Repo| repo.start_operation(op, &of);
-                (repo.with_changes_aside(op.command(), start), repo)
-            }),
-            false => crate::busy::spawn(
-                label,
-                cx,
-                async move { (repo.start_operation(op, &of), repo) },
-            ),
+        let start = move |repo: &Repo| repo.start_operation(op, &of);
+        let stash = on.stash;
+        let work = async move {
+            let checked = match &on.still {
+                Some(branch) => repo.still_on(branch.as_deref()),
+                None => Ok(()),
+            };
+            let now = repo.checked_out().ok();
+            let done = checked.and_then(|()| match stash {
+                true => repo.with_changes_aside(op.command(), start),
+                false => start(&repo),
+            });
+            (done.map(|done| (done, now)), repo)
         };
-        self.once_worked(working, window, cx, move |this, done, repo, window, cx| {
-            if done != Started::WouldLose {
-                return this.started(done, repo, window, cx);
-            }
-            let (title, detail, yes) = stash_first(op.command(), yes);
-            let again = (Choice::StashAndStart(op, rev), repo);
-            this.ask_choice(title, detail, yes, again, window, cx)
-        });
+        let working = match stash {
+            true => crate::busy::steps(label, false, cx, work, |(done, _)| {
+                matches!(done, Ok((Started::Done(_), _)))
+            }),
+            false => crate::busy::spawn(label, cx, work),
+        };
+        self.once_worked(
+            working,
+            |(done, _)| late(done),
+            window,
+            cx,
+            move |this, (done, on), repo, window, cx| {
+                if done != Started::WouldLose {
+                    return this.started(done, repo, window, cx);
+                }
+                let (title, detail, yes) = stash_first(op.command(), yes);
+                let again = (Choice::StashAndStart(op, rev, on), repo);
+                this.ask_choice(title, detail, yes, again, window, cx)
+            },
+        );
     }
 
     /// Says what starting an operation or a pull came to, or shows the conflicts it stopped for,
@@ -824,6 +885,11 @@ impl Workspace {
     ) {
         match done {
             Started::Done(said) => self.did(said, repo, window, cx),
+            // It stays, as an error does, until it is read.
+            Started::StashKept(said) => {
+                self.read_marks_now(cx);
+                self.tell_failed(said, cx)
+            }
             Started::Conflicts => {
                 self.read_marks_now(cx);
                 self.show_conflicts_of(repo, window, cx)

@@ -277,9 +277,9 @@ mod tests {
         let repo = Repo::at(&d);
         let (folder, _) = repo.check_out_beside("fix", &first).unwrap();
         let in_folder = |alone| Ok(Deleted::InFolder(folder.clone(), alone));
-        assert_eq!(repo.delete_branch("fix", true), in_folder(0));
+        assert_eq!(repo.delete_branch("fix", 1), in_folder(0));
         git(&folder, &["commit", "-q", "--allow-empty", "-m", "alone"]);
-        assert_eq!(repo.delete_branch("fix", false), in_folder(1));
+        assert_eq!(repo.delete_branch("fix", 0), in_folder(1));
         git(&folder, &["reset", "-q", "--hard", "HEAD^"]);
         std::fs::write(folder.join("built"), "").unwrap();
         std::fs::write(folder.join("new"), "").unwrap();
@@ -287,10 +287,20 @@ mod tests {
         assert!(kept.ends_with("is kept: it has changes that are not committed"));
         assert!(folder.join("built").exists());
         std::fs::remove_file(folder.join("new")).unwrap();
-        repo.remove_folder(&folder).unwrap();
-        assert!(!folder.exists());
-        let gone = repo.delete_branch("fix", false);
+        // One with a commit made since it was asked about stays.
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "since"]);
+        assert_eq!(repo.delete_with_folder("fix", &folder, 0), in_folder(1));
+        assert!(folder.exists());
+        let gone = repo.delete_with_folder("fix", &folder, 1);
         assert!(matches!(gone, Ok(Deleted::Done(_))), "{gone:?}");
+        assert!(!folder.exists());
+
+        // As does the folder once another branch is checked out there.
+        let (folder, _) = repo.check_out_beside("fix", &first).unwrap();
+        git(&folder, &["switch", "-q", "-c", "other"]);
+        let gone = repo.delete_with_folder("fix", &folder, 0);
+        assert!(matches!(gone, Ok(Deleted::Done(_))), "{gone:?}");
+        assert!(folder.exists());
         let refused = repo.remove_folder(&d).unwrap_err();
         assert!(refused.starts_with("could not remove"), "{refused}");
         assert!(d.join("a").exists());

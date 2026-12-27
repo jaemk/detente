@@ -5,9 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use detente_core::command::{
-    self, Answer, Direction, Layout, Lines, Owner, Shows, Style, ViewInfo,
-};
+use detente_core::command::{self, Direction, Layout, Lines, Owner, Shows, Style, ViewInfo};
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository, Viewed};
 use detente_core::job_log::JobLog;
@@ -31,9 +29,11 @@ use crate::diff::{ChecksFinished, DiffView};
 use crate::findings::Found;
 use crate::graph::GraphView;
 use crate::guard::Loss;
+use crate::ids::{self, Counted};
 use crate::issue::{IssueTab, ShownIssue};
 use crate::menu_bar::{Marks, MenuBar};
 use crate::notify::{Subject, notify};
+use crate::panes::Beside;
 use crate::questions::Asked;
 use crate::remotes::Sync;
 use crate::reopen::Reopen;
@@ -233,6 +233,11 @@ impl View {
         }
     }
 
+    /// How the text of the file it shows stands to that, for an agent.
+    pub(crate) fn edits(&self, cx: &gpui::App) -> command::Unsaved {
+        (self.code()).map_or_else(Default::default, |v| v.read(cx).edits(cx))
+    }
+
     /// What the view's tab says under the mouse: its title, and the files navigated away from with
     /// unsaved edits, which the label does not name.
     pub fn tooltip(&self, cx: &gpui::App) -> String {
@@ -351,6 +356,8 @@ enum PlaceRead {
     File(Repo, Option<String>),
     /// The repository, the base, and what the diff reads.
     Diff(Repo, String, Box<crate::diff::Read>),
+    /// The repository, the text of the file with its markers, and the conflicts it is one of.
+    Conflicts(Repo, Option<String>, Box<detente_core::resolution::Session>),
 }
 
 impl PlaceRead {
@@ -358,6 +365,13 @@ impl PlaceRead {
         let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
         if !place.diff {
             let text = repo.read(place.rev.as_deref(), &place.path).ok();
+            if place.rev.is_none()
+                && repo.is_unmerged(&place.path)
+                && let Ok(session) = detente_core::resolution::Session::load(&repo)
+                && session.files.iter().any(|file| file.path == place.path)
+            {
+                return Ok(Self::Conflicts(repo, text, Box::new(session)));
+            }
             return Ok(Self::File(repo, text));
         }
         let base = place.base.clone().unwrap_or_else(|| "HEAD".into());
@@ -379,7 +393,6 @@ pub struct Workspace {
     next_view: u64,
     /// The views an agent session opened.
     agent_views: std::collections::HashSet<u64>,
-    pub(crate) next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
     /// The decided questions, tours, and patches whose result the agent has read.
@@ -387,13 +400,10 @@ pub struct Workspace {
     pub(crate) followed: crate::findings::Followed,
     /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
     pub questions: Vec<Asked>,
-    pub(crate) next_question: u64,
     /// Tours given in the window (AGENT-5), oldest first, finished ones included.
     pub tours: Vec<Touring>,
-    pub(crate) next_tour: u64,
     /// Findings added to the window (AGENT-6), oldest first.
     pub findings: Vec<Found>,
-    pub(crate) next_finding: u64,
     /// The finding the user selected, whose detail the panel shows.
     pub selected_finding: Option<u64>,
     /// The removal of findings the panel is asking to have confirmed.
@@ -431,7 +441,7 @@ pub struct Workspace {
     pub side_present: Vec<SideTab>,
     /// Whether it was last drawn as a strip.
     side_folded: bool,
-    /// The next question, patch, tour, and finding ids when the side panel was last drawn, to
+    /// The last question, patch, tour, and finding when the side panel was last drawn, by id, to
     /// bring one the agent adds to the front.
     side_seen: [u64; 4],
     /// The file tree on the window's left (WORKSP-13).
@@ -462,6 +472,8 @@ pub struct Workspace {
     pub(crate) listeners: Vec<std::rc::Weak<()>>,
     /// Whether an agent was told of the messages, and has yet to read them.
     pub(crate) told_of_messages: bool,
+    /// Whether the session's agent was told how to wait for what it asks.
+    advised: bool,
     /// The message being written, if one is.
     pub composing: Option<crate::messages::Composing>,
     /// The waiting message whose removal is being confirmed, by position and note.
@@ -470,6 +482,9 @@ pub struct Workspace {
     pub(crate) question_shown: Option<u64>,
     /// The pending proposal chosen to show over the oldest, while it is pending.
     pub(crate) proposal_shown: Option<u64>,
+    /// What the user wrote of patches the agent cancelled: each stays in the panel until they
+    /// close it.
+    pub(crate) patches_withdrawn: Vec<crate::proposals::Withdrawn>,
     /// The pull requests listed in the side panel (REVIEW-1), while they are.
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
@@ -511,7 +526,6 @@ pub struct Workspace {
     pub(crate) shows_asked: u64,
     /// The patch accepted last, which can still be taken back.
     pub taken: Option<crate::proposals::Taken>,
-    pub(crate) next_proposal: u64,
     /// The window's own focus, so its key bindings work when no view or box has the focus;
     /// made on the first render.
     pub(crate) focus: Option<gpui::FocusHandle>,
@@ -628,16 +642,12 @@ impl Workspace {
             next_split: 1,
             next_view: 1,
             agent_views: Default::default(),
-            next_highlight: 1,
             opened_at: HashMap::new(),
             told: HashSet::new(),
             followed: Default::default(),
             questions: Vec::new(),
-            next_question: 1,
             tours: Vec::new(),
-            next_tour: 1,
             findings: Vec::new(),
-            next_finding: 1,
             selected_finding: None,
             removing_findings: None,
             finding_comment: None,
@@ -655,7 +665,7 @@ impl Workspace {
             side_tab: None,
             side_present: Vec::new(),
             side_folded: false,
-            side_seen: [1; 4],
+            side_seen: [0; 4],
             tree: Default::default(),
             search_on_open: None,
             visited: Vec::new(),
@@ -670,10 +680,12 @@ impl Workspace {
             messages: Vec::new(),
             listeners: Vec::new(),
             told_of_messages: false,
+            advised: false,
             composing: None,
             removing_message: None,
             question_shown: None,
             proposal_shown: None,
+            patches_withdrawn: Vec::new(),
             pull_list: None,
             notice: None,
             notice_more: None,
@@ -693,7 +705,6 @@ impl Workspace {
             proposals: Vec::new(),
             shows_asked: 0,
             taken: None,
-            next_proposal: 1,
             focus: None,
             menu_bar: None,
             last_input: None,
@@ -768,8 +779,9 @@ impl Workspace {
         if let Some(label) = label {
             session.label = label;
         }
-        session.dir = Some(dir);
+        session.dir = Some(dir.clone());
         self.hold(session, window, cx);
+        self.list_session_files(dir, cx);
     }
 
     fn hold(&mut self, session: AgentSession, window: &mut Window, cx: &mut Context<Self>) {
@@ -781,6 +793,11 @@ impl Workspace {
             // The others say who reads their messages.
             cx.refresh_windows();
         }
+    }
+
+    /// Whether the window's session is told now, for the first time, how to wait for the user.
+    pub(crate) fn advise(&mut self) -> bool {
+        !std::mem::replace(&mut self.advised, true)
     }
 
     /// Marks the window disconnected when its session sent on `connection`. Returns whether it
@@ -811,6 +828,7 @@ impl Workspace {
         if let Some(session) = &mut self.session {
             let at = Instant::now();
             session.link = Link::Ended { named, at };
+            self.advised = false;
             self.refresh_title(window, cx);
             cx.notify();
             cx.refresh_windows();
@@ -826,7 +844,7 @@ impl Workspace {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(theme.warning.opacity(0.15))
+                .bg(crate::chrome::tint(theme.warning, 0.15))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(said)
@@ -1136,7 +1154,7 @@ impl Workspace {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(theme.danger.opacity(0.12))
+                .bg(crate::chrome::tint(theme.danger, 0.12))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(
@@ -1203,7 +1221,7 @@ impl Workspace {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(theme.info.opacity(0.12))
+                .bg(crate::chrome::tint(theme.info, 0.12))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(div().flex_1().min_w_0().child(text))
@@ -1290,8 +1308,8 @@ impl Workspace {
     }
 
     /// Whether something written for the agent has not reached it: a message being written,
-    /// one not read while a session is there to read it, an edit of a proposed patch, or a
-    /// typed answer.
+    /// one not read while a session is there to read it, an edit of a proposed patch, a typed
+    /// answer, or what was written of something the agent withdrew.
     fn has_unsent_to_agent(&self, cx: &gpui::App) -> bool {
         let typed = |text: &gpui::Entity<gpui::component::input::TextareaState>| {
             !text.read(cx).value().trim().is_empty()
@@ -1299,10 +1317,9 @@ impl Workspace {
         (self.session.is_some() && !self.messages.is_empty())
             || self.composing.as_ref().is_some_and(|c| typed(&c.note))
             || self.proposals.iter().any(|p| p.has_unsaved_edit(cx))
-            || self
-                .questions
-                .iter()
-                .any(|q| q.answer == Answer::Pending && q.text.as_ref().is_some_and(typed))
+            || self.patches_withdrawn.iter().any(|w| w.written(cx))
+            || self.tours.iter().any(|t| t.kept && typed(&t.comment))
+            || (self.questions.iter()).any(|q| q.listed() && q.text.as_ref().is_some_and(typed))
     }
 
     /// Writes what is typed in the settings tab `view`, or in any, which is about to close: the
@@ -1474,7 +1491,48 @@ impl Workspace {
         self.tabs().find(|t| t.id == id)?.view.diff()
     }
 
-    /// The code view with id `id`, or why there is none.
+    /// Why there is no view `id`, for an agent: with the views there are.
+    fn no_view(&self, id: u64, cx: &gpui::App) -> String {
+        format!("no view {id}; {}", self.views_open(cx))
+    }
+
+    /// The views of the window, in a sentence.
+    fn views_open(&self, cx: &gpui::App) -> String {
+        let named = |tab: &Tab| {
+            let title = tab.view.title(cx);
+            let title = title.strip_prefix("detente: ").unwrap_or(&title);
+            format!("{} ({title})", tab.id)
+        };
+        let views: Vec<String> = self.tabs().map(named).collect();
+        match views.is_empty() {
+            true => "the window has none".into(),
+            false => format!("the window has {}", views.join(", ")),
+        }
+    }
+
+    /// The view that shows file `path`, or has it among its changes
+    /// ([`detente_core::command::Command::FindView`]).
+    pub(crate) fn view_with(&self, path: &std::path::Path, cx: &gpui::App) -> Result<u64, String> {
+        let panes = self.panes();
+        let mut views: Vec<_> = (panes.iter())
+            .flat_map(|pane| {
+                let elsewhere = pane.id != self.focused;
+                let tabs = pane.tabs.iter().enumerate();
+                tabs.map(move |(i, tab)| ((i != pane.active, elsewhere), tab.id))
+            })
+            .collect();
+        views.sort_by_key(|(order, _)| *order);
+        (views.into_iter().map(|(_, id)| id))
+            .find(|id| self.marked_file(*id, Some(path), cx).is_ok())
+            .ok_or_else(|| {
+                format!(
+                    "no view shows {}: open it first; {}",
+                    path.display(),
+                    self.views_open(cx)
+                )
+            })
+    }
+
     /// The id of the focused pane's shown tab.
     pub(crate) fn active_tab(&self) -> Option<u64> {
         let panes = self.panes();
@@ -1482,15 +1540,21 @@ impl Workspace {
         pane.tabs.get(pane.active).map(|tab| tab.id)
     }
 
-    pub(crate) fn code_view(&self, id: u64) -> Result<Entity<CodeView>, String> {
+    /// The code view with id `id`, or why there is none.
+    pub(crate) fn code_view(&self, id: u64, cx: &gpui::App) -> Result<Entity<CodeView>, String> {
         let tab = self
             .tabs()
             .find(|t| t.id == id)
-            .ok_or(format!("no view {id}"))?;
-        tab.view
-            .code()
-            .cloned()
-            .ok_or(format!("view {id} is a diff, not a file"))
+            .ok_or_else(|| self.no_view(id, cx))?;
+        match &tab.view {
+            View::Code(code) => Ok(code.clone()),
+            View::Diff(_) => Err(format!("view {id} is a diff, not a file")),
+            View::Conflicts(_) => Err(format!(
+                "view {id} shows conflicts, not a file: say why you settled one with the note of \
+                 resolve_conflict"
+            )),
+            _ => Err(format!("view {id} shows no file")),
+        }
     }
 
     /// The changed file of diff view `view` that `path` names, or the one it shows without.
@@ -1505,7 +1569,7 @@ impl Workspace {
             let Some(path) = path else {
                 return Ok(None);
             };
-            let code = self.code_view(view)?;
+            let code = self.code_view(view, cx)?;
             let code = code.read(cx);
             let shown = &code.location.path;
             return match crate::instance::within(code.repo(), path)? == *shown {
@@ -1592,7 +1656,7 @@ impl Workspace {
             };
             return self.mark_diff(view, mark, cx);
         }
-        let code = self.code_view(view)?;
+        let code = self.code_view(view, cx)?;
         let text = code.read(cx).editor.read(cx).text().to_string();
         if lines.byte_range(&text).is_some() && columns.byte_range(lines, &text).is_none() {
             return Err(not_a_range);
@@ -1644,10 +1708,9 @@ impl Workspace {
             };
             return self.mark_diff(view, mark, cx);
         }
-        let entity = self.code_view(view)?;
+        let entity = self.code_view(view, cx)?;
         entity.read(cx).check_lines(lines, cx)?;
-        let id = self.next_highlight;
-        self.next_highlight += 1;
+        let id = ids::next(Counted::Highlight, cx);
         entity.update(cx, |code, cx| {
             code.highlight(id, lines, style, owner, note, cx)
         });
@@ -1666,8 +1729,7 @@ impl Workspace {
             .diff(view)
             .cloned()
             .ok_or(format!("view {view} is not a diff"))?;
-        mark.id = self.next_highlight;
-        self.next_highlight += 1;
+        mark.id = ids::next(Counted::Highlight, cx);
         let id = mark.id;
         diff.update(cx, |diff, cx| diff.add_mark(mark, cx));
         Ok(id)
@@ -1700,7 +1762,7 @@ impl Workspace {
             .collect();
         let views: Vec<Entity<CodeView>> = match view {
             Some(_) if !diffs.is_empty() => Vec::new(),
-            Some(id) => vec![self.code_view(id)?],
+            Some(id) => vec![self.code_view(id, cx)?],
             None => self.tabs().filter_map(|t| t.view.code().cloned()).collect(),
         };
         let named = highlight.is_some() || owner == Some(Owner::User);
@@ -1758,7 +1820,7 @@ impl Workspace {
 
     /// What each view shows, by view id.
     pub fn views(&self, cx: &gpui::App) -> Vec<ViewInfo> {
-        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| self.info(tab, cx)).collect();
+        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| self.told(tab, cx)).collect();
         views.sort_by_key(|v| v.view);
         views
     }
@@ -1774,7 +1836,7 @@ impl Workspace {
             Some(id) => self
                 .tabs()
                 .find(|t| t.id == id)
-                .ok_or(format!("no view {id}"))?,
+                .ok_or_else(|| self.no_view(id, cx))?,
             None => self
                 .panes()
                 .into_iter()
@@ -1805,7 +1867,7 @@ impl Workspace {
                     (None, None) => return Err(format!("view {} shows no lines", tab.id)),
                 };
                 return Ok(command::Selected {
-                    view: self.info(tab, cx),
+                    view: self.told(tab, cx),
                     lines,
                     base_lines,
                     columns: diff.columns(),
@@ -1818,7 +1880,7 @@ impl Workspace {
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
         Ok(command::Selected {
-            view: self.info(tab, cx),
+            view: self.told(tab, cx),
             lines: Lines::spanning(&text, range.clone()),
             base_lines: None,
             columns: Some(command::Columns::spanning(&text, range)),
@@ -1904,7 +1966,7 @@ impl Workspace {
                 };
                 Some(command::Visible {
                     pane: pane.id,
-                    view: self.info(tab, cx),
+                    view: self.told(tab, cx),
                     lines,
                 })
             })
@@ -1941,7 +2003,7 @@ impl Workspace {
                 .panes()
                 .into_iter()
                 .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == id)?)))
-                .ok_or(format!("no view {id}"))?,
+                .ok_or_else(|| self.no_view(id, cx))?,
             (None, Some(id)) => self
                 .panes()
                 .into_iter()
@@ -1955,7 +2017,8 @@ impl Workspace {
     }
 
     /// Scrolls view `view` to `lines`: in a diff, of the new version of the shown file, which
-    /// becomes `path` (one of its changed files) when given.
+    /// becomes `path` (one of its changed files) when given; among conflicts, to the one that has
+    /// them in the file's result.
     pub fn scroll(
         &mut self,
         view: u64,
@@ -1967,7 +2030,7 @@ impl Workspace {
         let tab = self
             .tabs()
             .find(|t| t.id == view)
-            .ok_or(format!("no view {view}"))?;
+            .ok_or_else(|| self.no_view(view, cx))?;
         match (tab.view.clone(), lines, path) {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
@@ -1977,9 +2040,6 @@ impl Workspace {
             (View::TestRun(_), _, _) => Err(format!("view {view} shows a run of tests")),
             (View::Run(_), _, _) => Err(format!("view {view} shows an Actions run")),
             (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
-            (View::Conflicts(_), _, _) => Err(format!(
-                "view {view} shows conflicts; go to one with resolve_conflict"
-            )),
             (shown, lines, path) if self.holding => {
                 if let (View::Code(code), Some(lines)) = (&shown, lines) {
                     code.read(cx).check_lines(lines, cx)?;
@@ -1990,6 +2050,9 @@ impl Workspace {
             (View::Code(code), Some(lines), None) => {
                 code.update(cx, |code, cx| code.scroll_to(lines, window, cx))
             }
+            (View::Conflicts(conflicts), lines, path) => conflicts.update(cx, |view, cx| {
+                view.go_to_place(path.as_deref(), lines.map(|lines| lines.start), cx)
+            }),
             (View::Diff(diff), lines, path) => diff.update(cx, |diff, cx| {
                 if let Some(path) = path {
                     let path = crate::instance::within(diff.repo(), &path)?;
@@ -2126,8 +2189,11 @@ impl Workspace {
         match tab {
             SideTab::Question | SideTab::Tour | SideTab::Findings => true,
             // It also holds the last accepted one, which waits for no one.
-            SideTab::Patch => (self.proposals.iter())
-                .any(|p| p.status == detente_core::command::ProposalStatus::Pending),
+            SideTab::Patch => {
+                let pending = detente_core::command::ProposalStatus::Pending;
+                !self.patches_withdrawn.is_empty()
+                    || self.proposals.iter().any(|p| p.status == pending)
+            }
             SideTab::Messages => self.composing.is_some(),
             _ => false,
         }
@@ -2138,6 +2204,22 @@ impl Workspace {
     pub(crate) fn bring_side_tab(&mut self, tab: SideTab) {
         self.side_tab = Some(tab);
         self.side_put_away = false;
+    }
+
+    /// Goes from the patches, with none left to decide on, to a section that has something new for
+    /// the user, when there is one. The last accepted patch can be taken back in its section.
+    pub(crate) fn leave_decided_patches(&mut self, cx: &gpui::App) {
+        if self.side_front() != Some(SideTab::Patch) || self.side_waits(SideTab::Patch) {
+            return;
+        }
+        let states = self.finding_states(cx);
+        let next = self.side_present.iter().copied().find(|&tab| match tab {
+            SideTab::Findings => states.iter().any(|found| found.status == Triage::Open),
+            tab => self.side_waits(tab),
+        });
+        if next.is_some() {
+            self.side_tab = next;
+        }
     }
 
     /// What the side panel shows, for a client to read.
@@ -2321,7 +2403,7 @@ impl Workspace {
             Some(View::Code(code)) => {
                 code.update(cx, |code, cx| code.search_start(&search, window, cx));
             }
-            Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_in_code(cx)) => {
+            Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_to_search(cx)) => {
                 // Read when the diff's request for the code view arrives.
                 self.search_on_open = Some(search);
             }
@@ -2345,18 +2427,61 @@ impl Workspace {
             column: 0,
         };
         let search = self.search_on_open.take();
+        let (from, first_new) = (self.active_tab(), self.next_view());
         match self.show(repo, event.rev.clone(), to, None, window, cx) {
-            Ok(_) => {
-                if let Some(search) = search
-                    && let Some(View::Code(code)) = self.active_view().cloned()
-                {
-                    code.update(cx, |code, cx| code.search_start(&search, window, cx));
+            Ok(id) => {
+                if let Some(search) = search {
+                    self.search_from(id, from, id >= first_new, search, window, cx);
                 }
             }
             Err(error) => diff.update(cx, |diff, cx| {
                 diff.status = Some(error);
                 cx.notify();
             }),
+        }
+    }
+
+    /// Begins `search` in code view `id`, which `opened` for it, to go back to view `from` when it
+    /// is closed without going anywhere.
+    pub(crate) fn search_from(
+        &mut self,
+        id: u64,
+        from: Option<u64>,
+        opened: bool,
+        search: crate::code::Search,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(code) = self.code_view(id, cx) else {
+            return;
+        };
+        code.update(cx, |code, cx| {
+            code.search_from = from
+                .filter(|from| *from != id)
+                .map(|from| crate::code::SearchLeft { from, opened });
+            code.search_start(&search, window, cx);
+        });
+    }
+
+    /// Shows the view again that a search was begun from, closing the one opened for it.
+    fn leave_search(
+        &mut self,
+        code: &Entity<CodeView>,
+        left: &crate::code::SearchLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = |view: &View| view.code() == Some(code);
+        let id = self.tabs().find(|tab| shown(&tab.view)).map(|tab| tab.id);
+        let Some((pane, index)) = self.place_of(left.from) else {
+            return;
+        };
+        self.activate(pane, index, window, cx);
+        // It holds nothing: what was searched for is kept by the search.
+        if let Some(id) = id.filter(|_| left.opened)
+            && self.close(id, window, cx).is_ok()
+        {
+            self.closed.pop();
         }
     }
 
@@ -2900,7 +3025,7 @@ impl Workspace {
                     let id = this.keep_front(here, window, cx, |this, window, cx| {
                         this.show_text(repo, None, location, text, None, window, cx)
                     })?;
-                    let view = this.code_view(id)?;
+                    let view = this.code_view(id, cx)?;
                     view.update(cx, |view, cx| view.mark_log(marks, cx));
                     Ok(id)
                 });
@@ -3039,7 +3164,7 @@ impl Workspace {
                 };
                 let opened = this
                     .show(repo, Some(before), location, None, window, cx)
-                    .and_then(|id| this.code_view(id));
+                    .and_then(|id| this.code_view(id, cx));
                 match opened {
                     Ok(view) => view.update(cx, |view, cx| {
                         if !view.blaming {
@@ -3412,6 +3537,55 @@ impl Workspace {
         })
         .detach();
         cx.subscribe_in(view, window, Self::go_beside).detach();
+        cx.subscribe_in(view, window, Self::leave_search).detach();
+        cx.subscribe_in(view, window, Self::compare_with_disk)
+            .detach();
+    }
+
+    /// Shows how the unsaved edits in `view` differ from the file on disk, as a diff read off the
+    /// UI thread.
+    fn compare_with_disk(
+        &mut self,
+        view: &Entity<CodeView>,
+        _: &crate::code::on_disk::CompareWithDisk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let code = view.read(cx);
+        let (repo, path) = (code.repo().clone(), code.location.path.clone());
+        let edited = code.text_to_save(cx);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let label = format!("{name}: on disk -> yours");
+        let (asked, here) = (self.next_show(), self.shown());
+        let read = repo.clone();
+        let reading = crate::busy::read("Comparing", cx, async move {
+            let (disk, yours) = read.trees_beside(&path, &edited)?;
+            let diff = crate::diff::Read::new(&read, &disk, Some(&yours), None)?;
+            Ok((disk, yours, diff))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
+                let shown = read.and_then(|(disk, yours, read)| {
+                    this.keep_front(here, window, cx, |this, window, cx| {
+                        let (yours, read) = (Some(yours), Some(read));
+                        this.open_diff_read(repo, None, disk, yours, read, None, window, cx)
+                    })
+                });
+                match shown.map(|view| this.diff(view).cloned()) {
+                    Ok(Some(diff)) => diff.update(cx, |diff, cx| {
+                        diff.label = Some(label);
+                        cx.notify();
+                    }),
+                    Ok(None) => {}
+                    Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Goes to a place asked for in `view` in the tab that keeps its file's unsaved edits.
@@ -3635,11 +3809,37 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_conflicts_read(repo, |_| None, window, cx);
+    }
+
+    /// Shows the conflicts of the repository shown, or says that it has none and no operation is
+    /// in progress in it.
+    fn show_conflicts_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.tree_repository(cx) else {
+            return self.tell("no repository is shown", cx);
+        };
+        let none = |(session, repo): &(detente_core::resolution::Session, Repo)| {
+            let none = session.files.is_empty() && session.other.is_empty();
+            (none && repo.operation().is_none()).then_some("nothing is in conflict")
+        };
+        self.show_conflicts_read(Repo::at(root), none, window, cx);
+    }
+
+    /// Shows the conflicts of `repo`, unless `refused` says why not once they are read.
+    fn show_conflicts_read(
+        &mut self,
+        repo: Repo,
+        refused: fn(&(detente_core::resolution::Session, Repo)) -> Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let loading = cx.background_spawn(async move {
             let session = detente_core::resolution::Session::load(&repo);
-            session
-                .map(|session| (session, repo))
-                .map_err(|e| e.to_string())
+            let loaded = (session.map_err(|e| e.to_string())?, repo);
+            match refused(&loaded) {
+                Some(why) => Err(why.to_owned()),
+                None => Ok(loaded),
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await;
@@ -3965,13 +4165,13 @@ impl Workspace {
         let (pane, index, id, view) = self.pull_tab(place, cx)?;
         self.activate(pane, index, window, cx);
         if self.holding {
-            self.pend_place(id, place);
+            self.pend_place(id, &place.path, place.lines);
         } else if let Some(diff) = view.diff() {
             let line = place.lines.map(|l| l.start);
             let number = place.pull.unwrap_or_default();
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
                 .map_err(|e| format!("#{number}: {e}"))?;
-            self.mark_place(id, place, cx);
+            self.mark_place(id, &place.path, place.lines, cx);
         }
         Ok(id)
     }
@@ -3984,7 +4184,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        let read = match read {
+            PlaceRead::Conflicts(repo, text, session) => {
+                // Those another window has open are settled there.
+                let open = crate::conflicts::view_of(repo.root(), cx);
+                let here = |view| self.tabs().any(|tab| tab.view.conflicts() == Some(view));
+                if open.as_ref().is_none_or(here) {
+                    return self.open_conflict_place(repo, *session, &place, window, cx);
+                }
+                PlaceRead::File(repo, text)
+            }
+            read => read,
+        };
         let (repo, base, read) = match read {
+            PlaceRead::Conflicts(..) => return Err("the conflicts are open elsewhere".into()),
             PlaceRead::File(repo, text) => {
                 return self
                     .open_text(
@@ -4013,36 +4226,78 @@ impl Workspace {
         )?;
         let line = place.lines.map(|l| l.start);
         if self.holding {
-            self.pend_place(view, &place);
+            self.pend_place(view, &place.path, place.lines);
         } else if let Some(diff) = self.diff(view).cloned() {
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))?;
-            self.mark_place(view, &place, cx);
+            self.mark_place(view, &place.path, place.lines, cx);
         }
         Ok(view)
     }
 
-    /// Highlights the lines of `place`, shown in diff view `view`, in place of those of the last
-    /// one there, as [`Self::open_text`] does in a file.
-    fn mark_place(&mut self, view: u64, place: &command::Place, cx: &mut Context<Self>) {
+    /// Shows `place`, of a file with conflicts, in the conflict tab: at the conflict that has its
+    /// first line, counted in the file's result as `get_conflicts` does (AGENT-8).
+    fn open_conflict_place(
+        &mut self,
+        repo: Repo,
+        session: detente_core::resolution::Session,
+        place: &command::Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let (view, conflicts) = self.open_conflicts(session, Some(repo), window, cx)?;
+        if self.holding {
+            self.pend_place(view, &place.path, place.lines);
+        } else {
+            let line = place.lines.map(|lines| lines.start);
+            conflicts.update(cx, |view, cx| view.go_to_place(Some(&place.path), line, cx))?;
+        }
+        Ok(view)
+    }
+
+    /// Goes to `lines` of changed file `path` in diff view `view`, once the user follows when
+    /// moves are held, and highlights them. Returns the highlight's id.
+    pub(crate) fn go_in_diff(
+        &mut self,
+        view: u64,
+        path: &std::path::Path,
+        lines: Lines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<u64>, String> {
+        if self.holding {
+            self.pend_place(view, path, Some(lines));
+        } else if let Some(diff) = self.diff(view).cloned() {
+            let line = Some(lines.start);
+            diff.update(cx, |diff, cx| diff.show_file(path, line, window, cx))?;
+        }
+        Ok(self.mark_place(view, path, Some(lines), cx))
+    }
+
+    /// Highlights `lines` of `path`, shown in diff view `view`, in place of those of the last
+    /// place there, as [`Self::open_text`] does in a file.
+    fn mark_place(
+        &mut self,
+        view: u64,
+        path: &std::path::Path,
+        lines: Option<Lines>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
         if let Some(old) = self.opened_at.remove(&view) {
             self.clear_mark(view, old, cx);
         }
-        let Some(lines) = place.lines else {
-            return;
-        };
         let mark = crate::diff::Mark {
             id: 0,
-            path: place.path.clone(),
-            lines,
+            path: path.to_path_buf(),
+            lines: lines?,
             columns: None,
             style: Style::Focus,
             owner: Owner::Agent,
             note: None,
             bookmark: None,
         };
-        if let Ok(id) = self.mark_diff(view, mark, cx) {
-            self.opened_at.insert(view, id);
-        }
+        let id = self.mark_diff(view, mark, cx).ok()?;
+        self.opened_at.insert(view, id);
+        Some(id)
     }
 
     /// The first tab (in pane `pane`, else in the focused one, then in any) whose view `matches`:
@@ -4129,7 +4384,7 @@ impl Workspace {
     }
 
     /// The pane view `id` is in, and its index there.
-    fn place_of(&self, id: u64) -> Option<(u64, usize)> {
+    pub(crate) fn place_of(&self, id: u64) -> Option<(u64, usize)> {
         let at = |p: &Pane| p.tabs.iter().position(|tab| tab.id == id);
         (self.panes().into_iter()).find_map(|p| Some((p.id, at(p)?)))
     }
@@ -4350,7 +4605,7 @@ impl Workspace {
             .panes()
             .into_iter()
             .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == view)?)))
-            .ok_or(format!("no view {view}"))?;
+            .ok_or_else(|| self.no_view(view, cx))?;
         let visited = self.visited.clone();
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no view {view}"));
@@ -4380,7 +4635,7 @@ impl Workspace {
             });
         }
         let was_shown = index == p.active;
-        let what = crate::reopen::of(&p.tabs[index].view, cx);
+        let what = crate::reopen::Kept::of(&p.tabs[index].view, cx);
         p.tabs.remove(index);
         // Closing the shown tab goes back to the pane's tab used last, else to its neighbor.
         let used = was_shown
@@ -4402,10 +4657,16 @@ impl Workspace {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
             self.root = self.prune(root).unwrap_or_else(|| empty_pane(pane));
         }
+        // With the focused pane gone, the one the user was in before has the keys.
+        let before = || {
+            let place = |id: &u64| self.place_of(*id).map(|(pane, _)| pane);
+            visited.iter().rev().find_map(place)
+        };
         let focused = self
             .panes()
             .iter()
             .find(|p| p.id == self.focused)
+            .or(self.panes().iter().find(|p| Some(p.id) == before()))
             .or(self.panes().first())
             .map(|p| (p.id, p.active));
         if let Some((pane, index)) = focused {
@@ -4514,6 +4775,20 @@ impl Workspace {
         self.activate(id, 0, window, cx);
     }
 
+    /// Shows the focused pane's file in a new pane beside it too, however many tabs it has;
+    /// another view is moved there ([`Self::split`]).
+    pub fn split_same(
+        &mut self,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.active_view().and_then(|view| view.code().cloned()) {
+            Some(code) => self.split_file(&code, direction, window, cx),
+            None => self.split(direction, window, cx),
+        }
+    }
+
     /// Shows the file of `code` in a new pane beside the focused one too, at the same lines.
     fn split_file(
         &mut self,
@@ -4553,7 +4828,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_tree_file(path, Some(Direction::Row), None, window, cx);
+        self.open_tree_file(path, None, Some(Direction::Row), None, window, cx);
     }
 
     /// Runs `open` with a new pane to the right of the focused one, or below it for
@@ -5351,6 +5626,14 @@ impl Workspace {
         self.agent_views.contains(&view)
     }
 
+    /// What `tab` shows, and whether that has unsaved edits, which is read from disk.
+    fn told(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
+        ViewInfo {
+            edits: tab.view.edits(cx),
+            ..self.info(tab, cx)
+        }
+    }
+
     pub(crate) fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
         let of = |shows, repo: &std::path::Path, path| ViewInfo {
             view: tab.id,
@@ -5360,6 +5643,7 @@ impl Workspace {
             rev: None,
             base: None,
             agent: self.agent_views.contains(&tab.id),
+            edits: Default::default(),
         };
         let issue = |number| std::path::PathBuf::from(format!("issue #{number}"));
         let run = |id| std::path::PathBuf::from(format!("run {id}"));
@@ -5610,10 +5894,10 @@ impl Render for Workspace {
         // A section that comes takes the front, as does one the agent adds to; the activity's
         // entries do not.
         let seen = [
-            self.next_question,
-            self.next_proposal,
-            self.next_tour,
-            self.next_finding,
+            self.questions.last().map_or(0, |asked| asked.id),
+            self.proposals.last().map_or(0, |patch| patch.id),
+            self.tours.last().map_or(0, |tour| tour.id),
+            self.findings.last().map_or(0, |found| found.id),
         ];
         let added = [
             SideTab::Question,
@@ -5807,12 +6091,15 @@ impl Render for Workspace {
             window.focus(&focus, cx);
         }
         // The commit box says so itself, where the sign would be over it.
-        let commit_said = crate::diff::committing(cx).is_some()
-            && !self.tree.hidden
-            && !self.tree.all_files
-            && (self.active_view().and_then(View::diff)).is_some_and(|d| d.read(cx).stages());
+        let commit_said = (self.active_view().and_then(View::diff))
+            .map(|diff| diff.read(cx))
+            .filter(|diff| diff.stages() && !self.tree.hidden && !self.tree.all_files)
+            .and_then(|diff| diff.staging.committing);
         let mut context = gpui::KeyContext::default();
         context.add(WORKSPACE_CONTEXT);
+        if crate::settings::settings(cx).vim {
+            context.add(crate::vim::VIM_CONTEXT);
+        }
         if self.updating.is_some() {
             context.add(crate::UPDATE_CONTEXT);
         }
@@ -5824,7 +6111,7 @@ impl Render for Workspace {
             .bg(bg)
             .text_color(fg)
             // What is being waited for from GitHub or git, over the views (WORKSP-15).
-            .children(crate::busy::indicator(cx).filter(|_| !commit_said))
+            .children(crate::busy::indicator(commit_said, cx))
             .children(menus)
             .children(bar)
             .children(settings_error)
@@ -5860,7 +6147,14 @@ impl Render for Workspace {
                     true => Direction::Column,
                     false => Direction::Row,
                 });
-                this.open_tree_file(open.path.clone(), side, open.at, window, cx)
+                this.open_tree_file(
+                    open.path.clone(),
+                    open.of.clone(),
+                    side,
+                    open.at,
+                    window,
+                    cx,
+                )
             }))
             .on_action(cx.listener(|this, _: &crate::NewFile, window, cx| {
                 this.ask_files(crate::files::Ask::File, window, cx)
@@ -5931,6 +6225,27 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
                 this.split(Direction::Column, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::SplitFileRight, window, cx| {
+                this.split_same(Direction::Row, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::SplitFileDown, window, cx| {
+                this.split_same(Direction::Column, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneLeft, window, cx| {
+                this.focus_beside(Beside::Left, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneRight, window, cx| {
+                this.focus_beside(Beside::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneAbove, window, cx| {
+                this.focus_beside(Beside::Above, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneBelow, window, cx| {
+                this.focus_beside(Beside::Below, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowPrevious, window, cx| {
+                this.show_previous(window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextPane, window, cx| this.focus_pane(1, window, cx)))
             .on_action(
@@ -6064,13 +6379,20 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &PreviousFinding, window, cx| {
                     this.step_finding(-1, window, cx)
                 }))
-                .on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
-                    this.triage_selected(Triage::Accepted, cx)
-                }))
-                .on_action(cx.listener(|this, _: &DismissFinding, _, cx| {
-                    this.triage_selected(Triage::Dismissed, cx)
-                }))
             })
+            .when(
+                !self.findings.is_empty() || self.open_tour().is_some(),
+                |root| {
+                    root.on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
+                        this.triage_selected(Triage::Accepted, cx)
+                    }))
+                    .on_action(cx.listener(
+                        |this, _: &DismissFinding, _, cx| {
+                            this.triage_selected(Triage::Dismissed, cx)
+                        },
+                    ))
+                },
+            )
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
@@ -6090,6 +6412,15 @@ impl Render for Workspace {
                     true => this.close_update(window, cx),
                     false => cx.propagate(),
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::DismissNotice, _, cx| {
+                match this.notice.take().is_some() {
+                    true => cx.notify(),
+                    false => cx.propagate(),
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowConflicts, window, cx| {
+                this.show_conflicts_here(window, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),
@@ -6255,7 +6586,11 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|this, _: &crate::InteractiveRebase, window, cx| {
-                    this.edit_commits(None, window, cx)
+                    let from = match this.active_view() {
+                        Some(View::Graph(graph)) => graph.read(cx).rebased_from(),
+                        _ => None,
+                    };
+                    this.edit_commits(from, window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::MergeBranch, window, cx| {

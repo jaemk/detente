@@ -50,7 +50,8 @@ impl Step {
 pub struct Plan {
     /// The commit they are on, or `None` when the first has no parent.
     pub base: Option<String>,
-    /// `HEAD` as they were read.
+    /// The branch checked out as they were read, and the commit it was at.
+    pub branch: Option<String>,
     pub head: String,
     pub steps: Vec<Step>,
     /// Whether the other branches at the commits move along (`rebase.updateRefs`).
@@ -220,6 +221,7 @@ impl Repo {
         let moves = text(&["config", "--type=bool", "--get", "rebase.updateRefs"]);
         Ok(Plan {
             base,
+            branch: self.checked_out().ok(),
             head,
             steps,
             moves_branches: moves.is_ok_and(|on| on == "true"),
@@ -236,6 +238,7 @@ impl Repo {
         if let Some(op) = self.operation() {
             return Err(failed(format!("a {op} is in progress")));
         }
+        self.still_on(plan.branch.as_deref()).map_err(failed)?;
         // Commits made since the plan was read are not in it, and would be lost.
         if self.head_id().as_ref() != Some(&plan.head) {
             return Err(failed("the branch has moved since: start again".into()));
@@ -424,6 +427,14 @@ mod tests {
         assert!(plan.problem().is_some());
         plan.steps[1].action = Action::Pick;
         assert_eq!(plan.problem(), None);
+
+        // Nor is another branch rebased, one at the same commit.
+        git(&d, &["switch", "-qc", "other"]);
+        assert_eq!(
+            repo.rebase(&plan),
+            Err("could not rebase: main is not checked out any more".into())
+        );
+        git(&d, &["switch", "-q", "main"]);
 
         // A commit made since would be lost.
         commit(&d, "four", "four", "four");

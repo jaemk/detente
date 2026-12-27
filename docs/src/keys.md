@@ -52,6 +52,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
+## `ConflictsEnded`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
+
 ## `ResultEditor`
 
 | Keys | Action | Does |
@@ -150,6 +156,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
+| `shift-f10` | `OpenCommitMenu` | Open the menu of the commit chosen in the commit graph. |
+| `menu` | `OpenCommitMenu` | Open the menu of the commit chosen in the commit graph. |
 | `secondary-f` | `SearchCommits` | Search the commit graph's commits. |
 
 ## `Settings`
@@ -268,6 +276,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 | `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
+| `alt-cmd-c / alt-c` | `MatchCase` | Finding in a file or everywhere matches only the same case, or any again. |
+| `alt-cmd-w / alt-w` | `MatchWholeWord` | Finding in a file or everywhere matches only whole words, or any text again. |
+| `alt-cmd-r / alt-r` | `MatchExpression` | Finding in a file or everywhere reads the text as a regular expression, or as it is again. |
 
 ## `DiffFind > Input`
 
@@ -281,12 +292,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `f4` | `NextResult` | Go to the next of the places last listed, once the list is closed: definitions, references, implementations, or callers, or the lines Find Everywhere found. |
 | `shift-f4` | `PreviousResult` | Go to the previous of the places last listed. |
-| `f9` | `NextStep` | Go to the next step of the tour under way. |
+| `f9` | `NextStep` | Go to the next step of the tour under way, or end it at the last. |
 | `shift-f9` | `PreviousStep` | Go to the previous step of the tour under way. |
 | `f10` | `NextFinding` | Select the next finding, in the list's order. |
 | `shift-f10` | `PreviousFinding` | Select the previous finding. |
-| `alt-cmd-a / ctrl-alt-a` | `AcceptFinding` | Accept the selected finding, or reopen it when accepted. |
-| `alt-cmd-d / ctrl-alt-d` | `DismissFinding` | Dismiss the selected finding, or reopen it when dismissed. |
+| `alt-cmd-a / ctrl-alt-a` | `AcceptFinding` | Accept the selected finding, or reopen it when accepted; in a tour, agree with its step. |
+| `alt-cmd-d / ctrl-alt-d` | `DismissFinding` | Dismiss the selected finding, or reopen it when dismissed; in a tour, dismiss its step. |
 | `alt-cmd-b / ctrl-alt-b` | `ToggleSidePanel` | Hide the side panel, or show it again. |
 | `secondary-b` | `ToggleFileTree` | Collapse the file tree to a strip, or show it again. |
 | `ctrl-cmd-b / ctrl-shift-b` | `OpenInGitHub` | Open the selected lines (the cursor's when nothing is selected) of the focused view's file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree. |
@@ -390,6 +401,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 
+## `Workspace && !VimFile`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `escape` | `DismissNotice` | Dismiss what the bar at the window's foot says. |
+
 ## `VimNormal`
 
 | Keys | Action | Does |
@@ -440,9 +457,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-d` | `vim::HalfPageDown` | Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`). |
 | `ctrl-u` | `vim::HalfPageUp` | Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`). |
 | `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
+| `g f` | `vim::GoToFile` | Open the file named at the cursor, at the line after its name (`gf`). |
 | `shift-k` | `input::ShowHover` | Show the type and the documentation of the name at the cursor. |
-| `ctrl-o` | `GoBack` | Go back to the previous location. |
-| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `/` | `vim::SearchForward` | Type a search for the text after the cursor (`/`). |
 | `?` | `vim::SearchBackward` | Type a search for the text before the cursor (`?`). |
 | `:` | `vim::ExCommand` | Open the box to type an ex command in (`:`): a line number, `w`, `q`, `wq`, `s`. |
@@ -498,6 +514,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `g v` | `vim::ReselectVisual` | Select the last visual selection again (`gv`). |
+| `shift-z shift-z` | `vim::SaveAndClose` | Save the file and close its tab (`ZZ`). |
+| `shift-z shift-q` | `vim::CloseUnsaved` | Close the tab without saving (`ZQ`). |
 | `g i` | `vim::InsertAgain` | Enter insert mode where it was last left (`gi`). |
 | `&` | `vim::RepeatSubstitute` | Repeat the last `:s` on the cursor's line, without its flags (`&`). |
 | `g &` | `vim::RepeatSubstituteEverywhere` | Repeat the last `:s` on every line, with its flags (`g&`). |
@@ -559,29 +577,64 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
-| `y` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
+| `y` | `vim::Yank` | Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode, `yy` otherwise). |
+| `shift-v` | `vim::VisualLine` | Select whole lines from the cursor's as it moves, or stop selecting (`V`). |
+| `w` | `vim::NextWord` | Move to the next word's start (`w`). |
+| `b` | `vim::PreviousWord` | Move to the previous word's start (`b`). |
+| `0` | `vim::LineStart` | Move to the line's start, or add a 0 to the count (`0`). |
+| `^` | `vim::FirstNonBlank` | Move to the line's first character that is not blank (`^`). |
+| `$` | `vim::LineEnd` | Move to the line's end (`$`). |
+| `}` | `vim::ParagraphForward` | Move to the next empty line (`}`). |
+| `{` | `vim::ParagraphBack` | Move to the previous empty line (`{`). |
+| `*` | `vim::SearchWord` | Search for the word at the cursor (`*`). |
+| `#` | `vim::SearchWordBackward` | Search backward for the word at the cursor (`#`). |
+| `ctrl-e` | `vim::ScrollDown` | Scroll the view down a line, or the count's, keeping the cursor unless it would leave the view (`ctrl-e`). |
+| `ctrl-y` | `vim::ScrollUp` | Scroll the view up a line, or the count's, the same way (`ctrl-y`). |
+| `z z` | `vim::ScrollCursorCenter` | Scroll the cursor's line to the middle of the view (`zz`). |
+| `z t` | `vim::ScrollCursorTop` | Scroll the cursor's line to the top of the view (`zt`). |
+| `z b` | `vim::ScrollCursorBottom` | Scroll the cursor's line to the bottom of the view (`zb`). |
+| `shift-h` | `vim::ScreenTop` | The first line in view, or the count's from it (`H`). |
+| `shift-m` | `vim::ScreenMiddle` | The middle line in view (`M`). |
+| `shift-l` | `vim::ScreenBottom` | The last line in view, or the count's before it (`L`). |
+| `1` | `vim::Count1` | Start or extend the count of the next motion (`1` to `9`). |
+| `2` | `vim::Count2` | 2, in a count. |
+| `3` | `vim::Count3` | 3, in a count. |
+| `4` | `vim::Count4` | 4, in a count. |
+| `5` | `vim::Count5` | 5, in a count. |
+| `6` | `vim::Count6` | 6, in a count. |
+| `7` | `vim::Count7` | 7, in a count. |
+| `8` | `vim::Count8` | 8, in a count. |
+| `9` | `vim::Count9` | 9, in a count. |
 | `/` | `FindInDiff` | Find text in the shown file of a diff, filling each match. |
 | `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-n` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
-## `VimNormal || VimDiff`
+## `VimNormal || VimDiff || (Vim && !Input)`
 
 | Keys | Action | Does |
 |------|--------|------|
-| `ctrl-w` | `vim::WindowCommand` | Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. |
-| `ctrl-w h` | `PreviousPane` | Focus the previous pane. |
-| `ctrl-w k` | `PreviousPane` | Focus the previous pane. |
+| `ctrl-w` | `vim::WindowCommand` | Wait for a window command: `h j k l w W v s c q` or an arrow after `ctrl-w`. |
+| `ctrl-w h` | `FocusPaneLeft` | Focus the pane to the left, or from the leftmost the file tree. |
+| `ctrl-w j` | `FocusPaneBelow` | Focus the pane below. |
+| `ctrl-w k` | `FocusPaneAbove` | Focus the pane above. |
+| `ctrl-w l` | `FocusPaneRight` | Focus the pane to the right, or from the file tree the pane focused last. |
+| `ctrl-w left` | `FocusPaneLeft` | Focus the pane to the left, or from the leftmost the file tree. |
+| `ctrl-w down` | `FocusPaneBelow` | Focus the pane below. |
+| `ctrl-w up` | `FocusPaneAbove` | Focus the pane above. |
+| `ctrl-w right` | `FocusPaneRight` | Focus the pane to the right, or from the file tree the pane focused last. |
 | `ctrl-w shift-w` | `PreviousPane` | Focus the previous pane. |
-| `ctrl-w l` | `NextPane` | Focus the next pane. |
-| `ctrl-w j` | `NextPane` | Focus the next pane. |
 | `ctrl-w w` | `NextPane` | Focus the next pane. |
 | `ctrl-w ctrl-w` | `NextPane` | Focus the next pane. |
 | `g t` | `NextTab` | Show the focused pane's next tab, wrapping. |
 | `g shift-t` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
-| `ctrl-w v` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right, or show its only file in both. |
-| `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below, or show its only file in both. |
+| `ctrl-w v` | `SplitFileRight` | Show the focused pane's file in a new pane to the right as well. |
+| `ctrl-w s` | `SplitFileDown` | Show the focused pane's file in a new pane below as well. |
+| `ctrl-^` | `ShowPrevious` | Show what was shown before what is shown now, and with the same key again go back. |
+| `ctrl-6` | `ShowPrevious` | Show what was shown before what is shown now, and with the same key again go back. |
 | `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab. |
 | `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab. |
+| `ctrl-o` | `GoBack` | Go back to the previous location. |
+| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 
 ## `VimPending > Input`
 
@@ -594,6 +647,22 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
+| `up` | `vim::TypedBefore` | In the box of a search or a command, go back through those typed before that start as this one does. |
+| `down` | `vim::TypedAfter` | In the box of a search or a command, go on to those typed after. |
+| `ctrl-p` | `vim::TypedBefore` | In the box of a search or a command, go back through those typed before that start as this one does. |
+| `ctrl-n` | `vim::TypedAfter` | In the box of a search or a command, go on to those typed after. |
+| `tab` | `vim::CompletePath` | In the box of a command, complete the file it is given, or go on to the next one. |
+| `shift-tab` | `vim::CompletePathBack` | In the box of a command, complete the file it is given to the one before. |
+| `ctrl-r` | `vim::InsertRegister` | Type the text of the register named next (`ctrl-r` in insert mode). |
+| `ctrl-r ctrl-w` | `vim::InsertCursorWord` | In the box of a search or a command, put the word at the text's cursor (`ctrl-r ctrl-w`). |
+
+## `Vim > Input && !VimNormal`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-w` | `input::DeleteToPreviousWordStart` | Delete the word before the cursor. |
+| `ctrl-u` | `input::DeleteToBeginningOfLine` | Delete the line before the cursor. |
+| `ctrl-h` | `input::Backspace` | Delete the character before the cursor. |
 
 ## `VimInsert > Input`
 
@@ -639,6 +708,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-a` | `NewFolder` | Ask for the path of a directory to make, as for a file. |
 | `r` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file. |
 | `d` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
+| `/` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 
@@ -656,8 +728,23 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `j` | `SelectNext` | Highlight the next item of a picker or list. |
 | `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `o` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
+
+## `CommitGraph && VimList`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `/` | `SearchCommits` | Search the commit graph's commits. |
+
+## `Rebase && VimList`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `shift-j` | `MoveCommitDown` | Move the selected commit of a rebase after the one under it. |
+| `shift-k` | `MoveCommitUp` | Move the selected commit of a rebase before the one over it. |
 
 ## `VimConflicts`
 
@@ -672,7 +759,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `c b` | `AcceptOursThenTheirs` | Resolve the current conflict with our side, then theirs. |
 | `c shift-b` | `AcceptTheirsThenOurs` | Resolve the current conflict with their side, then ours. |
 | `c a` | `AcceptBase` | Resolve the current conflict with the merge base. |
-| `u` | `Reopen` | Reopen the current conflict. |
+| `u` | `UndoChoice` | Undo the last choice made in the conflict view. |
 | `i` | `EditResult` | Edit the current conflict's result. |
 | `shift-i` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
 | `j` | `LineDown` | Move a diff's cursor down a line, or scroll the conflicts. |
@@ -681,7 +768,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
-| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
 | `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
@@ -831,6 +917,7 @@ These are in the menus or the command palette, and can be given keys.
 | `RunFailedTests` | Run again only the tests that failed in the run shown. |
 | `RunTests` | Run the tests of the pull request in front, else of the shown repository's work tree, in a tab. |
 | `ShowCallers` | List the callers of the function at the cursor. |
+| `ShowConflicts` | Show the conflicts of the repository shown. |
 | `ShowConversation` | Show a pull request's conversation in the side panel. |
 | `ShowGitHubSettings` | Show the GitHub account, where the token is from, and the hosts in the settings tab. |
 | `ShowHistory` | List the commits of the checked out branch, newest first; choosing one shows what it changed. |

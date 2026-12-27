@@ -26,7 +26,7 @@ const SELECTION: &str = "detente://selection";
 const STEP_WAIT: Duration = Duration::from_secs(60);
 
 /// Refuses what needs the session's window when it has none.
-const NO_WINDOW: &str = "the session has no window; call open first (if it had one, the user \
+pub const NO_WINDOW: &str = "the session has no window; call open first (if it had one, the user \
                          closed it, and its findings, questions, and patches are gone)";
 
 /// Refuses what was sent to the session's window after the user closed it.
@@ -66,8 +66,7 @@ pub struct Server<'a> {
     github: Box<Clients<'a>>,
     /// What `set_label` titles the session's windows with, in place of the session's name.
     label: Option<String>,
-    /// Since when it runs, when it takes back the window an earlier process of the session left,
-    /// and tells its own windows the directory it works in so that the next one can.
+    /// Since when it runs, when it takes back the window an earlier process of the session left.
     resumes: Option<Instant>,
     /// Whether the user closed a window of the session: it does not take back another's then.
     lost_window: bool,
@@ -134,17 +133,23 @@ impl<'a> Server<'a> {
     }
 
     /// The result of asking where question, tour, or patch (`kind`) `id` stands: `outcome`,
-    /// and while it is pending `wait`, a shell command that waits for the user in its place.
-    fn standing(&self, kind: &str, id: u64, outcome: Outcome) -> Result<Value, String> {
+    /// and while it is pending `wait`, a shell command that waits for the user in its place, with
+    /// how to run it when the agent is not told yet.
+    fn standing(&mut self, kind: &str, id: u64, outcome: Outcome) -> Result<Value, String> {
         let pending = outcome.pending();
         let mut value = to_value(outcome)?;
         if let (true, Some(window)) = (pending, self.window) {
             let exe = self.shell_exe();
             value["wait"] = json!(format!("{exe} wait {kind} {id} --window {window}"));
+            let told = self.send(Target::Window(window), Command::Advise);
+            if matches!(told, Ok(Outcome::Advised { first: false })) {
+                return Ok(value);
+            }
             value["next"] = json!(format!(
                 "Run `wait` as a background shell command (in Claude Code, Bash with \
                  run_in_background) and go on; you are told when it exits, with the user's \
-                 result as JSON. Do not run it in the foreground, sleep, poll, or call \
+                 result as JSON. If it was stopped and printed none, run it again: the {kind} is \
+                 still open. Do not run it in the foreground, sleep, poll, or call \
                  await_{await_kind}: each stalls you until the user decides, and they cannot \
                  talk to you meanwhile. If they answer in the chat instead, call cancel_{kind}.",
                 await_kind = match kind {
@@ -438,7 +443,7 @@ impl<'a> Server<'a> {
         };
         let args = &match args {
             Value::Null => json!({}),
-            args => given(name, "", &tool["inputSchema"], args)?,
+            args => given(name, "", &tool["inputSchema"], &own_names(name, args))?,
         };
         match name {
             "open" => self.open(args),
@@ -505,7 +510,9 @@ impl<'a> Server<'a> {
             "submit_review" => self.submit_review(args),
             "get_threads" => self.get_threads(args),
             "get_conflicts" => self.repo_dir(args).and_then(|repo| {
-                to_value(self.send_making_window(Command::GetConflicts { repo })?)
+                let settled = flag(args, "settled")?;
+                let outcome = self.send_making_window(Command::GetConflicts { repo })?;
+                conflicts(outcome, settled)
             }),
             "resolve_conflict" => self.resolve_conflict(args),
             "mark_resolved" => self.repo_dir(args).and_then(|repo| {
@@ -528,12 +535,12 @@ impl<'a> Server<'a> {
                 };
                 let started = self.send_making_window(step)?;
                 if !started.pending() {
-                    return to_value(started);
+                    return conflicts(started, false);
                 }
                 // The step runs in the background: answered once it ends.
                 let check = Command::GetConflicts { repo };
                 let target = self.window.map_or(Target::New, Target::Window);
-                to_value(self.settle(target, check, STEP_WAIT)?)
+                conflicts(self.settle(target, check, STEP_WAIT)?, false)
             }),
             "reply_to_thread" => self.reply_to_thread(args),
             "resolve_thread" => self.resolve_thread(args),
@@ -556,7 +563,7 @@ impl<'a> Server<'a> {
                     let target = self.own_window()?;
                     self.send(target, Command::Close { view })
                 })
-                .and_then(to_value),
+                .and_then(arranged),
             "focus" => int(args, "view")
                 .and_then(|view| Ok((view, int(args, "pane")?)))
                 .and_then(|(view, pane)| {
@@ -566,7 +573,7 @@ impl<'a> Server<'a> {
                     let target = self.own_window()?;
                     self.send(target, Command::Focus { view, pane })
                 })
-                .and_then(to_value),
+                .and_then(arranged),
             "scroll" => int(args, "view")
                 .and_then(|view| view.ok_or_else(|| "scroll needs a view".to_string()))
                 .and_then(|view| {
@@ -578,7 +585,7 @@ impl<'a> Server<'a> {
                     let target = self.own_window()?;
                     self.send(target, Command::Scroll { view, lines, path })
                 })
-                .and_then(to_value),
+                .and_then(arranged),
             "propose_patch" => self.propose_patch(args),
             "await_patch" => self.await_patch(args),
             "cancel_patch" => self.cancel_patch(args),
@@ -687,17 +694,55 @@ impl<'a> Server<'a> {
     fn open(&mut self, args: &Value) -> Result<Value, String> {
         let path = string(args, "path")?.ok_or("open needs a path")?;
         let rev = string(args, "rev")?;
+        let note = note(args)?;
         let lines = lines(args)?;
         let dir = match string(args, "repo")? {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
         let mut open = command::open_command(&dir, &path, rev, lines)?;
-        if let Command::Open { pane, .. } = &mut open {
+        let mut at = None;
+        if let Command::Open { pane, lines, .. } = &mut open {
             *pane = int(args, "pane")?;
+            at = *lines;
         }
-        let outcome = self.send_making_window(open)?;
-        to_value(outcome)
+        self.open_noted(open, None, at, note)
+    }
+
+    /// Sends `open`, which shows `lines`, and puts `note` on them; for a diff, those of `path`.
+    fn open_noted(
+        &mut self,
+        open: Command,
+        path: Option<PathBuf>,
+        lines: Option<Lines>,
+        note: Option<String>,
+    ) -> Result<Value, String> {
+        let noted = match (note, lines) {
+            (Some(note), Some(lines)) => Some((note, lines)),
+            (Some(_), None) => return Err("note needs start_line".into()),
+            (None, _) => None,
+        };
+        let opened = self.send_making_window(open)?;
+        let (window, view) = match &opened {
+            Outcome::Opened { window, view, .. } => (*window, *view),
+            other => return Err(format!("unexpected answer {other:?}")),
+        };
+        let mut value = to_value(opened)?;
+        if let Some((note, lines)) = noted {
+            let annotate = Command::Annotate {
+                view,
+                path,
+                lines,
+                note,
+                style: None,
+            };
+            if let Outcome::Highlighted { highlight, .. } =
+                self.send(Target::Window(window), annotate)?
+            {
+                value["note"] = json!(highlight);
+            }
+        }
+        Ok(value)
     }
 
     fn open_diff(&mut self, args: &Value) -> Result<Value, String> {
@@ -705,25 +750,30 @@ impl<'a> Server<'a> {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
-        let (repo, path) = match string(args, "path")? {
-            Some(path) => match command::open_command(&dir, &path, None, None)? {
-                Command::Open { repo, path, .. } => (repo, Some(path)),
+        let note = note(args)?;
+        let given = lines(args)?;
+        let (repo, path, lines) = match string(args, "path")? {
+            Some(path) => match command::open_command(&dir, &path, None, given)? {
+                Command::Open {
+                    repo, path, lines, ..
+                } => (repo, Some(path), lines),
                 _ => return Err(format!("{path}: not a location")),
             },
+            None if given.is_some() => return Err("start_line needs path, a changed file".into()),
             None => {
                 let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
-                (repo.root().to_path_buf(), None)
+                (repo.root().to_path_buf(), None, None)
             }
         };
         let diff = Command::OpenDiff {
             repo,
-            path,
+            path: path.clone(),
             base: string(args, "base")?,
             rev: string(args, "rev")?,
+            lines,
             pane: int(args, "pane")?,
         };
-        let outcome = self.send_making_window(diff)?;
-        to_value(outcome)
+        self.open_noted(diff, path, lines, note)
     }
 
     fn open_pr(&mut self, args: &Value) -> Result<Value, String> {
@@ -1062,10 +1112,8 @@ impl<'a> Server<'a> {
             && self.window != Some(window)
         {
             self.window = Some(window);
-            if self.resumes.is_some() || self.label.is_some() {
-                // What was asked for is done whether or not the window takes this.
-                let _ = self.describe(window);
-            }
+            // What was asked for is done whether or not the window takes this.
+            let _ = self.describe(window);
         }
         Ok(outcome)
     }
@@ -1091,30 +1139,25 @@ impl<'a> Server<'a> {
 
     fn ask(&mut self, args: &Value) -> Result<Value, String> {
         let text = string(args, "question")?.ok_or("ask needs a question")?;
-        let mut options = Vec::new();
-        for (i, option) in args
-            .get("options")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let label = string(option, "label")?.ok_or(format!("option {i} needs a label"))?;
+        let options = items(args, "options", |option| {
+            let label = string(option, "label")?.ok_or("needs a label")?;
             let anchor = match option.get("path") {
-                Some(_) => Some(self.place(option).map_err(|e| format!("option {i}: {e}"))?),
+                Some(_) => Some(self.place(option)?),
+                None if option.get("start_line").is_some() && option.get("patch").is_none() => {
+                    return Err("start_line needs a path".into());
+                }
                 None => None,
             };
             let patch = match string(option, "patch")? {
                 Some(_) if anchor.is_some() => {
-                    return Err(format!("option {i} takes a path or a patch, not both"));
+                    return Err("takes a path or a patch, not both".into());
                 }
                 Some(patch) => {
                     let dir = match string(option, "repo")? {
                         Some(repo) => self.dir.join(repo),
                         None => self.dir.clone(),
                     };
-                    let repo =
-                        crate::git::Repo::discover(&dir).map_err(|e| format!("option {i}: {e}"))?;
+                    let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
                     Some(command::PatchAnchor {
                         repo: repo.root().to_path_buf(),
                         patch,
@@ -1122,12 +1165,12 @@ impl<'a> Server<'a> {
                 }
                 None => None,
             };
-            options.push(command::Choice {
+            Ok(command::Choice {
                 label,
                 anchor,
                 patch,
-            });
-        }
+            })
+        })?;
         let question = command::Question {
             text,
             options,
@@ -1147,23 +1190,13 @@ impl<'a> Server<'a> {
     }
 
     fn tour(&mut self, args: &Value) -> Result<Value, String> {
-        let mut steps = Vec::new();
-        for (i, step) in args
-            .get("steps")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let note = string(step, "note")?.ok_or(format!("step {i} needs a note"))?;
-            let place = self.place(step).map_err(|e| format!("step {i}: {e}"))?;
-            let highlights = marks(step).map_err(|e| format!("step {i}: {e}"))?;
-            steps.push(command::Step {
-                note,
-                place,
-                highlights,
-            });
-        }
+        let steps = items(args, "steps", |step| {
+            Ok(command::Step {
+                note: string(step, "note")?.ok_or("needs a note")?,
+                place: self.place(step)?,
+                highlights: marks(step)?,
+            })
+        })?;
         if steps.is_empty() {
             return Err("a tour needs steps".into());
         }
@@ -1219,33 +1252,25 @@ impl<'a> Server<'a> {
     }
 
     fn add_findings(&mut self, args: &Value) -> Result<Value, String> {
-        let mut findings = Vec::new();
-        for (i, item) in args
-            .get("findings")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let title = string(item, "title")?.ok_or(format!("finding {i} needs a title"))?;
-            let place = self.place(item).map_err(|e| format!("finding {i}: {e}"))?;
-            findings.push(command::Finding {
+        let findings = items(args, "findings", |item| {
+            Ok(command::Finding {
                 severity: severity(item)?.unwrap_or_default(),
-                title,
+                title: string(item, "title")?.ok_or("needs a title")?,
                 body: string(item, "body")?.unwrap_or_default(),
-                place,
-            });
-        }
+                place: self.place(item)?,
+            })
+        })?;
         if findings.is_empty() {
             return Err("add_findings needs findings".into());
         }
-        let Outcome::Findings { window, findings } =
-            self.send_making_window(Command::AddFindings { findings })?
-        else {
-            return Err("the app did not list the findings".into());
-        };
-        let ids: Vec<u64> = findings.iter().map(|finding| finding.id).collect();
-        Ok(json!({ "outcome": "findings", "window": window, "count": ids.len(), "ids": ids }))
+        let added = self.send_making_window(Command::AddFindings { findings })?;
+        let window = added.window();
+        let mut value = finding_ids(added)?;
+        if let Some(window) = window {
+            let exe = self.shell_exe();
+            value["wait"] = json!(format!("{exe} wait message --window {window}"));
+        }
+        Ok(value)
     }
 
     fn add_review_comments(&mut self, args: &Value) -> Result<Value, String> {
@@ -1253,28 +1278,17 @@ impl<'a> Server<'a> {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
-        let mut comments = Vec::new();
-        for (i, item) in args
-            .get("comments")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let path = string(item, "path")?.ok_or(format!("comment {i} needs a path"))?;
-            let lines = lines(item)?;
-            let side = side(item).map_err(|e| format!("comment {i}: {e}"))?;
-            let body = string(item, "body")?
-                .filter(|body| !body.trim().is_empty())
-                .ok_or(format!("comment {i} needs a body"))?;
-            comments.push(command::ReviewComment {
+        let comments = items(args, "comments", |item| {
+            Ok(command::ReviewComment {
                 id: None,
-                path: dir.join(path),
-                side,
-                lines,
-                body,
-            });
-        }
+                path: dir.join(string(item, "path")?.ok_or("needs a path")?),
+                side: side(item)?,
+                lines: lines(item)?,
+                body: string(item, "body")?
+                    .filter(|body| !body.trim().is_empty())
+                    .ok_or("needs a body")?,
+            })
+        })?;
         if comments.is_empty() {
             return Err("add_review_comments needs comments".into());
         }
@@ -1312,15 +1326,31 @@ impl<'a> Server<'a> {
         crate::git::Repo::discover(&self.repo_dir(args)?).map_err(|e| e.to_string())
     }
 
-    /// What is checked out, changed, and staged.
-    fn work_status(&self, args: &Value) -> Result<Value, String> {
-        let status = self.repo(args)?.work_status();
-        serde_json::to_value(status.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    /// What is checked out, changed, and staged, and what has edits in a window that are not
+    /// saved, when the app runs.
+    fn work_status(&mut self, args: &Value) -> Result<Value, String> {
+        let repo = self.repo(args)?;
+        let mut status = repo.work_status().map_err(|e| e.to_string())?;
+        for file in self.unsaved_files(repo.root()) {
+            status.note_unsaved(file);
+        }
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+
+    /// The files of the work tree at `root` with edits in a window that are not saved, when the app
+    /// runs.
+    fn unsaved_files(&mut self, root: &Path) -> Vec<command::UnsavedFile> {
+        let repo = root.to_path_buf();
+        let call = self.watch.as_mut().unwrap_or(&mut self.call);
+        match call(Target::Focused, Command::UnsavedFiles { repo }) {
+            Ok(Ok(Outcome::UnsavedFiles { files })) => files,
+            _ => Vec::new(),
+        }
     }
 
     /// Stages files, or the changes at lines of one, or takes them out of the index. The status
     /// then, as [`Self::work_status`] says it.
-    fn stage(&self, args: &Value) -> Result<Value, String> {
+    fn stage(&mut self, args: &Value) -> Result<Value, String> {
         let dir = self.repo_dir(args)?;
         let repo = self.repo(args)?;
         let paths = args.get("paths").and_then(Value::as_array);
@@ -1407,8 +1437,18 @@ impl<'a> Server<'a> {
             take,
             text,
             replace: flag(args, "replace")?,
+            note: note(args)?,
         };
-        to_value(self.send_making_window(resolve)?)
+        // The agent has read the texts; only what the wand made of them is news.
+        let made = take == Some(command::Take::Wand);
+        let mut value = to_value(self.send_making_window(resolve)?)?;
+        if let Some(conflict) = value.get_mut("conflict") {
+            leave_out(conflict, &["ours", "base", "theirs"]);
+            if !made {
+                leave_out(conflict, &["result"]);
+            }
+        }
+        Ok(value)
     }
 
     fn reply_to_thread(&mut self, args: &Value) -> Result<Value, String> {
@@ -1463,6 +1503,12 @@ impl<'a> Server<'a> {
             title: string(args, "title")?,
             body: string(args, "body")?,
             lines: lines(args)?,
+            fixed: match string(args, "status")?.as_deref() {
+                None => false,
+                Some("fixed") => true,
+                Some(_) => return Err("status can only be fixed: the user says the rest".into()),
+            },
+            note: string(args, "note")?,
         };
         let target = self.own_window()?;
         let outcome = self.send(target, update)?;
@@ -1477,8 +1523,7 @@ impl<'a> Server<'a> {
             .map(|id| id.as_u64().ok_or("ids must be finding ids"))
             .collect::<Result<_, _>>()?;
         let target = self.own_window()?;
-        let outcome = self.send(target, Command::RemoveFindings { ids })?;
-        to_value(outcome)
+        finding_ids(self.send(target, Command::RemoveFindings { ids })?)
     }
 
     fn await_tour(&mut self, args: &Value) -> Result<Value, String> {
@@ -1507,14 +1552,25 @@ impl<'a> Server<'a> {
         let timeout = timeout(args, 0)?;
         let propose = Command::ProposePatch {
             repo: repo.root().to_path_buf(),
-            patch,
+            patch: patch.clone(),
             title: string(args, "title")?,
         };
         let Outcome::Proposed { proposal, .. } = self.send_making_window(propose)? else {
             return Err("the app did not show the patch".into());
         };
         let outcome = self.poll_until_settled(Command::GetProposal { proposal }, timeout)?;
-        self.standing("patch", proposal, outcome)
+        let pending = outcome.pending();
+        let mut value = self.standing("patch", proposal, outcome)?;
+        if pending {
+            // Accept is refused until these are saved.
+            let mut unsaved = self.unsaved_files(repo.root());
+            unsaved.retain(|file| in_patch(&patch, &file.path));
+            if !unsaved.is_empty() {
+                let paths: Vec<_> = unsaved.into_iter().map(|file| file.path).collect();
+                value["unsaved"] = json!(paths);
+            }
+        }
+        Ok(value)
     }
 
     fn await_patch(&mut self, args: &Value) -> Result<Value, String> {
@@ -1587,7 +1643,6 @@ impl<'a> Server<'a> {
     }
 
     fn highlight(&mut self, args: &Value) -> Result<Value, String> {
-        let view = int(args, "view")?.ok_or("highlight needs a view")?;
         let path = string(args, "path")?.map(|path| self.dir.join(path));
         let lines = lines(args)?.ok_or("highlight needs start_line")?;
         let style = style(args)?.unwrap_or_default();
@@ -1600,38 +1655,55 @@ impl<'a> Server<'a> {
             (Some(_), Some(_)) => return Err("columns are counted from 1".into()),
             _ => return Err("start_column and end_column go together".into()),
         };
-        let target = self.own_window()?;
-        let outcome = self.send(
-            target,
+        self.mark("highlight", args, path.as_deref(), |view| {
             Command::Highlight {
                 view,
-                path,
+                path: path.clone(),
                 lines,
                 columns,
                 style,
-            },
-        )?;
-        to_value(outcome)
+            }
+        })
+    }
+
+    /// Sends what `mark` makes for the view `args` name, else for the one that shows `path`,
+    /// which the answer then names.
+    fn mark(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        path: Option<&Path>,
+        mark: impl Fn(u64) -> Command,
+    ) -> Result<Value, String> {
+        let target = self.own_window()?;
+        if let Some(view) = int(args, "view")? {
+            return to_value(self.send(target, mark(view))?);
+        }
+        let path = path
+            .ok_or_else(|| format!("{tool} needs a view, or the path of a file one shows"))?
+            .to_path_buf();
+        let Outcome::Found { view } = self.send(target, Command::FindView { path })? else {
+            return Err("the app did not find the view".into());
+        };
+        let mut value = to_value(self.send(target, mark(view))?)?;
+        value["view"] = json!(view);
+        Ok(value)
     }
 
     fn annotate(&mut self, args: &Value) -> Result<Value, String> {
-        let view = int(args, "view")?.ok_or("annotate needs a view")?;
         let path = string(args, "path")?.map(|path| self.dir.join(path));
         let lines = lines(args)?.ok_or("annotate needs start_line")?;
         let note = string(args, "note")?.ok_or("annotate needs a note")?;
         let style = style(args)?;
-        let target = self.own_window()?;
-        let outcome = self.send(
-            target,
+        self.mark("annotate", args, path.as_deref(), |view| {
             Command::Annotate {
                 view,
-                path,
+                path: path.clone(),
                 lines,
-                note,
+                note: note.clone(),
                 style,
-            },
-        )?;
-        to_value(outcome)
+            }
+        })
     }
 
     fn clear(&mut self, args: &Value) -> Result<Value, String> {
@@ -1664,7 +1736,7 @@ impl<'a> Server<'a> {
         })?;
         let target = self.own_window()?;
         let outcome = self.send(target, Command::SetLayout { layout })?;
-        to_value(outcome)
+        arranged(outcome)
     }
 }
 
@@ -1710,6 +1782,67 @@ fn log_excerpt(log: &JobLog, lines: usize) -> String {
 
 fn to_value(outcome: Outcome) -> Result<Value, String> {
     serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
+
+/// Takes `fields` out of object `value`.
+fn leave_out(value: &mut Value, fields: &[&str]) {
+    if let Some(object) = value.as_object_mut() {
+        object.retain(|name, _| !fields.contains(&name.as_str()));
+    }
+}
+
+/// `outcome` of `get_conflicts`, with the texts of settled conflicts only if `settled`.
+fn conflicts(outcome: Outcome, settled: bool) -> Result<Value, String> {
+    let mut value = to_value(outcome)?;
+    let files = value.get_mut("files").and_then(Value::as_array_mut);
+    let conflicts = files.into_iter().flatten().filter_map(|file| {
+        let conflicts = file.get_mut("conflicts")?;
+        conflicts.as_array_mut()
+    });
+    for conflict in conflicts.flatten() {
+        if !settled && conflict["state"] != "open" {
+            leave_out(conflict, &["ours", "base", "theirs", "result"]);
+        }
+    }
+    Ok(value)
+}
+
+/// `outcome`, a layout a tool changed, with the repository of its views once: a view has its own
+/// `repo` where it shows another.
+fn arranged(outcome: Outcome) -> Result<Value, String> {
+    let mut value = to_value(outcome)?;
+    let views = value.get_mut("views").and_then(Value::as_array_mut);
+    let Some(views) = views else { return Ok(value) };
+    let shown = views.iter().map(|view| view["repo"].clone());
+    let Some(repo) = shown.into_iter().find(|repo| repo != "") else {
+        return Ok(value);
+    };
+    for view in views {
+        if view["repo"] == repo {
+            leave_out(view, &["repo"]);
+        }
+    }
+    value["repo"] = repo;
+    Ok(value)
+}
+
+/// `outcome`, findings, as their ids alone: the agent has their texts.
+fn finding_ids(outcome: Outcome) -> Result<Value, String> {
+    let Outcome::Findings { window, findings } = outcome else {
+        return Err("the app did not list the findings".into());
+    };
+    let ids: Vec<u64> = findings.iter().map(|finding| finding.id).collect();
+    Ok(json!({ "outcome": "findings", "window": window, "count": ids.len(), "ids": ids }))
+}
+
+/// Whether `patch` changes the file at `path` of the work tree.
+fn in_patch(patch: &str, path: &Path) -> bool {
+    let named = |line: &str| {
+        let starts = ["--- a/", "+++ b/", "rename from ", "rename to "];
+        let name = starts.iter().find_map(|start| line.strip_prefix(start));
+        name.is_some_and(|name| Path::new(name.trim_end_matches(['\t', '\r'])) == path)
+    };
+    patch.lines().any(named)
 }
 
 /// `outcome` of `get_messages`, with the call that reads each thing asked.
@@ -1769,7 +1902,8 @@ fn links_wanted(settings: &Settings) -> String {
              comparison, or list of pull requests on github.com, give it on {site} in place of GitHub: \
              {site}/pr/OWNER/NAME/N, /issue/OWNER/NAME/N, /run/OWNER/NAME/ID, \
              /commit/OWNER/NAME/SHA, \
-             /compare/OWNER/NAME/A...B, /pr/OWNER/NAME. `detente link URL` prints it.",
+             /compare/OWNER/NAME/A...B, /pr/OWNER/NAME. `detente link URL` prints it, and those of \
+             other pages, such as lines of a file at a commit.",
             site = settings.web.url.trim().trim_end_matches('/'),
         ),
         LinksTo::Desktop => " The user reads GitHub in detente: show a pull request with open_pr \
@@ -1809,9 +1943,12 @@ fn initialize(params: &Value, settings: &Settings) -> Value {
             command (in Claude Code, Bash with run_in_background) and go on; you are told when \
             it exits. Running it in the foreground, sleeping, polling, timeout_seconds, and the \
             await_ tools all stall you until the user decides, and the user cannot talk to you \
-            meanwhile. The user can also send messages from the window: when there is nothing \
-            else to do, run `detente wait message --window W` (W is the window id open returns) \
-            in the background, and call get_messages when it ends.",
+            meanwhile. The user can also send messages from the window: whenever you end your \
+            turn, have `detente wait message --window W` (W is the window id open returns) \
+            running in the background; call get_messages when it ends, then run it again. If your \
+            sandbox blocks `wait`, tell the user the setting its error names, and call \
+            get_messages once they say they answered. Paths in results are relative to `repo`, \
+            the repository's root: pass both back.",
     });
     if let Some(Value::String(instructions)) = told.get_mut("instructions") {
         instructions.push_str(&links_wanted(settings));
@@ -1849,6 +1986,24 @@ fn in_repo(repo: &crate::git::Repo, dir: &Path, path: &str) -> Result<PathBuf, S
         .map_err(|_| format!("{path} is not in {}", repo.root().display()))
 }
 
+/// `args` of tool `name`, with an argument that `detente wait` or another tool names otherwise
+/// under the name it has here.
+fn own_names(name: &str, args: &Value) -> Value {
+    let mut args = args.clone();
+    let (other, own) = match name {
+        "await_patch" | "cancel_patch" => ("patch", "proposal"),
+        "annotate" => ("text", "note"),
+        _ => return args,
+    };
+    if let Some(args) = args.as_object_mut()
+        && args.get(own).is_none_or(Value::is_null)
+        && let Some(value) = args.remove(other)
+    {
+        args.insert(own.to_owned(), value);
+    }
+    args
+}
+
 /// `args` of `name` (a tool, or an item of a list one takes) without the nulls, which count as
 /// absent. One that `schema` does not have is refused rather than ignored, as is a list or a
 /// boolean given as something else; the tool checks the rest. An item that needs only a label may be
@@ -1874,20 +2029,26 @@ fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value
             });
         };
         let value = match (schema["type"].as_str(), value) {
-            (Some("array"), Value::Array(items)) => (items.iter().enumerate())
-                .map(|(i, item)| {
-                    let item_name = format!("{within}{} {i}", key.trim_end_matches('s'));
+            (Some("array"), Value::Array(items)) => {
+                let (mut kept, mut refused) = (Vec::new(), Vec::new());
+                for (i, item) in items.iter().enumerate() {
                     let labelled = (item.as_str())
                         .filter(|_| schema["items"]["required"] == json!(["label"]))
                         .map(|label| json!({ "label": label }));
-                    given(
-                        &item_name,
-                        &format!("{item_name}: "),
-                        &schema["items"],
-                        labelled.as_ref().unwrap_or(item),
-                    )
-                })
-                .collect::<Result<Value, _>>()?,
+                    let item = labelled.as_ref().unwrap_or(item);
+                    let kind = key.trim_end_matches('s');
+                    let name = format!("{within}{}", command::item_name(kind, i, title(&item)));
+                    match given(&name, &format!("{name}: "), &schema["items"], item) {
+                        Ok(item) => kept.push(item),
+                        Err(problem) => refused.push(problem),
+                    }
+                }
+                match refused.is_empty() {
+                    true => Value::Array(kept),
+                    false if within.is_empty() => return Err(command::none_added(refused)),
+                    false => return Err(refused.join("\n")),
+                }
+            }
             (Some("array"), _) => return Err(format!("{within}{key} must be an array")),
             (Some("boolean"), value) if !value.is_boolean() => {
                 return Err(format!("{within}{key} must be a boolean"));
@@ -1899,6 +2060,27 @@ fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value
     Ok(Value::Object(kept))
 }
 
+/// What an item of a list is called in an error.
+fn title<'a>(item: &'a &Value) -> &'a str {
+    (["title", "label", "note", "body", "path"].iter())
+        .filter_map(|key| item.get(key)?.as_str())
+        .find(|said| !said.trim().is_empty())
+        .unwrap_or_default()
+}
+
+/// The items of list `key` in `args`, each as `take` gives it, all or none ([`check_each`]).
+///
+/// [`check_each`]: command::check_each
+fn items<T>(
+    args: &Value,
+    key: &str,
+    take: impl FnMut(&Value) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let items = args.get(key).and_then(Value::as_array);
+    let kind = key.trim_end_matches('s');
+    command::check_each(kind, items.into_iter().flatten(), title, take)
+}
+
 /// The `edits` argument of `propose_patch` for `dir` in `repo`.
 fn edits(
     args: &Value,
@@ -1906,8 +2088,8 @@ fn edits(
     dir: &Path,
 ) -> Result<Vec<crate::replace::Edit>, String> {
     let edits = args.get("edits").and_then(Value::as_array);
-    (edits.into_iter().flatten().enumerate())
-        .map(|(i, item)| {
+    (edits.into_iter().flatten().zip(1..))
+        .map(|(item, i)| {
             let given = |key: &str| {
                 (string(item, key).map_err(|e| format!("edit {i}: {e}"))?)
                     .ok_or_else(|| format!("edit {i} needs {key}"))
@@ -2003,6 +2185,14 @@ fn lines(args: &Value) -> Result<Option<Lines>, String> {
     }))
 }
 
+/// A `note` for the lines to open; refused when it says nothing.
+fn note(args: &Value) -> Result<Option<String>, String> {
+    match string(args, "note")? {
+        Some(note) if note.trim().is_empty() => Err("the note is empty".into()),
+        note => Ok(note),
+    }
+}
+
 /// A tour step's `highlights`: each with lines, and optionally a `style` and a `note`.
 fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
     let Some(items) = step.get("highlights").filter(|items| !items.is_null()) else {
@@ -2010,7 +2200,7 @@ fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
     };
     let items = items.as_array().ok_or("highlights must be an array")?;
     let mut marks = Vec::new();
-    for (i, item) in items.iter().enumerate() {
+    for (item, i) in items.iter().zip(1..) {
         let lines = lines(item)?.ok_or(format!("highlight {i} needs start_line"))?;
         let style = style(item).map_err(|e| format!("highlight {i}: {e}"))?;
         let note = string(item, "note")?.filter(|n| !n.trim().is_empty());
@@ -2026,13 +2216,13 @@ pub fn tools() -> Value {
         "end_line": { "type": "integer", "minimum": 1, "description": "Last line, inclusive; defaults to start_line." },
     });
     let mut open = json!({
-        "path": { "type": "string", "description": "File path, absolute or relative to `repo` or the server's working directory. `PATH:LINE` and `PATH:START-END` also give lines." },
+        "path": { "type": "string", "description": "File path, absolute or relative to `repo`. `PATH:LINE` and `PATH:START-END` also give lines." },
         "rev": { "type": "string", "description": "Revision to show (any tree-ish); the work tree when omitted." },
-        "repo": { "type": "string", "description": "Directory relative paths start from." },
-        "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted. With a pane, only a tab of that pane is reused." },
+        "repo": { "type": "string", "description": "Directory relative paths start from; default the server's." },
+        "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; default the focused one. With a pane, only a tab of that pane is reused." },
     });
     let mut highlight = json!({
-        "view": { "type": "integer", "description": "View id returned by open." },
+        "view": { "type": "integer", "description": "View id returned by open; the view that shows path when omitted." },
         "path": { "type": "string", "description": "In a diff view, the changed file the lines are of, absolute or relative to the server's directory: give it, as the user may have another in front. That one when omitted." },
         "style": {
             "type": "string",
@@ -2044,10 +2234,12 @@ pub fn tools() -> Value {
         open[key] = value.clone();
         highlight[key] = value.clone();
     }
+    open["note"] = json!({ "type": "string", "description": "Markdown shown below the lines." });
     let mut annotate = highlight.clone();
     highlight["start_column"] = json!({ "type": "integer", "minimum": 1, "description": "With end_column, highlights only characters of the lines: the first character, 1-based, in start_line. get_selection's `columns` are these." });
     highlight["end_column"] = json!({ "type": "integer", "minimum": 1, "description": "The column after the last character, in end_line." });
-    annotate["note"] = json!({ "type": "string", "description": "Markdown." });
+    annotate["note"] =
+        json!({ "type": "string", "description": "Markdown. `text` is taken for it too." });
     annotate["style"]["description"] = json!("Defaults to info.");
     let mut mark = annotate.clone();
     if let Some(fields) = mark.as_object_mut() {
@@ -2055,14 +2247,14 @@ pub fn tools() -> Value {
         fields.remove("path");
     }
     mark["note"]["description"] = json!("Markdown, shown below the lines.");
-    let pull_place = json!({ "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Pass it for every place in a pull request's review: without it, lines are the work tree's. Not with rev or base." });
+    let pull_place = json!({ "type": "integer", "description": "A pull request the window shows (open_pr), by number, in place of rev and base: lines are in the new version of its file. Pass it for every place in its review: without it, lines are the work tree's." });
     let mut choice = json!({
         "label": { "type": "string" },
         "path": { "type": "string", "description": "Code this option is about, as for open (PATH:START-END works)." },
         "rev": { "type": "string" },
         "repo": { "type": "string" },
-        "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
-        "base": { "type": "string", "description": "The revision to compare from, as for open_diff; implies diff. Give it for a branch's changes: without it, only what is not committed yet counts." },
+        "diff": { "type": "boolean", "description": "Show the file's changes from base to rev; lines are in the new version." },
+        "base": { "type": "string", "description": "Compare from this revision, as for open_diff (`main...` for a branch's changes); implies diff. Without it, only uncommitted changes count." },
         "pull": pull_place,
         "patch": { "type": "string", "description": "Instead of path: a unified diff against the work tree, as for propose_patch, shown as a diff when the user picks the option. It is not applied." },
     });
@@ -2077,10 +2269,10 @@ pub fn tools() -> Value {
     let review_findings = json!({
         "name": "review_findings",
         "title": "Add accepted findings to the review",
-        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version (on the whole file for one without lines) with its title, body, and the user's comment. Only findings in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). One added without pull is on lines of the work tree, so it is left out, and named in refused, where the file is not as at the pull request's head: add findings on a pull request with its number as pull. Returns the ids of the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding can be added.",
+        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version (on the whole file for one without lines) with its title, body, and the user's comment. Only findings in files the pull request changes are added. One added without pull is on lines of the work tree, so it is left out, and named in refused, where the file is not as at the pull request's head: add findings on a pull request with its number as pull. Nothing is published until the review is submitted (submit_review, when the user asks). Returns the ids of the findings being sent; list_findings shows in_review on each once GitHub has it.",
         "inputSchema": { "type": "object", "properties": {} },
     });
-    let in_repo = json!({ "type": "string", "description": "A directory in the repository; the server's working directory when omitted." });
+    let in_repo = json!({ "type": "string", "description": "A directory in the repository; default the server's." });
     let list_issues = json!({
         "name": "list_issues",
         "title": "List issues",
@@ -2140,7 +2332,7 @@ pub fn tools() -> Value {
     let draft_pull_request = json!({
         "name": "draft_pull_request",
         "title": "Draft a pull request",
-        "description": "Fill the form for a new pull request from the branch checked out, in this session's window, and raise it. Nothing is pushed or opened: the user edits it and presses Open. get_pull_request reads it once they have. Fails when the user has typed in the form, when no branch is checked out, or when base is not a fetched branch of the remote.",
+        "description": "Fill the form for a new pull request from the branch checked out, in this session's window, and raise it. Nothing is pushed or opened: the user edits it and presses Open. get_pull_request reads it once they have. A form the user has typed in is left as it is.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2148,7 +2340,7 @@ pub fn tools() -> Value {
                 "body": { "type": "string", "description": "Markdown; when omitted, what the commits or the repository's template suggest." },
                 "base": { "type": "string", "description": "The branch to open it into; the default branch when omitted." },
                 "draft": { "type": "boolean", "description": "Open it as a draft." },
-                "repo": { "type": "string", "description": "The repository directory; the server's working directory when omitted." },
+                "repo": { "type": "string", "description": "The repository directory; default the server's." },
             },
             "required": ["title"],
         },
@@ -2174,23 +2366,23 @@ pub fn tools() -> Value {
     let at_symbol = json!({
         "type": "object",
         "properties": {
-            "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo` or the server's working directory." },
+            "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo`." },
             "line": { "type": "integer", "minimum": 1, "description": "The symbol's line, 1-based." },
             "column": { "type": "integer", "minimum": 1, "description": "A character of the symbol in the line, 1-based." },
-            "repo": { "type": "string", "description": "Directory relative paths start from." },
+            "repo": { "type": "string", "description": "Directory relative paths start from; default the server's." },
         },
         "required": ["path", "line", "column"],
     });
     let mut listed_at = at_symbol.clone();
     listed_at["properties"]["limit"] = json!({ "type": "integer", "minimum": 1, "description": "How many to list; 100 by default." });
-    let server_note = "Answered by the language server the app runs for the file (started when it is not running), with the text the user sees: a code view's unsaved edits when one shows the file. Places are relative to the repository root, lines and columns 1-based. A server still reading the repository is waited for, up to 20 seconds: with `indexing` (the work it names) in the result it had not finished, so what is missing may be found later. Ask again then.";
+    let server_note = "Answered by the file's language server in the app, unsaved edits included. Places are relative to the repository root, 1-based. With `indexing` in the result the server was still reading the repository after 20 seconds: ask again later for what is missing.";
     let language = [
-        ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree. With `by_name`, the places are those a search by the name found, as the server had none yet."),
-        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included; left_out says how many more than limit there are. With `by_name`, the places are those a search by the name found, as the server had none yet."),
+        ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree. `by_name` places come from a search for the name, as the server had none yet."),
+        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included; left_out counts those past limit. `by_name` places come from a search for the name, as the server had none yet."),
         ("hover", "Read a hover", "What the language server says about the symbol at a place in a file (its type, signature, and documentation), as Markdown; none when it says nothing."),
-        ("implementations", "Find implementations", "Where the trait, interface, or method at a place in a file is implemented in the work tree; left_out says how many more than limit there are."),
+        ("implementations", "Find implementations", "Where the trait, interface, or method at a place in a file is implemented in the work tree; left_out counts those past limit."),
         ("type_definition", "Go to a type definition", "Where the type of the symbol at a place in a file is defined, in the work tree."),
-        ("callers", "Find callers", "Where the function at a place in a file is called in the work tree: each caller's first call; left_out says how many more than limit there are."),
+        ("callers", "Find callers", "Where the function at a place in a file is called in the work tree: each caller's first call; left_out counts those past limit."),
     ]
     .map(|(name, title, does)| {
         json!({
@@ -2206,13 +2398,13 @@ pub fn tools() -> Value {
     let diagnostics = json!({
         "name": "diagnostics",
         "title": "Read diagnostics",
-        "description": format!("The errors, warnings, and hints the language servers published: for a file, or with no path, for every file of the repository the running servers checked. Errors come first, then warnings; left_out says how many more than limit there are. {server_note} A file no view shows is given to its server first, waiting a few seconds for its diagnostics. Opens nothing."),
+        "description": format!("The errors, warnings, and hints the language servers published: for a file, or with no path, for every file of the repository the running servers checked. Errors come first, then warnings; left_out counts those past limit. {server_note} A file no view shows is given to its server first, waiting a few seconds for its diagnostics. Opens nothing."),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo` or the server's working directory; every file the running servers checked when omitted." },
+                "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo`; every file the running servers checked when omitted." },
                 "limit": { "type": "integer", "minimum": 1, "description": "How many to list; 100 by default." },
-                "repo": { "type": "string", "description": "Directory relative paths start from." },
+                "repo": { "type": "string", "description": "Directory relative paths start from; default the server's." },
             },
         },
     });
@@ -2220,34 +2412,37 @@ pub fn tools() -> Value {
         {
             "name": "open",
             "title": "Open a file",
-            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids. Refused when start_line is past the end of the file. While the user writes in a file or a comment, or uses the window with follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
+            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them, in place of those of the previous open in that tab; a note is shown below them and stays, as with annotate. Returns the ids of the window, the view, the highlight, and the note, and unsaved: true when the view has edits of the user's that are not saved, which it shows in place of the file's text, with changed_on_disk: true when the file on disk is no longer the text they edited. With held: true the window did not move, as the user was writing, or using it with follow_agent off: it shows a bar they can follow, so do not repeat the call.",
             "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
         },
         {
             "name": "open_diff",
             "title": "Open a diff",
-            "description": "Show the files changed between two revisions, or a revision and the work tree (untracked files included), in this session's window: a list of the changed files beside a unified diff of the selected one, with removed and added lines marked, at the first change. The tab already showing the same diff is reloaded. Refused when nothing changed. Returns the window and view ids, and held: true when the window did not move there (see open).",
+            "description": "Show the files changed between two revisions, or a revision and the work tree (untracked files included), in this session's window: a list of them beside the unified diff of one, at its first change, or at start_line of path, highlighted and with a note as open does. The tab already showing the same diff is reloaded. Returns what open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File or directory to limit the diff to, absolute or relative to `repo` or the server's working directory; the whole repository when omitted." },
-                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted. \"reviewed\" is the last review snapshot (mark_reviewed)." },
+                    "path": { "type": "string", "description": "File or directory to limit the diff to, absolute or relative to `repo`; the whole repository when omitted. With lines, a changed file." },
+                    "start_line": { "type": "integer", "minimum": 1, "description": "First line to show, of the file's new version." },
+                    "end_line": { "type": "integer", "minimum": 1, "description": "Last line to show, inclusive; start_line when omitted." },
+                    "note": { "type": "string", "description": "Markdown shown below the lines." },
+                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted. For a branch's changes `main...`, where it left main: with `main` alone, what main gained since shows as removed. \"reviewed\" is the last review snapshot (mark_reviewed)." },
                     "rev": { "type": "string", "description": "Revision to compare to; the work tree when omitted." },
-                    "repo": { "type": "string", "description": "Directory relative paths start from." },
-                    "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
+                    "repo": { "type": "string", "description": "Directory relative paths start from; default the server's." },
+                    "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; default the focused one." },
                 },
             },
         },
         {
             "name": "open_pr",
             "title": "Open a pull request",
-            "description": "Show a GitHub pull request in this session's window: its title, state, branches, and description beside the files it changes, diffed from the merge base to its head, with the files the user marked viewed on GitHub marked. Fetches the pull request's commits into the repository when they are missing. Returns the window and view ids, and held: true when the window did not move there (see open).",
+            "description": "Show a GitHub pull request in this session's window: its title, state, branches, and description beside the files it changes, diffed from the merge base to its head. Fetches its commits into the repository when they are missing. Returns the window and view ids, and held as open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "pull": { "type": ["integer", "string"], "description": "Number (of the repository's GitHub remote, upstream first), OWNER/NAME#N, or URL." },
-                    "repo": { "type": "string", "description": "A directory in the repository to fetch into; the server's working directory when omitted." },
-                    "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
+                    "repo": { "type": "string", "description": "A directory in the repository to fetch into; default the server's." },
+                    "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; default the focused one." },
                 },
                 "required": ["pull"],
             },
@@ -2255,12 +2450,12 @@ pub fn tools() -> Value {
         {
             "name": "open_link",
             "title": "Open a GitHub page",
-            "description": "Show what a github.com (or detente://) link is to in this session's window: an issue, a GitHub Actions run, a commit, a comparison, a file, or a pull request. A run shows its jobs, and the buttons with which the user approves a deployment or a release it waits for: open the run for them and leave approving to them. Refused for other pages, and, but for an issue or a run, when no folder on this machine has the repository. Returns as open does.",
+            "description": "Show what a github.com (or detente://) link is to in this session's window: an issue, a GitHub Actions run, a commit, a comparison, a file, or a pull request. A run has the buttons with which the user approves a deployment or a release it waits for: open it for them and leave approving to them. Other pages are refused, and, but for an issue or a run, those of a repository no folder on this machine has. Returns as open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "e.g. https://github.com/OWNER/NAME/actions/runs/ID" },
-                    "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted. When it is of another, the folders the user opened lately are looked in." },
+                    "repo": { "type": "string", "description": "A directory in the repository; default the server's. When it is of another, the folders the user opened lately are looked in." },
                 },
                 "required": ["url"],
             },
@@ -2268,7 +2463,7 @@ pub fn tools() -> Value {
         {
             "name": "list_pull_requests",
             "title": "List pull requests",
-            "description": "List the open pull requests of the repository's GitHub remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those of it opened in detente lately, open or not, latest first. With query or state it searches all of the repository's pull requests instead, as list_issues does: pull_requests, total, and next. Opens nothing.",
+            "description": "List the open pull requests of the repository's GitHub remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those opened in detente lately, open or not, latest first. With query or state it searches all of the repository's instead, as list_issues does: pull_requests, total, and next. Opens nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2276,7 +2471,7 @@ pub fn tools() -> Value {
                     "state": { "type": "string", "enum": ["open", "closed", "all"], "description": "Defaults to open." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many of a search to list; 50 by default." },
                     "after": { "type": "string", "description": "A previous search's next: list the page after it." },
-                    "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                    "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
                 },
             },
         },
@@ -2284,12 +2479,12 @@ pub fn tools() -> Value {
             "name": "highlight",
             "title": "Highlight lines",
             "description": "Highlight lines, or with columns a range of characters, of the file a view shows; in a diff view, lines of the new version of path, colored at their line numbers. Returns the highlight id, and in a diff view the path of the file.",
-            "inputSchema": { "type": "object", "properties": highlight, "required": ["view", "start_line"] },
+            "inputSchema": { "type": "object", "properties": highlight, "required": ["start_line"] },
         },
         {
             "name": "clear",
             "title": "Clear highlights",
-            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window. With `owner`, only those the agent made (`agent`) or the user made in the window (`user`); pass `agent` to leave the user's marks alone. The user's highlights of a work tree or a commit are kept between runs, so they are removed only by id or with owner `user`. Returns how many were removed.",
+            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window; with `owner`, only those the agent made (`agent`) or the user (`user`): pass `agent` to leave the user's marks alone. The user's highlights of a work tree or a commit are kept between runs, so they go only by id or with owner `user`. Returns how many were removed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2302,13 +2497,13 @@ pub fn tools() -> Value {
         {
             "name": "get_layout",
             "title": "Read the layout",
-            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev, and shows for one that is neither a file nor a diff: conflicts, issue, settings, graph, tests, or run), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
+            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev, and shows for one that is neither a file nor a diff: conflicts, issue, settings, graph, tests, or run; unsaved and changed_on_disk as for open), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "layout",
             "title": "Arrange views",
-            "description": "Rearrange this session's window into a split tree, e.g. two files side by side: {\"split\": \"row\", \"children\": [{\"views\": [1]}, {\"views\": [2]}]}. Every open view must be placed exactly once and every pane needs a view; `pane` keeps an existing pane's id. Returns the new layout as get_layout does.",
+            "description": "Rearrange this session's window into a split tree, e.g. two files side by side: {\"split\": \"row\", \"children\": [{\"views\": [1]}, {\"views\": [2]}]}. Every open view must be placed exactly once and every pane needs a view. Returns the new layout as get_layout does, but with the repository once, as repo, and at a view only when it is another.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2349,17 +2544,17 @@ pub fn tools() -> Value {
         {
             "name": "raise",
             "title": "Raise the window",
-            "description": "Bring this session's window to the foreground, e.g. to show the user something while it is behind other windows. When the user turned raising off in their settings, the window asks for attention instead (an urgency hint or dock bounce) and the result has raised: false.",
+            "description": "Bring this session's window to the foreground, e.g. to show the user something while it is behind other windows. When their settings do not allow it, the window asks for attention instead (an urgency hint or dock bounce) and the result has raised: false.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "set_label",
             "title": "Set the session label",
-            "description": "Label the session's window, e.g. after the task it works on. The label is shown before the window's title, and starts as the repository's name. Returns the label and the window, if the session has one.",
+            "description": "Label the session's window, e.g. after its task: the label starts the window's title, and is the repository's name at first, so set one when other agents work there too. Returns the label and the window, if there is one.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "label": { "type": "string", "description": "The new label." },
+                    "label": { "type": "string" },
                 },
                 "required": ["label"],
             },
@@ -2367,7 +2562,7 @@ pub fn tools() -> Value {
         {
             "name": "get_selection",
             "title": "Read the user's selection",
-            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. `columns` are the 1-based characters the selection starts at in its first line and ends before in its last: always in a code view (the cursor's column when nothing is selected), and in a diff when the user selected text within lines rather than rows. Use it when the user refers to code they selected or the place their cursor is.",
+            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text; unsaved and changed_on_disk as for open. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. `columns` are the 1-based characters it starts at in its first line and ends before in its last: always in a code view (the cursor's column when nothing is selected), and in a diff when the user selected text within lines. Use it when the user refers to code they selected or the place their cursor is.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "view": { "type": "integer", "description": "View id; the focused pane's shown view when omitted." } },
@@ -2376,7 +2571,7 @@ pub fn tools() -> Value {
         {
             "name": "close",
             "title": "Close a view",
-            "description": "Close a view's tab, and its pane when that was the pane's last tab. A view with unsaved edits by the user is not closed. Returns the new layout as get_layout does.",
+            "description": "Close a view's tab, and its pane when that was the pane's last tab. A view with unsaved edits by the user is not closed. Returns the new layout as layout does.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "view": { "type": "integer" } },
@@ -2386,7 +2581,7 @@ pub fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once with status pending, the question id, and `wait`: a shell command that exits when the user answers, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_question. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it; one with a patch shows the change it would make. Returns at once, pending, with the question id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_question. Statuses: answered (chosen option indexes, from 0, and labels, and any text), dismissed (closed without an answer: do not ask it again), cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2398,7 +2593,7 @@ pub fn tools() -> Value {
                     },
                     "multiple": { "type": "boolean", "description": "Allow choosing several options." },
                     "free_text": { "type": "boolean", "description": "Offer a text box for an answer of the user's own." },
-                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long the call waits before returning pending; default 0." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "Seconds the call itself waits first, which blocks the chat; default 0." },
                 },
                 "required": ["question"],
             },
@@ -2406,7 +2601,7 @@ pub fn tools() -> Value {
         {
             "name": "await_answer",
             "title": "Wait for an answer",
-            "description": "Blocks you until the user answers a question ask returned as pending, or timeout_seconds (default 50) passes, and the user cannot talk to you meanwhile. Use it only when the user asked you to wait; otherwise run the `wait` command of the pending result as a background shell command. Returns as ask does.",
+            "description": "Blocks you, and the chat, until the user answers a pending question or timeout_seconds (default 50) passes: only for when the user asked you to wait, or with 0, which answers at once, to read what get_messages lists. Else run the `wait` of the pending result in the background. Returns as ask does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2419,7 +2614,7 @@ pub fn tools() -> Value {
         {
             "name": "cancel_question",
             "title": "Cancel a question",
-            "description": "Take a pending question off the window. Returns where it stands: cancelled, or the answer if the user answered first.",
+            "description": "Take a pending question off the window. Returns where it stands: cancelled, with any text the user had typed, or the answer if the user answered first.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "question": { "type": "integer" } },
@@ -2429,7 +2624,7 @@ pub fn tools() -> Value {
         {
             "name": "tour",
             "title": "Walk the user through code",
-            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once with status pending, the tour id, and `wait`: a shell command that exits when the user finishes the tour, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_tour. With timeout_seconds the call itself waits that long first, which blocks the chat. Returns the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
+            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once, pending, with the tour id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. A question of theirs about a step does not end it: answer and leave it open, and call cancel_tour only when they are done with it. The result has the status (pending, done, ended: the user ended it before the last step, cancelled), the step shown (0-based), and each step's reaction (seen, when the user was shown it, verdict agree or dismiss, comment).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2445,15 +2640,15 @@ pub fn tools() -> Value {
                                 "repo": { "type": "string" },
                                 "start_line": { "type": "integer", "minimum": 1 },
                                 "end_line": { "type": "integer", "minimum": 1 },
-                                "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
-                                "base": { "type": "string", "description": "The revision to compare from, as for open_diff; implies diff. Give it for a branch's changes: without it, only what is not committed yet counts." },
+                                "diff": { "type": "boolean", "description": "Show the file's changes from base to rev; lines are in the new version." },
+                                "base": { "type": "string", "description": "Compare from this revision, as for open_diff (`main...` for a branch's changes); implies diff. Without it, only uncommitted changes count." },
                                 "pull": pull_place,
                                 "highlights": step_highlights,
                             },
                             "required": ["note", "path"],
                         },
                     },
-                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long the call waits before returning pending; default 0." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "Seconds the call itself waits first, which blocks the chat; default 0." },
                 },
                 "required": ["steps"],
             },
@@ -2461,7 +2656,7 @@ pub fn tools() -> Value {
         {
             "name": "await_tour",
             "title": "Wait for a tour",
-            "description": "Blocks you until the user finishes a pending tour, or timeout_seconds (default 50) passes, and the user cannot talk to you meanwhile. Use it only when the user asked you to wait; otherwise run the `wait` command of the pending result as a background shell command. Returns as tour does.",
+            "description": "Blocks you, and the chat, until the user finishes a pending tour or timeout_seconds (default 50) passes: only for when the user asked you to wait, or with 0, which answers at once with the step they are at and their reactions so far. Else run the `wait` of the pending result in the background. Returns as tour does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2484,18 +2679,18 @@ pub fn tools() -> Value {
         {
             "name": "tour_findings",
             "title": "Walk the user through the findings",
-            "description": "Start a tour of this session's open findings, but for those sent to you to fix, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id. Fails when no finding is open.",
+            "description": "Start a tour of this session's open findings, but for those sent to you to fix, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Each reaction in the result names its finding. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long the call waits before returning pending; default 0." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "Seconds the call itself waits first, which blocks the chat; default 0." },
                 },
             },
         },
         {
             "name": "add_findings",
             "title": "Add review findings",
-            "description": "Add findings (e.g. from a code review) to the findings list in this session's window. Each has a severity, a title, a Markdown body, and the code it is about: a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. Returns the ids of those added, in order, and their count.",
+            "description": "Add findings (e.g. from a code review) to the findings list in this session's window, each about a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. On a later round leave out what is listed there, dismissed ones too. Returns the ids of those added, in order, their count, and `wait`: tell the user to tick the ones to act on and press Ask the agent to fix, and run it in the background; it exits when they do.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2513,8 +2708,8 @@ pub fn tools() -> Value {
                                 "repo": { "type": "string" },
                                 "start_line": { "type": "integer", "minimum": 1 },
                                 "end_line": { "type": "integer", "minimum": 1 },
-                                "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
-                                "base": { "type": "string", "description": "The revision to compare from, as for open_diff; implies diff. Give it for a branch's changes: without it, only what is not committed yet counts." },
+                                "diff": { "type": "boolean", "description": "Show the file's changes from base to rev; lines are in the new version." },
+                                "base": { "type": "string", "description": "Compare from this revision, as for open_diff (`main...` for a branch's changes); implies diff. Without it, only uncommitted changes count." },
                                 "pull": pull_place,
                             },
                             "required": ["title", "path"],
@@ -2527,7 +2722,7 @@ pub fn tools() -> Value {
         {
             "name": "update_finding",
             "title": "Change a finding",
-            "description": "Change a finding's severity, title, or body, or the lines it is about; the user's triage stays. Lines of the work tree follow the edits to their file by themselves. Returns the finding.",
+            "description": "Change a finding's severity, title, or body, or the lines it is about; the user's triage stays. With status fixed, mark it as fixed: it stays in the list, struck through, with note under it, so do this rather than remove it. Lines of the work tree follow the edits to their file by themselves. Returns the finding.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2537,6 +2732,8 @@ pub fn tools() -> Value {
                     "body": { "type": "string" },
                     "start_line": { "type": "integer", "minimum": 1 },
                     "end_line": { "type": "integer", "minimum": 1 },
+                    "status": { "type": "string", "enum": ["fixed"], "description": "Once you fixed it." },
+                    "note": { "type": "string", "description": "With status, what you did, in Markdown." },
                 },
                 "required": ["finding"],
             },
@@ -2544,7 +2741,7 @@ pub fn tools() -> Value {
         {
             "name": "list_findings",
             "title": "Read the findings",
-            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), or dismissed (not an issue), comment, the user's note to you about it, and sent, set on those the user has asked you to fix.",
+            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), dismissed (not an issue), or fixed (as you marked it with update_finding, with your note), comment, the user's note to you about it, and sent, set once the user pressed Ask the agent to fix: fix those with it that are open (sending clears the tick), while on a dismissed one it only says that you were given their note.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
@@ -2553,7 +2750,7 @@ pub fn tools() -> Value {
         {
             "name": "remove_findings",
             "title": "Remove findings",
-            "description": "Remove findings from this session's list, e.g. ones fixed or withdrawn. Returns the findings left. Removes none when an id is not there.",
+            "description": "Remove findings from this session's list, e.g. ones you withdraw (mark those you fixed with update_finding instead). Returns the ids left and their count. Removes none when an id is not there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2565,7 +2762,7 @@ pub fn tools() -> Value {
         {
             "name": "focus",
             "title": "Focus a view",
-            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as get_layout does, with held: true when the window did not move (see open).",
+            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as layout does, and held as open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2577,7 +2774,7 @@ pub fn tools() -> Value {
         {
             "name": "scroll",
             "title": "Scroll a view",
-            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. In a diff or pull request view, path chooses the shown file among the changed ones, with or without lines. Use open to also highlight them. Needs start_line or path. Returns the layout as get_layout does, with held: true when the window did not move (see open).",
+            "description": "Scroll a view to lines without highlighting them: of its file, in a diff of the shown file's new version, and among conflicts to the one that has them. Where a view has several files, path chooses the one shown, with or without lines. Needs start_line or path. Returns the new layout as layout does, and held as open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2592,19 +2789,19 @@ pub fn tools() -> Value {
         {
             "name": "get_visible",
             "title": "Read what is in view",
-            "description": "Read what each pane of this session's window shows: the pane, its shown view and file, and the lines in view (in a diff, of the shown file's new version; its old version when only removed lines are). Use it to see what the user is looking at.",
+            "description": "Read what each pane of this session's window shows: the pane, its shown view and file (unsaved and changed_on_disk as for open), and the lines in view (in a diff, of the shown file's new version; its old version when only removed lines are). Use it to see what the user is looking at.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "get_messages",
             "title": "Read the user's messages",
-            "description": "Read and clear the messages the user sent from this session's window and, when no other agent is connected, from windows that are no agent's, oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS), and comments on lines of a diff that is not a pull request (alt-c) come here too. Call it when the user says they sent something from detente. asked lists the questions, tours, and patches of this session the user has yet to decide (pending) and those they decided whose result you have not read, each with read, the call that reads it: use it when you lost track of them, e.g. after your context was compacted. To hear of them as they are sent, run `detente wait message --window W` in the background when there is nothing else to do, and call this when it ends.",
+            "description": "Read and clear the messages the user sent from this session's window and, when no other agent is connected, from windows that are no agent's, oldest first: each a note and the selection when it was written, as get_selection gives it. The user sends them from the window's side panel (ctrl-alt-m, or cmd-alt-m on macOS), and as comments on lines of a diff that is no pull request's. Call it when the user says they sent something from detente. asked lists the questions, tours, and patches of this session the user has yet to decide (pending) and those they decided whose result you have not read, each with read, the call that reads it: use it when you lost track of them, e.g. after your context was compacted. To hear of messages as they are sent, run `detente wait message --window W` in the background whenever you end your turn, call this when it ends, and run it again.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, each the text of a file to replace and what it becomes, or a unified diff (as git diff prints it, against the work tree), which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending, and failed: the user accepted it and it could not be applied, as error says. That is told once, and the patch stays open for them to try again: call cancel_patch and propose one that fits the files as they are now, or run `wait` again. edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them (the others were not changed); note is what they said rejecting it. Fails when the patch does not apply to the work tree.",
+            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, or a patch, which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once, pending, with the proposal id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_patch. Statuses: accepted, rejected, cancelled, pending, and failed: the user accepted it and it could not be applied, as error says. That is told once, and the patch stays open: when the error is about unsaved edits it still fits, so run `wait` again, and they save and accept it. Otherwise call cancel_patch and propose one that fits the files as they are now. unsaved in the pending result lists files of it with such edits: ask the user to save them first. edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them; note is what they said rejecting it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2614,16 +2811,16 @@ pub fn tools() -> Value {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "path": { "type": "string" },
+                                "path": { "type": "string", "description": "Absolute, or relative to `repo`." },
                                 "old": { "type": "string", "description": "Text of the file, also of several lines, exactly as it is there. The file must have it once: give more of what is around it otherwise." },
                                 "new": { "type": "string", "description": "What it becomes; empty to remove it." },
                             },
                             "required": ["path", "old", "new"],
                         },
                     },
-                    "patch": { "type": "string", "description": "A unified diff with a/ and b/ prefixes, relative to the repository root; in place of edits." },
+                    "patch": { "type": "string", "description": "A unified diff against the work tree, as git diff prints it from the repository root; in place of edits." },
                     "title": { "type": "string", "description": "What the patch does, shown above Accept." },
-                    "repo": { "type": "string", "description": "The repository directory; the server's working directory when omitted." },
+                    "repo": { "type": "string", "description": "The repository directory; default the server's." },
                     "timeout_seconds": { "type": "integer", "minimum": 0 },
                 },
             },
@@ -2631,11 +2828,11 @@ pub fn tools() -> Value {
         {
             "name": "await_patch",
             "title": "Wait for a patch decision",
-            "description": "Blocks you until the user accepts or rejects a proposed patch, or timeout_seconds (default 50) passes, and the user cannot talk to you meanwhile. Use it only when the user asked you to wait; otherwise run the `wait` command of the pending result as a background shell command. Returns as propose_patch does.",
+            "description": "Blocks you, and the chat, until the user accepts or rejects a proposed patch or timeout_seconds (default 50) passes: only for when the user asked you to wait, or with 0, as for await_answer. Else run the `wait` of the pending result in the background. Returns as propose_patch does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "proposal": { "type": "integer" },
+                    "proposal": { "type": "integer", "description": "The proposal's id. `patch` is taken for it too." },
                     "timeout_seconds": { "type": "integer", "minimum": 0 },
                 },
                 "required": ["proposal"],
@@ -2647,7 +2844,7 @@ pub fn tools() -> Value {
             "description": "Withdraw a proposed patch the user has not decided on, closing its diff.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "proposal": { "type": "integer" } },
+                "properties": { "proposal": { "type": "integer", "description": "The proposal's id. `patch` is taken for it too." } },
                 "required": ["proposal"],
             },
         },
@@ -2655,7 +2852,7 @@ pub fn tools() -> Value {
             "name": "annotate",
             "title": "Annotate lines",
             "description": "Highlight lines of the file a view shows with a Markdown note, drawn below them. In a diff view the lines are of the new version of path. Returns the highlight id, and in a diff view the path of the file; clear removes it.",
-            "inputSchema": { "type": "object", "properties": annotate, "required": ["view", "start_line", "note"] },
+            "inputSchema": { "type": "object", "properties": annotate, "required": ["start_line", "note"] },
         },
         {
             "name": "list_highlights",
@@ -2698,7 +2895,7 @@ pub fn tools() -> Value {
     );
     all.push(review_findings);
     let mut comment = json!({
-        "path": { "type": "string", "description": "A file the pull request changes, absolute or relative to `repo` or the server's working directory." },
+        "path": { "type": "string", "description": "A file the pull request changes, absolute or relative to `repo`." },
         "side": { "type": "string", "enum": ["left", "right"], "description": "left for lines the pull request removed or had before it, numbered as in the old version; right, for lines of the new version, when omitted." },
         "body": { "type": "string", "description": "The comment, in Markdown; a ```suggestion block proposes replacing the lines (of the new version)." },
     });
@@ -2708,7 +2905,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "add_review_comments",
         "title": "Add comments to the review",
-        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of a file the pull request changes (of its new version, or with side left of the old one), or without start_line on the whole file. Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
+        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of a file the pull request changes, or without start_line on the whole file. Nothing is published until the review is submitted (submit_review, when the user asks). Returns the pull request, how many comments are being sent, and how many the review already had; get_review then tells which of them GitHub took (it refuses lines outside the diff).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2717,8 +2914,8 @@ pub fn tools() -> Value {
                     "minItems": 1,
                     "items": { "type": "object", "properties": comment, "required": ["path", "body"] },
                 },
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
-                "repo": { "type": "string", "description": "Directory relative paths start from." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
+                "repo": { "type": "string", "description": "Directory relative paths start from; default the server's." },
             },
             "required": ["comments"],
         },
@@ -2726,22 +2923,22 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "mark_reviewed",
         "title": "Mark the work tree reviewed",
-        "description": "Record a review snapshot of the repository's work tree: a commit of its files (untracked ones included, ignored ones not), kept under refs/worktree/detente/reviewed, one for each work tree. Nothing in the work tree or index changes. Afterwards open_diff with base \"reviewed\" shows what changed since. Call it when the user has looked at the changes so far. Returns the snapshot's commit and the previous one.",
+        "description": "Record a review snapshot of the repository's work tree: a commit of its files (untracked ones included, ignored ones not), kept under refs/worktree/detente/reviewed. Nothing in the work tree or index changes. Afterwards open_diff with base \"reviewed\" shows what changed since. Call it when the user has looked at the changes so far. Returns the snapshot's commit and the previous one.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
         },
     }));
     all.push(json!({
         "name": "get_status",
         "title": "Read what is changed and staged",
-        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind (`upstream_gone` when it was deleted), the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added.",
+        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind (`upstream_gone` when it was deleted), the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added. A file the user edited in a window without saving has unsaved, and changed_on_disk, as for open; one with nothing else changed is unchanged.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
         },
     }));
@@ -2753,7 +2950,7 @@ pub fn tools() -> Value {
             "description": "Changed files, and directories for every changed file in them (\".\" for all). Untracked and deleted files count as changed.",
         },
         "unstage": { "type": "boolean", "description": "Take them out of the index instead. The work tree stays as it is." },
-        "repo": { "type": "string", "description": "A directory in the repository, which paths are relative to; the server's working directory when omitted." },
+        "repo": { "type": "string", "description": "A directory in the repository, which paths are relative to; default the server's." },
     });
     let at = json!({
         "start_line": { "type": "integer", "minimum": 1, "description": "With one path: stage only the changes touching these lines of the file as the work tree has it, each change whole. Lines removed count as touching the lines around them." },
@@ -2765,19 +2962,19 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "stage",
         "title": "Stage changes",
-        "description": "Stage changed files, or the changes at lines of one file (what `git add -p` does by hand), or take them out of the index with unstage. The user sees what is staged in the work tree's diff. Returns the status as get_status does. Fails, staging nothing, when a path has no changes or a conflict.",
+        "description": "Stage changed files, or the changes at lines of one file (what `git add -p` does by hand), or take them out of the index with unstage. The user sees what is staged in the work tree's diff. Returns the status as get_status does. Nothing is staged when a path has no changes or a conflict.",
         "inputSchema": { "type": "object", "properties": stage, "required": ["paths"] },
     }));
     all.push(json!({
         "name": "commit",
         "title": "Commit what is staged",
-        "description": "Commit what is staged, with the user's own git configuration (author, signing, hooks), and list it in the activity of this session's window, where the user can open what it changed. Commit when the user asked for commits, as with git itself. Returns the commit and its subject. Fails with what git or a hook said, and when nothing is staged.",
+        "description": "Commit what is staged, with the user's own git configuration (author, signing, hooks), and list it in the activity of this session's window, where the user can open what it changed. Commit when the user asked for commits, as with git itself. Returns the commit and its subject.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "message": { "type": "string", "description": "The commit message: a subject line, then optionally a blank line and a body." },
                 "amend": { "type": "boolean", "description": "Replace the last commit, with this message." },
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
             "required": ["message"],
         },
@@ -2789,19 +2986,19 @@ pub fn tools() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
             },
         },
     }));
     all.push(json!({
         "name": "remove_review_comment",
         "title": "Remove a comment from the review",
-        "description": "Remove a comment from the pending GitHub review of a pull request the window shows, such as one you added that turned out wrong. The review holds the user's own comments too: remove those only when the user asks. Returns the review's state as that is sent; call get_review until sending is false to see whether GitHub took it. Fails when the pull request is not shown or its pending review has no such comment.",
+        "description": "Remove a comment from the pending GitHub review of a pull request the window shows, such as one you added that turned out wrong. The review holds the user's own comments too: remove those only when the user asks. Returns the review's state as that is sent; call get_review until sending is false to see whether GitHub took it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "comment": { "type": "string", "description": "The comment's id, from get_review." },
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
             },
             "required": ["comment"],
         },
@@ -2809,13 +3006,13 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "submit_review",
         "title": "Submit the review",
-        "description": "Submit the pending GitHub review of a pull request the window shows, publishing its comments, as a comment, an approval, or a request for changes (starting a review when there is none). This posts to GitHub as the user: call it only when the user asked for the review to be submitted. body replaces the review's summary; without it, the text in the window's summary box is used. Returns the review's state as it is sent; call get_review until sending is false: an empty list with no error means GitHub took it.",
+        "description": "Submit the pending GitHub review of a pull request the window shows, publishing its comments, as a comment, an approval, or a request for changes (starting a review when there is none). This posts to GitHub as the user: call it only when the user asked for the review to be submitted. Returns the review's state as it is sent; call get_review until sending is false: an empty list with no error means GitHub took it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "event": { "type": "string", "enum": ["comment", "approve", "request_changes"] },
-                "body": { "type": "string", "description": "The review's summary, in Markdown." },
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "body": { "type": "string", "description": "The review's summary, in Markdown, in place of the text in the window's summary box." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
             },
             "required": ["event"],
         },
@@ -2827,7 +3024,7 @@ pub fn tools() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
                 "all": { "type": "boolean", "description": "The resolved threads too." },
             },
         },
@@ -2835,13 +3032,13 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "reply_to_thread",
         "title": "Reply to a review thread",
-        "description": "Add a reply to a review thread of a pull request the window shows, in the pending GitHub review (starting a review when there is none). Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pending review as it is sent; call get_review or get_threads until sending is false to see whether GitHub took it. Fails when the pull request is not shown, it has no such thread, or a comment or review is still being sent.",
+        "description": "Add a reply to a review thread of a pull request the window shows, in the pending GitHub review (starting a review when there is none). Nothing is published until the review is submitted (submit_review, when the user asks). Returns the pending review as it is sent; call get_review or get_threads until sending is false to see whether GitHub took it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "thread": { "type": "string", "description": "The thread's id, from get_threads." },
                 "body": { "type": "string", "description": "The reply, in Markdown." },
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
             },
             "required": ["thread", "body"],
         },
@@ -2855,7 +3052,7 @@ pub fn tools() -> Value {
             "properties": {
                 "thread": { "type": "string", "description": "The thread's id, from get_threads." },
                 "resolved": { "type": "boolean", "description": "false to unresolve; true when omitted." },
-                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "pull": { "type": "integer", "description": "Its number; default the one in front." },
             },
             "required": ["thread"],
         },
@@ -2863,27 +3060,29 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), by (agent or user: who settled it), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based; a place of an option, tour step, or finding in a file with conflicts is such a line, and opens the conflict that has it), state (open, or what settled it: a take of resolve_conflict, or text), by (agent or user: who settled it), note (why, as given to resolve_conflict), and the ours, base, and theirs text, with the result of a settled one (the texts of settled ones only with settled: true). A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "settled": { "type": "boolean", "description": "The texts of settled conflicts too." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
         },
     }));
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, the user settled it (ask them, then pass replace), or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. One the user settled is refused: ask them, then pass replace. Returns the conflict as get_conflicts gives it, without its texts (but for the wand's result), and how many are open in the file (open_in_file) and in all (open). When the user settles it otherwise later, a get_messages note says so, and `detente wait message` ends.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "The unmerged file, absolute or relative to `repo` or the server's working directory." },
+                "path": { "type": "string", "description": "The unmerged file, absolute or relative to `repo`." },
                 "conflict": { "type": "integer", "description": "The conflict's number in the file, from get_conflicts." },
                 "take": { "type": "string", "enum": ["ours", "theirs", "ours_then_theirs", "theirs_then_ours", "base", "wand", "open"] },
                 "text": { "type": "string", "description": "The conflict's result instead of take: whole lines, without markers." },
                 "replace": { "type": "boolean", "description": "Replace what the user settled it with." },
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "note": { "type": "string", "description": "Why it is settled so, shown under the result for the user." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
             "required": ["path", "conflict"],
         },
@@ -2891,12 +3090,12 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "mark_resolved",
         "title": "Mark a file resolved",
-        "description": "Mark an unmerged file resolved in the repository's conflict tab, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns how many conflicts are open in all, and the status. Fails, with the reason, when a conflict of the file is open or it needs marking again.",
+        "description": "Mark an unmerged file resolved in the repository's conflict tab, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns how many conflicts are open in all, and the status.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "The unmerged file, absolute or relative to `repo` or the server's working directory." },
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "path": { "type": "string", "description": "The unmerged file, absolute or relative to `repo`." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
             "required": ["path"],
         },
@@ -2904,12 +3103,12 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "step_operation",
         "title": "Continue, skip, or abort",
-        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict tab, as its toolbar does. continue first writes and stages every settled file, also those not marked resolved, and commits them: call it once the user has looked at the resolutions. It needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
+        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress, as the conflict tab's toolbar does. continue first writes and stages every settled file, also those not marked resolved, and commits them: call it once the user has looked at the resolutions. It needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false; get_messages says what the user changed of those you settled), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "step": { "type": "string", "enum": ["continue", "skip", "abort"] },
-                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                "repo": { "type": "string", "description": "A directory in the repository; default the server's." },
             },
             "required": ["step"],
         },
@@ -2944,10 +3143,19 @@ mod tests {
     ) -> impl FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + '_ {
         // Questions are answered on the third check.
         let mut checks = 0;
+        let mut advised = false;
         move |target, command| {
             // Answered at once, as a check of it.
             let command = match command {
                 Command::Await { check, .. } => *check,
+                Command::Advise => {
+                    let first = !std::mem::replace(&mut advised, true);
+                    return Ok(Ok(Outcome::Advised { first }));
+                }
+                // Follows each window made: left out of what a tool sent.
+                Command::DescribeSession { label: None, .. } => {
+                    return Ok(Ok(Outcome::Session { window: None }));
+                }
                 command => command,
             };
             sent.borrow_mut().push((target, command.clone()));
@@ -3028,6 +3236,8 @@ mod tests {
                         step: 1,
                         reactions: vec![
                             command::Reaction {
+                                finding: Some(4),
+                                seen: true,
                                 verdict: Some(command::Verdict::Agree),
                                 comment: None,
                             },
@@ -3043,7 +3253,7 @@ mod tests {
                 }),
                 (_, Command::CancelQuestion { question }) => Ok(Outcome::Answer {
                     question,
-                    answer: command::Answer::Cancelled,
+                    answer: command::Answer::Cancelled { text: None },
                 }),
                 (target, Command::Open { lines, .. }) => Ok(Outcome::Opened {
                     window: match target {
@@ -3053,6 +3263,7 @@ mod tests {
                     view: 1,
                     highlight: lines.map(|_| 2),
                     held: false,
+                    edits: Default::default(),
                 }),
                 (target, Command::OpenPr { .. } | Command::Follow { .. }) => Ok(Outcome::Opened {
                     window: match target {
@@ -3062,15 +3273,17 @@ mod tests {
                     view: 6,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 }),
-                (target, Command::OpenDiff { .. }) => Ok(Outcome::Opened {
+                (target, Command::OpenDiff { lines, .. }) => Ok(Outcome::Opened {
                     window: match target {
                         Target::Window(id) => id,
                         _ => 5,
                     },
                     view: 4,
-                    highlight: None,
+                    highlight: lines.map(|_| 2),
                     held: false,
+                    edits: Default::default(),
                 }),
                 (target, Command::AddFindings { findings }) => Ok(Outcome::Findings {
                     window: match target {
@@ -3084,6 +3297,7 @@ mod tests {
                             id,
                             finding,
                             status: command::Triage::Open,
+                            note: None,
                             comment: None,
                             in_review: false,
                             sent: false,
@@ -3115,6 +3329,15 @@ mod tests {
                 (_, Command::MarkReviewed { .. }) => Ok(Outcome::Snapshot {
                     commit: "abc".into(),
                     previous: None,
+                }),
+                (_, Command::UnsavedFiles { .. }) => Ok(Outcome::UnsavedFiles {
+                    files: vec![command::UnsavedFile {
+                        path: "edited.rs".into(),
+                        edits: command::Unsaved {
+                            unsaved: true,
+                            changed_on_disk: false,
+                        },
+                    }],
                 }),
                 (Target::Window(window), Command::GetReview { pull }) => Ok(Outcome::Review {
                     window,
@@ -3220,6 +3443,10 @@ mod tests {
                     side: None,
                     held: false,
                 }),
+                (_, Command::FindView { path }) => match path.ends_with("a.rs") {
+                    true => Ok(Outcome::Found { view: 1 }),
+                    false => Err("no view shows it".into()),
+                },
                 (Target::Window(window), Command::GetLayout) => Ok(Outcome::Layout {
                     window,
                     layout: Layout::Pane(command::Pane {
@@ -3278,6 +3505,7 @@ mod tests {
                             base: None,
                             agent: false,
                             shows: None,
+                            edits: Default::default(),
                         },
                         lines: Some(Lines { start: 1, end: 40 }),
                     }],
@@ -3315,6 +3543,7 @@ mod tests {
                             base: None,
                             agent: false,
                             shows: None,
+                            edits: Default::default(),
                         },
                         lines: Lines { start: 2, end: 3 },
                         base_lines: None,
@@ -3358,9 +3587,11 @@ mod tests {
                     | Command::DescribeSession { .. }
                     | Command::LeftWindow { .. }
                     | Command::SessionWindow { .. }
+                    | Command::SessionsIn { .. }
                     | Command::EndSession { .. }
                     | Command::CountMessages
                     | Command::RemoveFindings { .. }
+                    | Command::Advise
                     | Command::Committed { .. }
                     | Command::Await { .. },
                 ) => Err("unexpected".into()),
@@ -3532,6 +3763,7 @@ mod tests {
             path,
             base: base.map(Into::into),
             rev: rev.map(Into::into),
+            lines: None,
             pane,
         };
         assert_eq!(
@@ -3549,6 +3781,88 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn open_and_open_diff_take_lines_and_a_note_for_them() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let mut open = |tool: &str, args: Value| {
+            let result = call(&mut server, 1, tool, args);
+            let commands: Vec<Command> = sent.borrow_mut().drain(..).map(|(_, c)| c).collect();
+            let error = result["content"][0]["text"].as_str().map(str::to_owned);
+            (result["structuredContent"].clone(), error, commands)
+        };
+        let lines = Lines { start: 2, end: 3 };
+        let file = dir.path().join("a.rs");
+        for (tool, args, path) in [
+            (
+                "open_diff",
+                json!({"path": "a.rs", "start_line": 2, "end_line": 3}),
+                Some(&file),
+            ),
+            // As the lines of a location are given.
+            ("open_diff", json!({"path": "a.rs:2-3"}), Some(&file)),
+            (
+                "open",
+                json!({"path": "a.rs", "start_line": 2, "end_line": 3}),
+                None,
+            ),
+        ] {
+            let shown = |command: &Command| match command {
+                Command::Open { lines, .. } | Command::OpenDiff { lines, .. } => *lines,
+                other => panic!("{other:?}"),
+            };
+            let (opened, _, commands) = open(tool, args.clone());
+            assert_eq!(
+                (&opened["highlight"], opened.get("note")),
+                (&json!(2), None)
+            );
+            assert_eq!((commands.len(), shown(&commands[0])), (1, Some(lines)));
+
+            let mut noted = args;
+            noted["note"] = json!("*why*");
+            let (opened, _, commands) = open(tool, noted);
+            assert!(opened["note"].is_u64(), "{opened}");
+            assert_eq!(shown(&commands[0]), Some(lines));
+            assert_eq!(
+                commands[1..],
+                [Command::Annotate {
+                    view: opened["view"].as_u64().unwrap(),
+                    path: path.cloned(),
+                    lines,
+                    note: "*why*".into(),
+                    style: None,
+                }]
+            );
+        }
+        for (tool, args, why) in [
+            (
+                "open",
+                json!({"path": "a.rs", "note": "n"}),
+                "note needs start_line",
+            ),
+            (
+                "open_diff",
+                json!({"path": "a.rs", "note": "n"}),
+                "note needs start_line",
+            ),
+            (
+                "open_diff",
+                json!({"start_line": 2}),
+                "start_line needs path, a changed file",
+            ),
+            (
+                "open_diff",
+                json!({"path": "a.rs:2", "note": " "}),
+                "the note is empty",
+            ),
+        ] {
+            let (_, error, commands) = open(tool, args);
+            assert_eq!(error.as_deref(), Some(why));
+            assert!(commands.is_empty(), "{commands:?}");
+        }
     }
 
     #[test]
@@ -3839,6 +4153,7 @@ mod tests {
                     view: 1,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 },
             }))
         });
@@ -4271,10 +4586,16 @@ mod tests {
         // What a server that starts anew sends for `tool`, with window `left` disconnected.
         let started = |left: Option<u64>, tool: &str, args: Value| {
             let sent = RefCell::new(Vec::new());
-            let mut app = app(&sent);
+            let log = &sent;
+            let mut app = app(log);
             let answer = move |target, command| match command {
                 Command::LeftWindow { .. } => Ok(Ok(Outcome::Session { window: left })),
-                command => app(target, command),
+                command => {
+                    if matches!(command, Command::DescribeSession { .. }) {
+                        log.borrow_mut().push((target, command.clone()));
+                    }
+                    app(target, command)
+                }
             };
             let mut server = Server::new(dir.clone(), answer).resuming();
             let result = call(&mut server, 1, tool, args);
@@ -4343,6 +4664,70 @@ mod tests {
         let read = call(&mut server, 3, "get_messages", json!({}));
         assert_eq!(read["isError"], false, "{read}");
         assert_eq!(sent.borrow().last().unwrap().0, Target::Focused);
+    }
+
+    #[test]
+    fn marks_go_to_the_view_that_shows_their_path() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        call(&mut server, 1, "open", json!({"path": "a.rs"}));
+        let note = json!({"path": "a.rs", "start_line": 3, "note": "n"});
+        let noted = call(&mut server, 2, "annotate", note);
+        assert_eq!(noted["structuredContent"]["view"], 1, "{noted}");
+        let lines = json!({"path": "a.rs", "start_line": 3});
+        let marked = call(&mut server, 3, "highlight", lines);
+        assert_eq!(marked["structuredContent"]["view"], 1, "{marked}");
+        let missing = json!({"path": "b.rs", "start_line": 3, "note": "n"});
+        let missing = call(&mut server, 4, "annotate", missing);
+        assert_eq!(missing["content"][0]["text"], "no view shows it");
+        let bare = json!({"start_line": 3, "note": "n"});
+        let bare = call(&mut server, 5, "annotate", bare);
+        assert_eq!(
+            bare["content"][0]["text"],
+            "annotate needs a view, or the path of a file one shows"
+        );
+        let sent = sent.borrow();
+        assert!(matches!(&sent[2].1, Command::Annotate { view: 1, .. }));
+        assert!(matches!(&sent[4].1, Command::Highlight { view: 1, .. }));
+    }
+
+    #[test]
+    fn arguments_may_have_the_name_another_tool_gives_them() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        call(&mut server, 1, "open", json!({"path": "a.rs"}));
+        let waited = json!({"patch": 4, "timeout_seconds": 0});
+        let waited = call(&mut server, 2, "await_patch", waited);
+        assert_eq!(waited["structuredContent"]["proposal"], 4, "{waited}");
+        let cancelled = call(&mut server, 3, "cancel_patch", json!({"patch": 4}));
+        assert_eq!(cancelled["isError"], false, "{cancelled}");
+        let text = json!({"view": 1, "start_line": 3, "text": "why", "note": null});
+        call(&mut server, 4, "annotate", text);
+        assert!(sent.borrow().iter().any(|(_, command)| matches!(
+            command,
+            Command::Annotate { note, .. } if note == "why"
+        )));
+        // Not in place of the one given.
+        let both = json!({"view": 1, "start_line": 3, "text": "why", "note": "n"});
+        let both = call(&mut server, 5, "annotate", both);
+        assert_eq!(both["isError"], true, "{both}");
+    }
+
+    #[test]
+    fn an_option_with_lines_needs_a_path() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let options = json!([{"label": "a", "path": "a.rs"}, {"label": "b", "start_line": 2}]);
+        let asked = json!({"question": "Which?", "options": options});
+        let asked = call(&mut server, 1, "ask", asked);
+        assert_eq!(
+            asked["content"][0]["text"],
+            "option 2 (b): start_line needs a path\nnothing was added"
+        );
+        assert!(sent.borrow().is_empty());
     }
 
     #[test]
@@ -4758,6 +5143,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_patch_names_its_files_with_unsaved_edits() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let mut unsaved = |patch: &str| {
+            let proposed = call(&mut server, 1, "propose_patch", json!({ "patch": patch }));
+            proposed["structuredContent"].clone()
+        };
+        let one = unsaved("--- a/edited.rs\n+++ b/edited.rs\n@@ -1 +1 @@\n-a\n+b\n");
+        assert_eq!(
+            (&one["status"], &one["unsaved"]),
+            (&json!("pending"), &json!(["edited.rs"]))
+        );
+        assert!(in_patch(
+            "rename from edited.rs\nrename to b.rs\n",
+            Path::new("edited.rs")
+        ));
+        let other = "--- a/src/edited.rs\n+++ b/src/edited.rs\n@@ -1 +1 @@\n-edited.rs\n+b\n";
+        assert!(!in_patch(other, Path::new("edited.rs")));
+    }
+
+    #[test]
     fn propose_patch_takes_edits() {
         let dir = repo();
         std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -4778,12 +5185,12 @@ mod tests {
         for (edits, refusal) in [
             (
                 json!([{"path": "a.rs", "old": "o", "new": ""}]),
-                "edit 0: src/a.rs has the old text 2 times; give more of what is around it",
+                "edit 1: src/a.rs has the old text 2 times; give more of what is around it",
             ),
-            (json!([{"path": "a.rs", "old": "one"}]), "edit 0 needs new"),
+            (json!([{"path": "a.rs", "old": "one"}]), "edit 1 needs new"),
             (
                 json!([{"path": "a.rs", "old": "", "new": "x"}]),
-                "edit 0 needs old text to replace",
+                "edit 1 needs old text to replace",
             ),
         ] {
             assert_eq!(propose(edits)["content"][0]["text"], refusal);
@@ -4856,6 +5263,185 @@ mod tests {
         assert_eq!(done["structuredContent"]["status"], "done");
         assert_eq!(done["structuredContent"]["tour"], 3);
         assert_eq!(sent.borrow()[1], (Target::Window(5), Command::TourFindings));
+    }
+
+    #[test]
+    fn the_list_of_tools_stays_short() {
+        // An agent has all of it in its context.
+        let size = tools().to_string().chars().count();
+        assert!(size < 57_000, "{size} characters");
+    }
+
+    #[test]
+    fn the_first_pending_result_of_a_session_says_how_to_wait() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let args = json!({"question": "Which?", "options": ["a", "b"]});
+        let first = call(&mut server, 1, "ask", args.clone());
+        assert!(first["structuredContent"]["next"].is_string(), "{first}");
+        let again = call(&mut server, 2, "ask", args);
+        let again = &again["structuredContent"];
+        assert_eq!(again["status"], "pending");
+        assert_eq!(again["wait"], "detente wait question 7 --window 5");
+        assert_eq!(again["next"], Value::Null, "{again}");
+    }
+
+    #[test]
+    fn settled_conflicts_are_told_without_their_texts() {
+        let conflict = |conflict, state, result: Option<&str>| command::ConflictState {
+            conflict,
+            line: 1 + conflict,
+            state,
+            by: result.map(|_| command::Owner::Agent),
+            note: result.map(|_| "the newer one".into()),
+            ours: "a".into(),
+            base: "b".into(),
+            theirs: "c".into(),
+            result: result.map(str::to_owned),
+        };
+        let file = command::ConflictFile {
+            path: "a.rs".into(),
+            staged: false,
+            conflicts: vec![
+                conflict(0, command::Settled::Open, None),
+                conflict(1, command::Settled::Wand, Some("ac")),
+            ],
+        };
+        let dir = repo();
+        let mut server = Server::new(dir.path().to_path_buf(), |_, command| {
+            Ok(Ok(match command {
+                Command::ResolveConflict { path, .. } => Outcome::Settled {
+                    window: Some(5),
+                    path,
+                    conflict: Some(file.conflicts[1].clone()),
+                    open_in_file: 1,
+                    open: 1,
+                    status: "1 conflict left".into(),
+                },
+                _ => Outcome::Conflicts {
+                    window: Some(5),
+                    repo: "/r".into(),
+                    operation: Some("merge".into()),
+                    open: 1,
+                    files: vec![file.clone()],
+                    other: Vec::new(),
+                    status: "1 conflict left".into(),
+                    running: false,
+                },
+            }))
+        });
+        let of = |answer: &Value| answer["structuredContent"]["files"][0]["conflicts"].clone();
+        let short = json!({"conflict": 1, "line": 2, "state": "wand", "by": "agent",
+            "note": "the newer one"});
+        let read = of(&call(&mut server, 1, "get_conflicts", json!({})));
+        assert_eq!(read[0]["ours"], "a", "an open one in full");
+        assert_eq!(read[1], short);
+        let read = of(&call(
+            &mut server,
+            2,
+            "get_conflicts",
+            json!({"settled": true}),
+        ));
+        assert_eq!(read[1]["ours"], "a");
+        assert_eq!(read[1]["result"], "ac");
+
+        let settle = |take| json!({"path": "a.rs", "conflict": 1, "take": take});
+        let ours = call(&mut server, 3, "resolve_conflict", settle("ours"));
+        assert_eq!(ours["structuredContent"]["conflict"], short);
+        assert_eq!(ours["structuredContent"]["open_in_file"], 1);
+        let wand = call(&mut server, 4, "resolve_conflict", settle("wand"));
+        let wand = &wand["structuredContent"]["conflict"];
+        assert_eq!(wand["result"], "ac", "what the wand made is news");
+        assert_eq!(wand["ours"], Value::Null);
+    }
+
+    #[test]
+    fn a_changed_layout_names_a_repository_once() {
+        let dir = repo();
+        let view = |view, repo: &str| command::ViewInfo {
+            view,
+            repo: repo.into(),
+            path: "a.rs".into(),
+            rev: None,
+            base: None,
+            agent: false,
+            shows: None,
+            edits: Default::default(),
+        };
+        let views = [view(1, ""), view(2, "/r"), view(3, "/r"), view(4, "/other")];
+        let mut server = Server::new(dir.path().to_path_buf(), |_, _| {
+            Ok(Ok(Outcome::Layout {
+                window: 5,
+                layout: Layout::Pane(command::Pane {
+                    pane: Some(1),
+                    views: vec![1, 2, 3, 4],
+                    active: Some(1),
+                }),
+                views: views.to_vec(),
+                focused: 1,
+                side: None,
+                held: false,
+            }))
+        });
+        server.window = Some(5);
+        let tree = json!({"layout": {"views": [1, 2, 3, 4]}});
+        for (tool, args) in [
+            ("focus", json!({"view": 1})),
+            ("scroll", json!({"view": 1, "start_line": 2})),
+            ("close", json!({"view": 9})),
+            ("layout", tree),
+        ] {
+            let answer = call(&mut server, 1, tool, args);
+            let answer = &answer["structuredContent"];
+            assert_eq!(answer["repo"], "/r", "{tool}");
+            let repos = [0, 1, 2, 3].map(|i| answer["views"][i]["repo"].clone());
+            assert_eq!(
+                repos,
+                [json!(""), Value::Null, Value::Null, json!("/other")]
+            );
+        }
+        let read = call(&mut server, 2, "get_layout", json!({}));
+        assert_eq!(read["structuredContent"]["views"][1]["repo"], "/r");
+    }
+
+    #[test]
+    fn removing_findings_answers_with_the_ids_left() {
+        let dir = repo();
+        let left = command::FindingState {
+            id: 2,
+            finding: command::Finding {
+                severity: Default::default(),
+                title: "t".into(),
+                body: "long".into(),
+                place: command::Place {
+                    repo: "/r".into(),
+                    path: "a.rs".into(),
+                    rev: None,
+                    lines: None,
+                    diff: false,
+                    base: None,
+                    pull: None,
+                },
+            },
+            status: Default::default(),
+            comment: None,
+            note: None,
+            in_review: false,
+            sent: false,
+        };
+        let mut server = Server::new(dir.path().to_path_buf(), |_, _| {
+            Ok(Ok(Outcome::Findings {
+                window: 5,
+                findings: vec![left.clone()],
+            }))
+        });
+        server.window = Some(5);
+        let removed = call(&mut server, 1, "remove_findings", json!({"ids": [1]}));
+        assert_eq!(
+            removed["structuredContent"],
+            json!({"outcome": "findings", "window": 5, "count": 1, "ids": [2]})
+        );
     }
 
     #[test]
@@ -4933,7 +5519,9 @@ mod tests {
         let made = &made["structuredContent"];
         assert_eq!(made["subject"], "one");
         assert_eq!(made["commit"], git(&["rev-parse", "HEAD"]));
-        assert!(made.get("window").is_none() && sent.borrow().is_empty());
+        assert!(made.get("window").is_none());
+        let told = |sent: &(Target, Command)| matches!(sent.1, Command::Committed { .. });
+        assert!(!sent.borrow().iter().any(told));
 
         call(&mut server, 3, "open", json!({"path": "a.rs"}));
         let edited = lines.replace("2\n", "two\n").replace("8\n", "eight\n");
@@ -4963,7 +5551,10 @@ mod tests {
         let files = &status["structuredContent"]["files"];
         assert_eq!(
             files,
-            &json!([{"path": "a.rs", "change": "modified", "staged": "no"}])
+            &json!([
+                {"path": "a.rs", "change": "modified", "staged": "no"},
+                {"path": "edited.rs", "change": "unchanged", "staged": "no", "unsaved": true},
+            ])
         );
         for (args, why) in [
             (json!({}), "stage needs paths"),
@@ -5000,15 +5591,15 @@ mod tests {
             (json!({}), "add_review_comments needs comments"),
             (
                 json!({"comments": [{"path": "a.rs", "end_line": 2, "body": "b"}]}),
-                "end_line needs start_line",
+                "comment 1 (b): end_line needs start_line\nnothing was added",
             ),
             (
                 json!({"comments": [{"path": "a.rs", "start_line": 1, "body": " "}]}),
-                "comment 0 needs a body",
+                "comment 1 (a.rs): needs a body\nnothing was added",
             ),
             (
                 json!({"comments": [{"path": "a.rs", "side": "old", "body": "b"}]}),
-                "comment 0: side must be left or right",
+                "comment 1 (b): side must be left or right\nnothing was added",
             ),
         ] {
             let refused = call(&mut server, 3, "add_review_comments", args);
@@ -5274,6 +5865,7 @@ mod tests {
                         take: Some(command::Take::OursThenTheirs),
                         text: None,
                         replace: false,
+                        note: None,
                     }
                 ),
                 (
@@ -5285,6 +5877,7 @@ mod tests {
                         take: None,
                         text: Some("x = 4\n".into()),
                         replace: false,
+                        note: None,
                     }
                 ),
             ]
@@ -5355,16 +5948,18 @@ mod tests {
             (
                 "add_findings",
                 json!({"findings": [{"title": "a", "path": "a.rs"},
-                    {"title": "b", "file": "a.rs"}]}),
-                "finding 1 has no argument file; it takes base, body, diff, end_line, path, \
-                 pull, repo, rev, severity, start_line, title",
+                    {"title": "b", "file": "a.rs"}, {"title": "c", "path": "a.rs", "diff": 1}]}),
+                "finding 2 (b) has no argument file; it takes base, body, diff, end_line, path, \
+                 pull, repo, rev, severity, start_line, title\n\
+                 finding 3 (c): diff must be a boolean\n\
+                 nothing was added",
             ),
             (
                 "tour",
                 json!({"steps": [{"path": "a.rs", "note": "n",
                     "highlights": [{"start_line": 1, "text": "x"}]}]}),
-                "step 0: highlight 0 has no argument text; it takes end_line, note, \
-                 start_line, style",
+                "step 1 (n): highlight 1 has no argument text; it takes end_line, note, \
+                 start_line, style\nnothing was added",
             ),
             (
                 "tour",
@@ -5374,7 +5969,7 @@ mod tests {
             (
                 "ask",
                 json!({"question": "q", "options": ["yes", 2]}),
-                "option 1 needs an object of arguments",
+                "option 2 needs an object of arguments\nnothing was added",
             ),
             (
                 "draft_pull_request",
@@ -5384,7 +5979,7 @@ mod tests {
             (
                 "ask",
                 json!({"question": "q", "options": [{"label": "a", "path": "a.rs", "diff": 1}]}),
-                "option 0: diff must be a boolean",
+                "option 1 (a): diff must be a boolean\nnothing was added",
             ),
         ] {
             let refused = call(&mut server, 1, tool, args);
@@ -5431,7 +6026,10 @@ mod tests {
         let refused = call(&mut server, 1, "tour", json!({"steps": []}));
         assert_eq!(refused["content"][0]["text"], "a tour needs steps");
         let refused = call(&mut server, 2, "tour", json!({"steps": [{"path": "a.rs"}]}));
-        assert_eq!(refused["content"][0]["text"], "step 0 needs a note");
+        assert_eq!(
+            refused["content"][0]["text"],
+            "step 1 (a.rs): needs a note\nnothing was added"
+        );
         let refused = call(
             &mut server,
             2,
@@ -5440,7 +6038,7 @@ mod tests {
         );
         assert_eq!(
             refused["content"][0]["text"],
-            "step 0: highlight 0 needs start_line"
+            "step 1 (n): highlight 1 needs start_line\nnothing was added"
         );
         let refused = call(
             &mut server,
@@ -5448,7 +6046,10 @@ mod tests {
             "tour",
             json!({"steps": [{"note": "n", "path": "a.rs", "pull": "12"}]}),
         );
-        assert_eq!(refused["content"][0]["text"], "step 0: pull is a number");
+        assert_eq!(
+            refused["content"][0]["text"],
+            "step 1 (n): pull is a number\nnothing was added"
+        );
 
         let pending = call(
             &mut server,
@@ -5469,7 +6070,9 @@ mod tests {
         let done = call(&mut server, 4, "await_tour", json!({"tour": 3}));
         assert_eq!(
             done["structuredContent"],
-            json!({"outcome": "tour", "tour": 3, "status": "done", "step": 1, "reactions": [{"verdict": "agree"}, {}]})
+            json!({"outcome": "tour", "tour": 3, "status": "done", "step": 1, "reactions": [
+                {"finding": 4, "seen": true, "verdict": "agree"}, {}
+            ]})
         );
         let cancelled = call(&mut server, 5, "cancel_tour", json!({"tour": 3}));
         assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
@@ -5540,16 +6143,16 @@ mod tests {
                 "add_findings",
                 json!({"findings": [{"title": "t", "path": "a.rs", "severity": "huge"}]})
             )),
-            "severity must be high, medium, or low"
+            "finding 1 (t): severity must be high, medium, or low\nnothing was added"
         );
         assert_eq!(
             text(call(
                 &mut server,
                 4,
                 "add_findings",
-                json!({"findings": [{"title": "t"}]})
+                json!({"findings": [{"title": "t"}, {"title": "u", "path": "a.rs"}, {"path": "a.rs"}]})
             )),
-            "finding 0: needs a path"
+            "finding 1 (t): needs a path\nfinding 3 (a.rs): needs a title\nnothing was added"
         );
 
         let added = call(
@@ -5567,7 +6170,13 @@ mod tests {
             .to_path_buf();
         assert_eq!(
             added["structuredContent"],
-            json!({"outcome": "findings", "window": 5, "count": 2, "ids": [1, 2]})
+            json!({
+                "outcome": "findings",
+                "window": 5,
+                "count": 2,
+                "ids": [1, 2],
+                "wait": "detente wait message --window 5",
+            })
         );
         let place = |path: &str, lines, diff| command::Place {
             repo: root.clone(),
@@ -5610,7 +6219,8 @@ mod tests {
             &mut server,
             7,
             "update_finding",
-            json!({"finding": 2, "severity": "low", "title": "names"}),
+            json!({"finding": 2, "severity": "low", "title": "names", "status": "fixed",
+                "note": "renamed"}),
         );
         assert_eq!(
             sent.borrow().last().unwrap(),
@@ -5622,8 +6232,15 @@ mod tests {
                     title: Some("names".into()),
                     body: None,
                     lines: None,
+                    fixed: true,
+                    note: Some("renamed".into()),
                 }
             )
+        );
+        let other = json!({"finding": 2, "status": "dismissed"});
+        assert_eq!(
+            call(&mut server, 8, "update_finding", other)["content"][0]["text"],
+            "status can only be fixed: the user says the rest"
         );
     }
 
@@ -5729,7 +6346,7 @@ mod tests {
             json!({
                 "outcome": "answer", "question": 7, "status": "pending",
                 "wait": "'/opt/my apps/detente' wait question 7 --window 5",
-                "next": "Run `wait` as a background shell command (in Claude Code, Bash with run_in_background) and go on; you are told when it exits, with the user's result as JSON. Do not run it in the foreground, sleep, poll, or call await_answer: each stalls you until the user decides, and they cannot talk to you meanwhile. If they answer in the chat instead, call cancel_question.",
+                "next": "Run `wait` as a background shell command (in Claude Code, Bash with run_in_background) and go on; you are told when it exits, with the user's result as JSON. If it was stopped and printed none, run it again: the question is still open. Do not run it in the foreground, sleep, poll, or call await_answer: each stalls you until the user decides, and they cannot talk to you meanwhile. If they answer in the chat instead, call cancel_question.",
             }),
             "ask does not wait unless told to"
         );
@@ -5750,7 +6367,7 @@ mod tests {
                 "ask",
                 json!({"question": "?", "options": [{}]})
             )),
-            "option 0 needs a label"
+            "option 1: needs a label\nnothing was added"
         );
         assert_eq!(
             text(call(
@@ -5759,7 +6376,7 @@ mod tests {
                 "ask",
                 json!({"question": "?", "options": [{"label": "a", "path": "a.rs", "patch": "p"}]})
             )),
-            "option 0 takes a path or a patch, not both"
+            "option 1 (a): takes a path or a patch, not both\nnothing was added"
         );
     }
 

@@ -582,3 +582,15 @@ mod tests {
         assert_eq!(line_shift(&before, &before.clone()), None);
     }
 }
+
+/// A search everywhere begun from another view was closed without going anywhere: that view is
+/// shown again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SearchLeft {
+    /// The view the search was begun from.
+    pub from: u64,
+    /// Whether the code view was opened for the search only.
+    pub opened: bool,
+}
+
+impl gpui::EventEmitter<SearchLeft> for super::CodeView {}

@@ -414,6 +414,9 @@ pub struct Settings {
     /// Whether code views wrap long lines, but those of large files (WORKSP-3). When not, they
     /// scroll sideways.
     pub wrap_lines: bool,
+    /// Whether typing an opening bracket or a quote in a code view adds its closing one
+    /// (WORKSP-3).
+    pub close_brackets: bool,
     /// How many columns apart tab stops are in code (WORKSP-3), from 1 to 16.
     pub tab_width: u8,
     /// The user's own editor (WORKSP-19), a program with its arguments
@@ -472,6 +475,7 @@ impl Default for Settings {
             vim: false,
             relative_line_numbers: false,
             wrap_lines: true,
+            close_brackets: true,
             tab_width: TAB_WIDTH,
             editor: String::new(),
             restore_tabs: true,
@@ -857,6 +861,7 @@ pub enum Flag {
     Vim,
     RelativeLineNumbers,
     WrapLines,
+    CloseBrackets,
     RestoreTabs,
     Raise,
     FollowAgent,
@@ -889,6 +894,7 @@ impl Flag {
             Flag::Vim => (&[], "vim"),
             Flag::RelativeLineNumbers => (&[], "relative_line_numbers"),
             Flag::WrapLines => (&[], "wrap_lines"),
+            Flag::CloseBrackets => (&[], "close_brackets"),
             Flag::RestoreTabs => (&[], "restore_tabs"),
             Flag::Raise => (&[], "raise"),
             Flag::FollowAgent => (&[], "follow_agent"),
@@ -916,6 +922,7 @@ impl Flag {
             Flag::Vim => settings.vim,
             Flag::RelativeLineNumbers => settings.relative_line_numbers,
             Flag::WrapLines => settings.wrap_lines,
+            Flag::CloseBrackets => settings.close_brackets,
             Flag::RestoreTabs => settings.restore_tabs,
             Flag::Raise => settings.raise,
             Flag::FollowAgent => settings.follow_agent,
@@ -1699,6 +1706,7 @@ mod tests {
             Flag::Vim,
             Flag::RelativeLineNumbers,
             Flag::WrapLines,
+            Flag::CloseBrackets,
             Flag::RestoreTabs,
             Flag::Raise,
             Flag::FollowAgent,

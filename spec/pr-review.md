@@ -370,7 +370,7 @@ for them), the pull request opens all the same (`PullRequest::checks_unread`): t
 with a button for the page on GitHub, `missing` names the required checks as unread, and agents get
 `checks_unread`. A check GitHub failed to answer for is an error, as before.
 A check that a later run of the same workflow has again, for the same event, is left out,
-as on GitHub; with a token that may not read workflow runs, every run's checks are listed. GitHub's
+as on GitHub, but not for one of another workflow with the same name (`timeline::latest`); with a token that may not read workflow runs, every run's checks are listed. GitHub's
 combined state counts those left out, so with such ones, and no more than 100 checks, the state is
 that of the checks listed (`timeline::checks`); the lists show GitHub's. A
 reviewer who reviewed has a button requesting their review again
@@ -521,7 +521,8 @@ on a file that is not shown, draws the added ones alone. A comment with a sugges
 unresolved thread on the new lines has Commit suggestion, under the thread's lines and in the
 conversation, which replaces the thread's lines with it in the file at the head shown and commits
 that to the head branch on GitHub, expecting that head (so it fails if the branch has moved). The
-commit's message credits who suggested it, unless that is the user (`Client::credit`). The pull
+commit's message credits who suggested it, unless that is the user (`Client::credit`). Of several
+blocks in a comment that is the first, as the button then says. The pull
 request is then read again (or, while a reply or comment box is open, once it closes) and the notice
 names the commit. Another suggestion can be committed once that read has the new head. Add to batch
 beside it chooses the suggestion instead (`DiffView::choose_suggestion`), and the header says how many

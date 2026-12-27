@@ -180,7 +180,7 @@ impl Repo {
     /// written. An edit whose old text is not there, or more than once, is an error.
     pub fn edited(&self, edits: &[Edit]) -> Result<String, String> {
         let mut files: BTreeMap<&PathBuf, (String, String)> = BTreeMap::new();
-        for (i, Edit { path, old, new }) in edits.iter().enumerate() {
+        for (Edit { path, old, new }, i) in edits.iter().zip(1..) {
             let shown = path.display();
             let (_, text) = match files.entry(path) {
                 Entry::Occupied(file) => file.into_mut(),
@@ -415,18 +415,18 @@ mod tests {
         ];
         assert_eq!(
             refused(&twice),
-            "edit 1: long.txt has the old text 12 times; give more of what is around it"
+            "edit 2: long.txt has the old text 12 times; give more of what is around it"
         );
         let none = [edit("src/my file.txt", "two", "2")];
         assert_eq!(
             refused(&none),
-            "edit 0: src/my file.txt does not have the old text"
+            "edit 1: src/my file.txt does not have the old text"
         );
         assert_eq!(
             refused(&[edit("src/my file.txt", "one", "one")]),
             "the edits change nothing"
         );
-        assert!(refused(&[edit("gone.txt", "a", "b")]).starts_with("edit 0: gone.txt: "));
+        assert!(refused(&[edit("gone.txt", "a", "b")]).starts_with("edit 1: gone.txt: "));
         assert!(refused(&[edit("run.bat", "old", "new")]).starts_with("run.bat: git has "));
     }
 

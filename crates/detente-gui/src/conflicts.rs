@@ -32,7 +32,9 @@ mod rows;
 mod stage;
 mod stash;
 mod watch;
+pub use agent::By;
 pub use agent::view_of;
+pub(crate) use agent::{overruled, take_overruled, text_shown};
 use cell::Cell;
 pub use cell::{Gutter, identifiers};
 pub use display::{COLLAPSE_LINES, ROW_LINES, Show, display, display_numbers, display_styles};
@@ -183,6 +185,14 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// How many line breaks `region` has in the file's result, an open conflict taking our side.
+fn result_lines(region: &Region) -> usize {
+    match region.result() {
+        Some(result) => result.matches('\n').count(),
+        None => region.ours().matches('\n').count(),
+    }
+}
+
 /// Pixels of rows laid out beyond each edge of the viewport: a page in most windows, as the page
 /// keys stop at rows that are not.
 const OVERDRAW: f32 = 1200.0;
@@ -223,9 +233,8 @@ pub struct ConflictView {
     pub editing: Option<ResultEdit>,
     /// What each choice made changed, the latest last.
     undo: Vec<Undo>,
-    /// What an agent settled conflicts with, by their file and number in it: one in another state
-    /// since was settled by the user.
-    by_agent: HashMap<(PathBuf, usize), State>,
+    /// What an agent settled conflicts with, by their file and number in it.
+    by_agent: HashMap<(PathBuf, usize), agent::AgentChoice>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
     /// The stash whose changes are what conflicts, when that is so.
@@ -314,7 +323,7 @@ impl ConflictView {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        agent::register(cx.entity().downgrade(), cx);
+        agent::register(cx);
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
         let operation = repo.as_ref().and_then(Repo::operation);
@@ -617,6 +626,7 @@ impl ConflictView {
                 for (c, state) in &states {
                     self.session.files[c.file].set(c.region, state.clone());
                     self.staged.remove(&c.file);
+                    self.given_back(*c, state);
                 }
                 self.rows.remeasure();
                 self.go(states.first().map(|(c, _)| *c));
@@ -757,9 +767,8 @@ impl ConflictView {
         }
         let file = &mut self.session.files[at.file];
         file.set(at.region, state);
-        let number = file.conflicts().position(|region| region == at.region);
-        if let Some(number) = number {
-            self.by_agent.remove(&(file.path.clone(), number));
+        if let Some(choice) = self.choice_at(at) {
+            choice.users = true;
         }
         self.confirming = None;
         self.nothing_left = false;
@@ -878,10 +887,7 @@ impl ConflictView {
             return 0;
         };
         (file.regions[..at.region.min(file.regions.len())].iter())
-            .map(|r| match r.result() {
-                Some(result) => result.matches('\n').count(),
-                None => r.ours().matches('\n').count(),
-            })
+            .map(result_lines)
             .sum()
     }
 
@@ -1140,6 +1146,9 @@ impl ConflictView {
                     }
                 }
                 let (path, error) = self.session.other.remove(i);
+                if let Some(choice) = self.by_agent.get_mut(&(path.clone(), 0)) {
+                    choice.users = true;
+                }
                 self.undo.push(Undo::Kept(Box::new(KeptSide {
                     path,
                     error,
@@ -1349,7 +1358,7 @@ impl ConflictView {
         cx.spawn(async move |this, cx| {
             let (done, was, now) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.stepped(op, step, done, was, now);
+                this.stepped(op, step, done, was, now, cx);
                 cx.emit(Stepped);
                 cx.notify();
             });
@@ -1365,12 +1374,13 @@ impl ConflictView {
         done: Result<(), git::Error>,
         was: Option<String>,
         reading: watch::Reading,
+        cx: &mut App,
     ) {
         self.busy = false;
         // On to another commit: what stopped it are that one's conflicts.
         let moved = self.commits.1 != reading.commits.1;
         let now = reading.operation;
-        let Some(conflicts) = self.take_in(reading) else {
+        let Some(conflicts) = self.take_in(reading, cx) else {
             return;
         };
         let was = was.as_deref().map(|oid| oid.get(..8).unwrap_or(oid));
@@ -1430,7 +1440,7 @@ impl ConflictView {
 
     /// Shows what was read in place of what is shown, and returns whether files conflict. `None`
     /// when they could not be read, which the status then says.
-    fn take_in(&mut self, reading: watch::Reading) -> Option<bool> {
+    fn take_in(&mut self, reading: watch::Reading, cx: &mut App) -> Option<bool> {
         self.operation = reading.operation;
         self.stash = reading.stash;
         self.sides = reading.sides;
@@ -1438,7 +1448,7 @@ impl ConflictView {
         match reading.session {
             Ok(session) => {
                 let conflicts = !session.files.is_empty() || !session.other.is_empty();
-                self.replace(session);
+                self.replace(session, cx);
                 Some(conflicts)
             }
             Err(error) => {
@@ -1449,7 +1459,8 @@ impl ConflictView {
     }
 
     /// Shows `session` in place of the one shown.
-    fn replace(&mut self, session: Session) {
+    fn replace(&mut self, session: Session, cx: &mut App) {
+        self.keep_untold(None, cx);
         self.session = session;
         self.columns.clear();
         self.changes.clear();
@@ -1461,7 +1472,6 @@ impl ConflictView {
         self.message = None;
         self.nothing_left = false;
         self.ended = None;
-        self.by_agent.clear();
         self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;
@@ -1764,6 +1774,7 @@ impl ConflictView {
             theme.border,
         );
         let (danger, success, warning) = (theme.danger, theme.success, theme.warning);
+        let info = theme.info;
         let row = |id: gpui::ElementId, path: &std::path::Path, icon: IconName| {
             let name = path.file_name().map_or_else(
                 || path.display().to_string(),
@@ -1814,17 +1825,28 @@ impl ConflictView {
                 .path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let agents = (f.conflicts())
+                .filter(|region| self.agents_choice(i, *region).is_some())
+                .count();
+            let mut tip = f.path.display().to_string();
+            if agents > 0 {
+                tip += &format!(
+                    "\n{agents} of {} settled by the agent",
+                    f.conflicts().count()
+                );
+            }
             row(("file", i).into(), &f.path, crate::tree::file_icon(&name))
                 .debug_selector(move || format!("conflict-file-{i}"))
                 .cursor_pointer()
                 .hover(|d| d.bg(hover))
                 .when(i == self.file, |d| d.bg(active))
+                .when(agents > 0, |d| {
+                    let mark = crate::chrome::chip("agent", info);
+                    d.child(mark.debug_selector(move || format!("agent-settled-{i}")))
+                })
                 .child(div().flex_none().child(state))
-                .tooltip({
-                    let path = f.path.display().to_string();
-                    move |window, cx| {
-                        gpui::component::tooltip::Tooltip::new(path.clone()).build(window, cx)
-                    }
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_file(i);
@@ -1891,7 +1913,15 @@ impl ConflictView {
                 (false, _) => "deleted",
             };
             let at = k.at;
-            let tip = format!("{}: {said}", k.path.display());
+            let agents = (self.by_agent.get(&(k.path.clone(), 0))).filter(|choice| !choice.users);
+            let said = match agents {
+                Some(_) => format!("agent: {said}"),
+                None => said.to_owned(),
+            };
+            let mut tip = format!("{}: {said}", k.path.display());
+            if let Some(note) = agents.and_then(|choice| choice.note.as_ref()) {
+                tip += &format!("\n{note}");
+            }
             let element = row(("kept", at).into(), &k.path, IconName::Check)
                 .text_color(muted)
                 .debug_selector(move || format!("conflict-kept-{at}"))
@@ -2074,10 +2104,10 @@ impl ConflictView {
         // The conflict acted on is outlined like the focused pane's tab.
         let accent = theme.info;
         let (open_bg, auto_bg, chosen_bg, merged_bg) = (
-            theme.danger.opacity(0.15),
-            theme.success.opacity(0.15),
-            theme.info.opacity(0.15),
-            theme.warning.opacity(0.10),
+            crate::chrome::tint(theme.danger, 0.15),
+            crate::chrome::tint(theme.success, 0.15),
+            crate::chrome::tint(theme.info, 0.15),
+            crate::chrome::tint(theme.warning, 0.10),
         );
         let current = self.cursor
             == Some(Cursor {
@@ -2120,21 +2150,54 @@ impl ConflictView {
         let before = part * ROW_LINES;
         let unresolved = region.result().is_none();
         let conflict = matches!(region, Region::Conflict { .. });
-        // What settled it, right of the result, which keeps clear of it; a narrow column gives
-        // all its room to the code.
-        let label = settled_by(region)
-            .filter(|_| part == 0 && !self.narrow)
-            .map(|(label, tip)| {
-                div()
-                    .id(("settled", i))
-                    .debug_selector(move || format!("settled-{i}"))
-                    .flex_none()
-                    .pr_1()
-                    .child(crate::chrome::chip(label, theme.muted_foreground))
-                    .tooltip(move |window, cx| {
-                        gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
-                    })
-            });
+        // What settled it, right of the result, which keeps clear of it. A narrow column gives
+        // all its room to the code: a conflict's is under the result there, as an agent's note is.
+        let agents = self.agents_choice(self.file, i);
+        let last = row + 1 == self.rows_of(i).end;
+        let color = match agents {
+            Some(_) => theme.info,
+            None => theme.muted_foreground,
+        };
+        let shown = match self.narrow {
+            true => last && conflict,
+            false => part == 0,
+        };
+        let label = self.settled_label(self.file, i).filter(|_| shown);
+        let label = label.map(|(label, tip)| {
+            div()
+                .id(("settled", i))
+                .debug_selector(move || format!("settled-{i}"))
+                .flex_none()
+                .pr_1()
+                .child(crate::chrome::chip(label, color))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
+                })
+        });
+        let note = agents
+            .filter(|_| last)
+            .and_then(|choice| choice.note.clone());
+        let (beside, under) = match self.narrow {
+            true => (None, label),
+            false => (label, None),
+        };
+        let under = (under.is_some() || note.is_some()).then(|| {
+            v_flex()
+                .items_start()
+                .gap_1()
+                .px_2()
+                .pb_1()
+                .font_family(theme.font_family.clone())
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .children(under)
+                .children(note.map(|note| {
+                    div()
+                        .debug_selector(move || format!("agent-note-{i}"))
+                        .w_full()
+                        .child(note)
+                }))
+        });
         // An open conflict's sides are taken from its own row, as the toolbar takes them.
         let take = (conflict && unresolved && part == 0).then(|| {
             let button =
@@ -2197,7 +2260,10 @@ impl ConflictView {
                 .map(|r| (r, color));
             crate::chrome::fill_over(styles, changed.collect())
         };
-        let (ours_fill, theirs_fill) = (theme.success.opacity(0.3), theme.info.opacity(0.3));
+        let (ours_fill, theirs_fill) = (
+            crate::chrome::tint(theme.success, 0.3),
+            crate::chrome::tint(theme.info, 0.3),
+        );
         let ours_styles = fill(
             self.cell_styles(file, i, Side::Ours, region.ours(), show),
             ours_changed,
@@ -2244,6 +2310,7 @@ impl ConflictView {
                 tab_width,
                 styles,
                 bg,
+                hidden: crate::chrome::tint(theme.warning, 0.5),
                 gutter,
                 spots: self.spots(i, side),
                 before,
@@ -2277,14 +2344,13 @@ impl ConflictView {
                     // The placeholder is not code.
                     .when(unresolved, |d| d.text_color(muted).italic())
                     .map(|cell| {
-                        h_flex()
+                        v_flex()
                             .relative()
                             .flex_1()
                             .min_w_0()
-                            .items_start()
                             .when_some(result_bg, |d, bg| d.bg(bg))
-                            .child(cell)
-                            .children(label)
+                            .child(h_flex().items_start().child(cell).children(beside))
+                            .children(under)
                             .children(take)
                     }),
             )
@@ -2405,6 +2471,10 @@ impl Render for ConflictView {
             .relative()
             .child(crate::chrome::measured(cx, |this, width| {
                 let was = std::mem::replace(&mut this.narrow, width < px(NARROW));
+                if was != this.narrow {
+                    // What settled a conflict is a line of its own in one of the two.
+                    this.rows.remeasure();
+                }
                 was != this.narrow
             }))
             .bg(bg)
@@ -2537,7 +2607,16 @@ impl Render for ConflictView {
                 cx.notify();
             }))
             .when_some(self.ended.clone(), |d, said| {
-                d.child(self.ended_page(said, cx).track_focus(&self.focus))
+                let page = self.ended_page(said, cx).track_focus(&self.focus);
+                d.child(
+                    page.key_context(crate::CONFLICTS_ENDED_CONTEXT)
+                        .on_action(cx.listener(|this, _: &crate::Confirm, window, cx| {
+                            match crate::chrome::on_button(&this.focus, window) {
+                                true => cx.propagate(),
+                                false => window.dispatch_action(Box::new(CloseTab), cx),
+                            }
+                        })),
+                )
             })
             .when(self.ended.is_none(), |d| {
                 d.child(

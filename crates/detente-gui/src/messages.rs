@@ -101,6 +101,7 @@ impl Workspace {
     /// Drops the message being written and focuses the shown view again.
     pub fn cancel_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composing = None;
+        self.left_box();
         if let Some(view) = self.active_view().cloned() {
             window.focus(&view.focus_handle(cx), cx);
         }
@@ -127,13 +128,9 @@ impl Workspace {
         });
         // The user's own replacements are none of the agent's.
         let patches = (self.proposals.iter().filter(|p| p.replaces.is_none())).map(|p| {
-            let title = p.title.clone().unwrap_or_else(|| {
-                let files = p.paths.iter().map(|path| path.display().to_string());
-                files.collect::<Vec<_>>().join(", ")
-            });
             // One that failed is pending, with that to tell.
             let pending = p.status == ProposalStatus::Pending && !p.failed;
-            item(AskedKind::Patch, p.id, &title, pending)
+            item(AskedKind::Patch, p.id, &p.name(), pending)
         });
         (questions.chain(tours).chain(patches))
             .filter(|item| item.pending || !self.told.contains(&(item.kind, item.id)))
@@ -141,7 +138,7 @@ impl Workspace {
     }
 
     /// Notes that the agent was given the result of `kind` `id`, when it has one.
-    pub(crate) fn told_result(&mut self, kind: AskedKind, id: u64) {
+    pub(crate) fn told_result(&mut self, kind: AskedKind, id: u64, cx: &mut Context<Self>) {
         let decided =
             match kind {
                 AskedKind::Question => {
@@ -152,8 +149,8 @@ impl Workspace {
                 AskedKind::Patch => (self.proposals.iter())
                     .any(|p| p.id == id && p.status != ProposalStatus::Pending),
             };
-        if decided {
-            self.told.insert((kind, id));
+        if decided && self.told.insert((kind, id)) {
+            cx.notify();
         }
     }
 

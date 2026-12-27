@@ -85,6 +85,7 @@ fn opened(window: u64, view: u64) -> Result<Outcome, String> {
         view,
         highlight: None,
         held: false,
+        edits: Default::default(),
     })
 }
 
@@ -94,6 +95,7 @@ fn highlighted(window: u64, view: u64, highlight: u64) -> Result<Outcome, String
         view,
         highlight: Some(highlight),
         held: false,
+        edits: Default::default(),
     })
 }
 
@@ -549,7 +551,7 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     );
     assert_eq!(
         run(cx, Target::Focused, highlight(9, 1, 1, Style::Info)),
-        Err("no view 9".into())
+        Err("no view 9; the window has 1 (a.rs @ work tree), 2 (b.rs @ work tree)".into())
     );
     assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13]);
 
@@ -829,6 +831,7 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
             base: None,
             agent: false,
             shows: None,
+            edits: Default::default(),
         }
     );
 
@@ -902,6 +905,87 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
     // Back to one pane; a split of one child is that child.
     set(cx, row(vec![pane(None, &[4, 3, 2, 1], None)])).unwrap();
     assert_eq!(layout(cx), (pane(Some(3), &[4, 3, 2, 1], Some(4)), 3));
+}
+
+#[gpui::test]
+fn agents_are_told_of_unsaved_edits_and_of_files_changed_under_them(cx: &mut TestAppContext) {
+    use detente_core::command::UnsavedFile;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let show = open(d, "a.rs", None, None);
+    run(cx, Target::Focused, show.clone()).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let edit = |cx: &mut TestAppContext, text: &str| {
+        let text = text.to_owned();
+        let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+        vcx.update(|window, cx| {
+            let editor = ws.read(cx).view(1).unwrap().read(cx).editor.clone();
+            editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    let root = cx.update(|cx| {
+        ws.read(cx)
+            .view(1)
+            .unwrap()
+            .read(cx)
+            .repo()
+            .root()
+            .to_owned()
+    });
+    // As each answer that has the view gives it, which are all alike.
+    let told = |cx: &mut TestAppContext| {
+        let Ok(Outcome::Opened { edits, .. }) = run(cx, Target::Focused, show.clone()) else {
+            panic!()
+        };
+        let Ok(Outcome::Layout { views, .. }) = run(cx, Target::Focused, Command::GetLayout) else {
+            panic!()
+        };
+        assert_eq!(views[0].edits, edits);
+        cx.update(|cx| {
+            let ws = ws.read(cx);
+            assert_eq!(ws.selection(Some(1), cx).unwrap().view.edits, edits);
+            assert_eq!(ws.visible(cx)[0].view.edits, edits);
+        });
+        let list = Command::UnsavedFiles { repo: root.clone() };
+        let files = run(cx, Target::Focused, list).unwrap();
+        let expected = edits.unsaved.then(|| UnsavedFile {
+            path: "a.rs".into(),
+            edits,
+        });
+        let expected = Vec::from_iter(expected);
+        assert_eq!(files, Outcome::UnsavedFiles { files: expected });
+        (edits.unsaved, edits.changed_on_disk)
+    };
+    assert_eq!(told(cx), (false, false));
+    edit(cx, "mine\n");
+    assert_eq!(told(cx), (true, false));
+    std::fs::write(d.join("a.rs"), "theirs\n").unwrap();
+    assert_eq!(told(cx), (true, true));
+
+    // Compare shows the text on disk against the edits.
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        let view = ws.read(cx).view(1).unwrap().clone();
+        view.update(cx, |view, cx| view.check_disk(window, cx));
+    });
+    vcx.run_until_parked();
+    let at = vcx.debug_bounds("disk-compare").unwrap().center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let diff = ws.diff(2).expect("a diff").read(cx);
+        assert_eq!(diff.label.as_deref(), Some("a.rs: on disk -> yours"));
+        let paths: Vec<_> = diff.files.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(paths, [PathBuf::from("a.rs")]);
+        assert!(ws.view(1).unwrap().read(cx).modified(cx));
+    });
+
+    edit(cx, "theirs\n");
+    assert_eq!(told(cx), (true, true), "saving it is still to do");
 }
 
 #[gpui::test]
@@ -1066,7 +1150,8 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes(&format!("{secondary}-k {secondary}-right"));
     assert_eq!(layout(vcx).1, 1, "focus wraps around");
 
-    // Closing a pane's last tab closes the pane; its split gives way to the other child.
+    // Closing a pane's last tab closes the pane; its split gives way to the other child, and the
+    // keys go to the pane that had them before.
     vcx.simulate_keystrokes(&format!("{secondary}-w"));
     assert_eq!(
         layout(vcx),
@@ -1075,11 +1160,12 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
                 pane(Some(3), &[2], Some(2)),
                 pane(Some(2), &[3], Some(3)),
             ]),
-            3
+            2
         )
     );
     let close = |view| Command::Close { view };
-    assert_eq!(run(vcx, Target::Focused, close(7)), Err("no view 7".into()));
+    let gone = run(vcx, Target::Focused, close(7)).unwrap_err();
+    assert!(gone.starts_with("no view 7; the window has "), "{gone}");
     run(vcx, Target::Focused, close(3)).unwrap();
     assert_eq!(layout(vcx), (pane(Some(3), &[2], Some(2)), 3));
     run(vcx, Target::Focused, close(2)).unwrap();
@@ -1162,6 +1248,7 @@ fn a_panes_only_file_is_shown_in_both_when_it_is_split(cx: &mut TestAppContext) 
         base: None,
         rev: Some("HEAD".into()),
         pane: None,
+        lines: None,
     };
     run(vcx, Target::Focused, diff).unwrap();
     run(vcx, Target::Focused, Command::Close { view: 1 }).unwrap();
@@ -1230,10 +1317,14 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
     assert_eq!(selection(cx, Some(1)).1, 1, "another view by id");
     assert_eq!(
         run(cx, Target::Focused, get(Some(9))),
-        Err("no view 9".into())
+        Err("no view 9; the window has 1 (b.rs @ work tree), 2 (a.rs @ work tree)".into())
     );
     run(cx, Target::Focused, Command::Close { view: 1 }).unwrap();
     run(cx, Target::Focused, Command::Close { view: 2 }).unwrap();
+    assert_eq!(
+        run(cx, Target::Focused, get(Some(9))),
+        Err("no view 9; the window has none".into())
+    );
     assert_eq!(
         run(cx, Target::Focused, get(None)),
         Err("nothing is open".into())
@@ -1254,7 +1345,7 @@ fn views_are_focused_and_scrolled_and_what_is_in_view_read(cx: &mut TestAppConte
     assert_eq!(layout, pane(Some(1), &[1, 2], Some(1)));
     assert_eq!(
         run(cx, Target::Focused, focus(Some(9), None)),
-        Err("no view 9".into())
+        Err("no view 9; the window has 1 (b.rs @ work tree), 2 (a.rs @ work tree)".into())
     );
     assert_eq!(
         run(cx, Target::Focused, focus(None, Some(9))),
@@ -1395,15 +1486,101 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
         .unwrap();
     let other = as_session("b", Target::Focused, Command::GetMessages);
     let taken = cx.update(|cx| instance::execute_on(2, other, cx));
-    assert_eq!(
-        taken,
-        Err("the window focused last is another agent session's".into())
-    );
+    assert_eq!(taken, Err(NO_WINDOW_YET.into()));
     let own = as_session("a", Target::Window(1), Command::GetMessages);
     match cx.update(|cx| instance::execute_on(1, own, cx)) {
         Ok(Outcome::Messages { messages, .. }) => assert_eq!(messages[0].note, "for a"),
         other => panic!("{other:?}"),
     }
+}
+
+const NO_WINDOW_YET: &str = "the session has no window yet for the user to write in; call open, \
+                             ask, tour, or add_findings first";
+
+#[gpui::test]
+fn a_session_without_a_window_is_told_how_to_get_one_for_messages(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let messages = |session, cx: &mut TestAppContext| {
+        run_for(session, cx, Target::Focused, Command::GetMessages)
+    };
+    assert_eq!(messages(Some("a"), cx), Err(NO_WINDOW_YET.into()));
+    assert_eq!(messages(None, cx), Err("no window is open".into()));
+}
+
+#[gpui::test]
+fn a_session_is_advised_once_how_to_wait(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let on = |connection, target, command, cx: &mut TestAppContext| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("s".into()),
+            named: false,
+            command,
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| instance::run(Some(connection), request, cx).await)
+        });
+        cx.foreground_executor().block_test(running).unwrap()
+    };
+    let first = |connection, id, cx: &mut TestAppContext| match on(
+        connection,
+        Target::Window(id),
+        Command::Advise,
+        cx,
+    ) {
+        Outcome::Advised { first } => first,
+        other => panic!("{other:?}"),
+    };
+    let made = open(dir.path(), "a.rs", None, None);
+    on(7, Target::New, made.clone(), cx);
+    assert!(first(7, 1, cx));
+    assert!(!first(7, 1, cx));
+    on(7, Target::New, made, cx);
+    assert!(first(7, 2, cx), "another window");
+    // The next agent that takes the window is told again.
+    cx.update(|cx| instance::connection_closed(7, cx));
+    assert!(first(8, 1, cx));
+}
+
+#[gpui::test]
+fn a_view_is_found_by_the_file_it_shows(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    let diff = Command::OpenDiff {
+        repo: d.into(),
+        path: None,
+        base: None,
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    let find = |path: &str, cx: &mut TestAppContext| {
+        let path = d.join(path);
+        match run(cx, Target::Focused, Command::FindView { path }) {
+            Ok(Outcome::Found { view }) => Ok(view),
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => Err(error),
+        }
+    };
+    run(cx, Target::Focused, diff).unwrap();
+    assert_eq!(find("a.rs", cx), Ok(1), "a changed file of a diff");
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    assert_eq!(find("a.rs", cx), Ok(3), "the one in front");
+    let focus = Command::Focus {
+        view: Some(1),
+        pane: None,
+    };
+    run(cx, Target::Focused, focus).unwrap();
+    assert_eq!(find("a.rs", cx), Ok(1));
+    assert_eq!(find("b.rs", cx), Ok(2), "one behind another tab");
+    let missing = find("c.rs", cx).unwrap_err();
+    assert!(missing.starts_with("no view shows "), "{missing}");
+    assert!(missing.contains("2 (b.rs @ work tree)"), "{missing}");
 }
 
 #[gpui::test]
@@ -1448,7 +1625,7 @@ fn the_message_panel_says_whether_an_agent_waits_for_messages(cx: &mut TestAppCo
             },
         };
         let waiting =
-            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
+            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(Some(7), request, cx).await));
         vcx.run_until_parked();
         waiting
     };
@@ -1483,10 +1660,74 @@ fn the_message_panel_says_whether_an_agent_waits_for_messages(cx: &mut TestAppCo
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
     pass(vcx, 3);
     write(vcx, "and this?");
-    assert!(
-        reader(vcx)
-            .unwrap()
-            .starts_with("The agent is not waiting for messages.")
+    let not_waiting = "The agent is not waiting for messages.";
+    assert!(reader(vcx).unwrap().starts_with(not_waiting));
+
+    // One that is killed waits no longer, and is told of nothing.
+    let killed = wait(vcx);
+    assert_eq!(reader(vcx), waits);
+    vcx.update(|_, cx| instance::connection_gone(7, cx));
+    pass(vcx, 1);
+    assert!(killed.is_ready());
+    assert!(reader(vcx).unwrap().starts_with(not_waiting));
+    send(vcx);
+    pass(vcx, 1);
+    assert!(reader(vcx).unwrap().starts_with(not_waiting));
+}
+
+#[gpui::test]
+fn an_answer_nobody_waits_for_any_more_stays_to_be_read(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let ask = || Command::Ask {
+        question: detente_core::command::Question {
+            text: "?".into(),
+            options: Vec::new(),
+            multiple: false,
+            free_text: true,
+        },
+    };
+    let w = {
+        run(cx, Target::New, ask()).unwrap();
+        cx.update(|cx| cx.global::<Instance>().windows[0].clone())
+    };
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let wait = |vcx: &mut VisualTestContext, question| {
+        let request = Request {
+            id: 1,
+            target: Target::Window(1),
+            session: None,
+            named: false,
+            command: Command::Await {
+                check: Box::new(Command::GetAnswer { question }),
+                timeout_ms: 30_000,
+            },
+        };
+        let running =
+            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(Some(7), request, cx).await));
+        vcx.run_until_parked();
+        running
+    };
+    let dismiss = |vcx: &mut VisualTestContext, id| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.dismiss(id, cx)))
+            .unwrap();
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+        let asked = vcx.update(|_, cx| ws.read(cx).asked());
+        asked.iter().map(|item| item.id).collect::<Vec<_>>()
+    };
+
+    let waiting = wait(vcx, 1);
+    assert_eq!(dismiss(vcx, 1), [0u64; 0], "it was told");
+    assert!(waiting.is_ready());
+    run(vcx, Target::Window(1), ask()).unwrap();
+    let killed = wait(vcx, 2);
+    vcx.update(|_, cx| instance::connection_gone(7, cx));
+    assert_eq!(dismiss(vcx, 2), [2]);
+    assert_eq!(
+        vcx.foreground_executor().block_test(killed),
+        Err("the connection closed".into())
     );
 }
 
@@ -1705,8 +1946,12 @@ diff --git a/a.rs b/a.rs
     // agent waiting for the decision is told once.
     run(vcx, Target::Focused, propose(&back)).unwrap();
     std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    let said =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).proposals[2].said().unwrap());
     for _ in 0..2 {
         decide(vcx, 3, ProposalStatus::Accepted);
+        let unread = "The agent reads that when it next asks about the patch";
+        assert!(said(vcx).ends_with(unread), "{}", said(vcx));
         let wait = Command::Await {
             check: Box::new(Command::GetProposal { proposal: 3 }),
             timeout_ms: 60_000,
@@ -1717,6 +1962,7 @@ diff --git a/a.rs b/a.rs
             panic!("{told:?}");
         };
         assert_eq!(told, ProposalStatus::Failed);
+        assert!(said(vcx).contains("the agent was told"), "{}", said(vcx));
         let (pending, error) = status(vcx, 3);
         assert_eq!(pending, ProposalStatus::Pending, "they can try again");
         assert!(error.unwrap().starts_with("git apply"));
@@ -1730,6 +1976,11 @@ diff --git a/a.rs b/a.rs
     .unwrap();
     assert_eq!(status(vcx, 3).0, ProposalStatus::Cancelled);
     assert_eq!(a(), "changed\n");
+    let last = vcx.update(|_, cx| ws.read(cx).activity.last().unwrap().clone());
+    assert_eq!(
+        (last.owner, last.summary().as_str()),
+        (Owner::Agent, "patch Shout: withdrawn")
+    );
 }
 
 #[gpui::test]
@@ -1838,6 +2089,109 @@ diff --git a/b.rs b/b.rs
     click(vcx, "reject-patch");
     click(vcx, "reject-patch");
     assert_eq!(get(vcx, 3), (ProposalStatus::Rejected, None, None));
+
+    // The activity has what became of each, after `b.rs` was taken back too.
+    let listed: Vec<String> = vcx.update(|_, cx| {
+        let entries = ws.read(cx).activity.iter();
+        entries.map(|entry| entry.summary()).collect()
+    });
+    let said = listed.iter().map(|said| said.split_once(": ").unwrap().1);
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [
+            "accepted 1 of 2 files",
+            "undone",
+            "rejected: not like this",
+            "rejected"
+        ]
+    );
+}
+
+#[gpui::test]
+fn what_was_written_of_a_patch_stays_when_the_agent_cancels_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: "--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n one\n-two\n+TWO\n three\n four\n".into(),
+        title: None,
+    };
+    let cancel = |vcx: &mut VisualTestContext, proposal| {
+        run(vcx, Target::Focused, Command::CancelProposal { proposal }).unwrap();
+        vcx.run_until_parked();
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let kept = |vcx: &mut VisualTestContext| {
+        vcx.debug_bounds("close-withdrawn").is_some().then(|| {
+            let copied = format!("{0}-a {0}-c", detente_gui::SECONDARY);
+            vcx.simulate_keystrokes(&copied);
+            vcx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        })
+    };
+    let file = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let code = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+            code.read(cx).editor.read(cx).value().to_string()
+        })
+    };
+
+    // The note of Reject.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    click(vcx, "reject-patch");
+    vcx.simulate_input("not");
+    cancel(vcx, 1);
+    vcx.simulate_input(" like this");
+    assert_eq!(kept(vcx), Some(Some("not like this".into())));
+    click(vcx, "close-withdrawn");
+    assert_eq!(kept(vcx), None);
+    assert_eq!(file(vcx), "one\ntwo\nthree\nfour\n");
+
+    // An edit of it, with another patch waiting.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(2, true, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_input("mine");
+    cancel(vcx, 2);
+    let text = kept(vcx).unwrap().unwrap();
+    assert!(text.contains("mine"), "{text}");
+    assert!(vcx.debug_bounds("accept-patch").is_some());
+
+    // What was written of the other is beside it, and closing the window asks about both.
+    let lost = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).loss(cx).text);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(3, true, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_input("too");
+    cancel(vcx, 3);
+    assert!(kept(vcx).unwrap().unwrap().contains("too"));
+    click(vcx, "close-withdrawn");
+    assert!(lost(vcx) && vcx.debug_bounds("close-withdrawn").is_some());
+    click(vcx, "close-withdrawn");
+    assert!(!lost(vcx));
+
+    // Nothing written, and not there: nothing stays.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    cancel(vcx, 4);
+    assert_eq!(kept(vcx), None);
 }
 
 #[gpui::test]
@@ -1894,6 +2248,7 @@ diff --git a/a.rs b/a.rs
 
 #[gpui::test]
 fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);
     let dir = repo();
     let d = dir.path();
@@ -1933,9 +2288,23 @@ fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
     let why = Some("a.rs has unsaved edits: save it first".to_owned());
     let (before, after) = ("one\ntwo\nthree\nfour\n", "one\nTWO\nthree\nfour\n");
 
+    // The agent that waits is told why, with the patch still there to accept.
+    let told = |vcx: &mut VisualTestContext| {
+        let get = Command::GetProposal { proposal: 1 };
+        let wait = Command::Await {
+            check: Box::new(get.clone()),
+            timeout_ms: 60_000,
+        };
+        [wait, get].map(|command| match run(vcx, Target::Focused, command) {
+            Ok(Outcome::Proposal { status, error, .. }) => (status, error),
+            other => panic!("{other:?}"),
+        })
+    };
     edit(vcx, "mine\n");
     assert_eq!(click(vcx, "accept-patch"), why);
     assert_eq!(read(), before);
+    let refused = [ProposalStatus::Failed, ProposalStatus::Pending];
+    assert_eq!(told(vcx), refused.map(|status| (status, why.clone())));
     edit(vcx, before);
     assert_eq!(click(vcx, "accept-patch"), None);
     assert_eq!(read(), after);
@@ -3496,6 +3865,7 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
             view: 1,
             highlight: Some(2),
             held: true,
+            edits: Default::default(),
         }),
         "the agent is told its move was held"
     );
@@ -3503,6 +3873,11 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
         state(vcx),
         (Some(2), 1, pending(1, Some(lines(3, 3)), None))
     );
+    let place = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| workspace.read(cx).pending_place(cx))
+            .unwrap()
+    };
+    assert_eq!(place(vcx), "a.rs, line 3");
     let held_layout = |outcome| match outcome {
         Ok(Outcome::Layout { held, .. }) => held,
         other => panic!("{other:?}"),
@@ -3515,6 +3890,7 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
         (Some(2), 1, pending(3, None, None)),
         "a new tab"
     );
+    assert_eq!(place(vcx), "a.rs (HEAD)");
     assert_eq!(layout(vcx).0, pane(Some(1), &[1, 2, 3], Some(2)));
     // Scrolling the view the user is in waits too.
     assert_eq!(
@@ -3771,6 +4147,29 @@ fn calls_made_at_once_under_a_name_share_a_window(cx: &mut TestAppContext) {
     let windows = calls.map(|call| window(cx.foreground_executor().block_test(call)));
     assert_eq!(windows, [1, 1]);
     assert_eq!(cx.windows().len(), 1);
+
+    // It is one of the sessions where its agent works, above, and below.
+    let describe = Command::DescribeSession {
+        label: None,
+        dir: d.join("src"),
+    };
+    let describe = Request {
+        id: 1,
+        target: Target::Window(1),
+        session: Some("fix".into()),
+        named: true,
+        command: describe,
+    };
+    cx.update(|cx| instance::execute_on(3, describe, cx))
+        .unwrap();
+    for (dir, named) in [
+        (d.to_path_buf(), vec!["fix".to_owned()]),
+        (d.join("src/deep"), vec!["fix".to_owned()]),
+        (d.join("other"), Vec::new()),
+    ] {
+        let sessions = run(cx, Target::Focused, Command::SessionsIn { dir });
+        assert_eq!(sessions, Ok(Outcome::Sessions { names: named }));
+    }
     assert_eq!(tabs(cx)[0].0.len(), 2);
 
     // An agent's lines are of a file as it read it: past the end it has changed since.
@@ -3857,6 +4256,36 @@ fn the_tree_names_the_branch_checked_out(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_window_made_for_a_session_lists_the_files_it_works_on(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/lib.rs"), "lib\n").unwrap();
+    let question = detente_core::command::Question {
+        text: "Which?".into(),
+        options: Vec::new(),
+        multiple: false,
+        free_text: true,
+    };
+    run_for(Some("s"), cx, Target::New, Command::Ask { question }).unwrap();
+    let describe = Command::DescribeSession {
+        label: None,
+        dir: d.join("src"),
+    };
+    run_for(Some("s"), cx, Target::Window(1), describe).unwrap();
+    let ws = cx.update(|cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let (heading, rows) = cx.update(|cx| {
+        let ws = ws.read(cx);
+        let rows = ws.tree.rows().iter().map(|r| r.name.to_string());
+        (ws.tree_heading(), rows.collect::<Vec<_>>())
+    });
+    let name = d.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(heading, (name, None));
+    assert_eq!(rows, ["src", "a.rs", "b.rs"]);
+}
+
+#[gpui::test]
 fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -3921,6 +4350,21 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
         ("b.rs".to_string(), 'M'),
         "the edit is marked"
     );
+    // They are read again only once the work tree is another.
+    let read = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tree.marks_reads);
+    let before = read(vcx);
+    let wait = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.update(cx, |_, cx| cx.notify()));
+        vcx.executor()
+            .advance_clock(detente_gui::tree::MARKS_EVERY + std::time::Duration::from_millis(1));
+        vcx.run_until_parked();
+    };
+    (0..3).for_each(|_| wait(vcx));
+    assert_eq!(read(vcx), before);
+    git(d, &["add", "b.rs"]);
+    wait(vcx);
+    assert_eq!(read(vcx), before + 1);
+    git(d, &["reset", "-q", "b.rs"]);
     std::fs::write(d.join("b.rs"), "b\n").unwrap();
 
     // A revision's files are headed by it.
@@ -4150,10 +4594,10 @@ fn vim_keys_win_over_the_window_and_the_editor(cx: &mut TestAppContext) {
         (&normal[..], "ctrl-f", "vim::PageForward"),
         (&normal[..], "ctrl-b", "vim::PageBack"),
         (&normal[..], "ctrl-w", "vim::WindowCommand"),
-        (&normal[..], "ctrl-w v", "detente::SplitRight"),
-        (&normal[..], "ctrl-w s", "detente::SplitDown"),
-        (&normal[..], "ctrl-w l", "detente::NextPane"),
-        (&normal[..], "ctrl-w h", "detente::PreviousPane"),
+        (&normal[..], "ctrl-w v", "detente::SplitFileRight"),
+        (&normal[..], "ctrl-w s", "detente::SplitFileDown"),
+        (&normal[..], "ctrl-w l", "detente::FocusPaneRight"),
+        (&normal[..], "ctrl-w h", "detente::FocusPaneLeft"),
         (&normal[..], "ctrl-w c", "detente::CloseTab"),
         (&normal[..], "ctrl-[", "vim::Normal"),
         (&visual[..], "ctrl-[", "vim::Normal"),
@@ -4611,6 +5055,7 @@ fn a_long_title_has_the_room_the_other_tabs_leave(cx: &mut TestAppContext) {
         base: None,
         rev: Some("HEAD".into()),
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -4744,6 +5189,7 @@ fn a_commit_tab_is_named_by_its_hash_and_subject(cx: &mut TestAppContext) {
         base: None,
         rev: Some("HEAD".into()),
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -4773,6 +5219,7 @@ fn a_commit_tab_is_named_by_its_hash_and_subject(cx: &mut TestAppContext) {
         base: Some("HEAD~1".into()),
         rev: None,
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     cx.update(|cx| {
@@ -5042,6 +5489,7 @@ fn a_file_left_with_unsaved_edits_opens_in_its_tab(cx: &mut TestAppContext) {
         beside: false,
         down: false,
         at: None,
+        of: None,
     });
     vcx.run_until_parked();
     assert_eq!(tab(vcx), [said("a.rs *", "a.rs @ work tree")]);
@@ -5062,6 +5510,7 @@ fn a_file_with_unsaved_edits_is_not_opened_a_second_time(cx: &mut TestAppContext
             beside,
             down: false,
             at: None,
+            of: None,
         });
         vcx.run_until_parked();
     };
@@ -5134,6 +5583,7 @@ fn going_back_to_a_file_edited_in_another_tab_leads_there(cx: &mut TestAppContex
         beside: false,
         down: false,
         at: None,
+        of: None,
     });
     vcx.run_until_parked();
     vcx.simulate_input("x");
@@ -5726,6 +6176,7 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
         vcx.dispatch_action(detente_gui::OpenFromTree {
             down: false,
             at: None,
+            of: None,
             path: path.into(),
             beside,
         });
@@ -6305,6 +6756,7 @@ fn unchanged_diff_lines_are_highlighted(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -6338,6 +6790,7 @@ fn a_file_that_is_not_text_is_named_and_never_written(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::OpenFromTree {
         down: false,
         at: None,
+        of: None,
         path: "bin.dat".into(),
         beside: false,
     });
@@ -6415,6 +6868,7 @@ fn images_are_drawn_in_place_of_the_editor(cx: &mut TestAppContext) {
         vcx.dispatch_action(detente_gui::OpenFromTree {
             down: false,
             at: None,
+            of: None,
             path: path.into(),
             beside: false,
         });
@@ -6665,6 +7119,76 @@ fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
     assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
     git(d, &["switch", "-q", "-"]);
     assert_eq!(rows(vcx), ["a.rs"]);
+}
+
+#[gpui::test]
+fn the_panel_goes_on_to_the_findings_once_the_last_patch_is_decided(cx: &mut TestAppContext) {
+    use detente_core::command::{Finding, Place, ProposalStatus, Severity, Triage};
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let finding = Finding {
+        severity: Severity::High,
+        title: "wrong".into(),
+        body: String::new(),
+        place: Place {
+            repo: d.to_path_buf(),
+            path: "b.rs".into(),
+            rev: None,
+            lines: None,
+            diff: false,
+            base: None,
+            pull: None,
+        },
+    };
+    let add = Command::AddFindings {
+        findings: vec![finding],
+    };
+    run(cx, Target::Focused, add).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let propose = |vcx: &mut VisualTestContext, new: &str| {
+        let patch =
+            format!("--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n-one\n+{new}\n two\n three\n four\n");
+        let propose = Command::ProposePatch {
+            repo: d.to_path_buf(),
+            patch,
+            title: None,
+        };
+        run(vcx, Target::Focused, propose).unwrap();
+        vcx.run_until_parked();
+    };
+    let decide = |vcx: &mut VisualTestContext, id, status| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.decide(id, status, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let front = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).side_front());
+    propose(vcx, "ONE");
+    propose(vcx, "Uno");
+    assert_eq!(front(vcx), Some(SideTab::Patch));
+    decide(vcx, 1, ProposalStatus::Rejected);
+    assert_eq!(front(vcx), Some(SideTab::Patch), "another patch waits");
+    decide(vcx, 2, ProposalStatus::Accepted);
+    assert_eq!(front(vcx), Some(SideTab::Findings));
+
+    // With the findings triaged it stays where the patch can be taken back.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(1, Triage::Dismissed, cx)))
+        .unwrap();
+    let again = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    assert!(again.starts_with("Uno\n"), "{again}");
+    let back = "--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n-Uno\n+one\n two\n three\n four\n";
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: back.into(),
+        title: None,
+    };
+    run(vcx, Target::Focused, propose).unwrap();
+    vcx.run_until_parked();
+    decide(vcx, 3, ProposalStatus::Accepted);
+    assert_eq!(front(vcx), Some(SideTab::Patch));
 }
 
 #[gpui::test]

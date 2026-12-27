@@ -742,6 +742,44 @@ fn offsets_of_lines_and_columns() {
 }
 
 #[gpui::test]
+fn a_file_with_characters_that_hide_code_says_so(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let hidden = "one\nif a \u{202e}{\nthree\nb\u{200b}c\n";
+    std::fs::write(dir.path().join("hidden.rs"), hidden).unwrap();
+    std::fs::write(dir.path().join("plain.rs"), "\u{feff}one \u{2192} two\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("hidden.rs", 0, 0));
+    let click = |cx: &mut VisualTestContext, selector| {
+        let at = cx.debug_bounds(selector).expect(selector).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let cursor = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let at = v.editor.read(cx).cursor_position();
+            (at.line, at.character)
+        })
+    };
+    let go = |cx: &mut VisualTestContext, path| {
+        view.update_in(cx, |v, window, cx| v.navigate(at(path, 0, 0), window, cx));
+        cx.run_until_parked();
+    };
+    for to in [(1, 5), (3, 1), (1, 5)] {
+        click(cx, "next-hidden");
+        assert_eq!(cursor(cx), to);
+    }
+
+    go(cx, "plain.rs");
+    assert!(cx.debug_bounds("hidden-characters").is_none());
+    // Put away, it stays so until the file is opened again.
+    go(cx, "hidden.rs");
+    click(cx, "dismiss-hidden");
+    assert!(cx.debug_bounds("hidden-characters").is_none());
+    go(cx, "plain.rs");
+    go(cx, "hidden.rs");
+    assert!(cx.debug_bounds("hidden-characters").is_some());
+}
+
+#[gpui::test]
 fn clicking_a_choice_goes_there_and_keeps_the_picker_open(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
@@ -1781,6 +1819,113 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_bar_stays_while_unsaved_edits_and_the_file_on_disk_differ(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let was = text(&view, cx);
+    let check = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.check_disk(window, cx));
+        cx.run_until_parked();
+    };
+    let click = |cx: &mut VisualTestContext, button: &'static str| {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut VisualTestContext| cx.debug_bounds("changed-on-disk").is_some();
+
+    // Merge puts the line added on disk into the edited text, as edits still to save.
+    cx.simulate_input("x");
+    check(cx);
+    assert!(!shown(cx));
+    let disk = format!("{was}// theirs\n");
+    std::fs::write(&file, &disk).unwrap();
+    check(cx);
+    assert!(shown(cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    cx.run_until_parked();
+    assert!(shown(cx), "it does not leave by itself");
+    click(cx, "disk-merge");
+    let merged = format!("x{disk}");
+    assert_eq!(text(&view, cx), merged);
+    assert!(!shown(cx));
+    view.read_with(cx, |v, cx| assert!(v.modified(cx)));
+    let save = format!("{}-s", detente_gui::SECONDARY);
+    cx.simulate_keystrokes(&save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), merged);
+
+    // Where both changed one line nothing is merged, and Merge goes until more is typed.
+    cx.simulate_input("y");
+    std::fs::write(&file, merged.replacen('x', "z", 1)).unwrap();
+    check(cx);
+    let edited = text(&view, cx);
+    click(cx, "disk-merge");
+    assert_eq!(text(&view, cx), edited);
+    assert!(shown(cx) && cx.debug_bounds("disk-merge").is_none());
+    cx.simulate_input("y");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("disk-merge").is_some());
+    let edited = text(&view, cx);
+
+    // Keep Mine writes over it.
+    click(cx, "disk-keep");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    assert!(!shown(cx));
+
+    // Reload asks, and drops the edits.
+    cx.simulate_input("w");
+    std::fs::write(&file, "theirs\n").unwrap();
+    check(cx);
+    let edited = text(&view, cx);
+    click(cx, "disk-reload");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), edited);
+    click(cx, "disk-reload");
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "theirs\n");
+    assert!(!shown(cx));
+}
+
+#[gpui::test]
+fn a_refused_save_shows_the_bar_and_undone_edits_give_way_to_the_disk(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let was = text(&view, cx);
+    cx.simulate_input("x");
+    std::fs::write(&file, "theirs\n").unwrap();
+    // As long ago as a file read before has settled.
+    let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let touched = std::fs::File::options().write(true).open(&file).unwrap();
+    touched.set_modified(settled).unwrap();
+    cx.simulate_keystrokes(&format!("{}-s", detente_gui::SECONDARY));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("changed-on-disk").is_some());
+
+    view.update_in(cx, |v, window, cx| {
+        assert!(!v.check_disk(window, cx));
+        (v.editor).update(cx, |editor, cx| editor.set_value(was, window, cx));
+        assert!(!v.modified(cx));
+        assert!(v.check_disk(window, cx));
+    });
+    assert_eq!(text(&view, cx), "theirs\n");
+    // The bar was of the other file, not of this one.
+    cx.simulate_input("y");
+    std::fs::write(&file, "theirs again\n").unwrap();
+    view.update_in(cx, |v, window, cx| {
+        v.check_disk(window, cx);
+        v.navigate(at("lib.rs", 0, 0), window, cx);
+    });
+    cx.simulate_input("z");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("changed-on-disk").is_none());
+}
+
+#[gpui::test]
 fn a_file_deleted_while_open_says_so_and_saving_writes_it_again(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let sub = dir.path().join("sub");
@@ -2117,7 +2262,7 @@ fn vim_colon_goes_to_a_line(cx: &mut TestAppContext) {
     // Typed as text, not as normal mode's commands.
     cx.simulate_input("2");
     cx.simulate_keystrokes("enter");
-    assert_eq!(cursor(&view, cx), (1, 0));
+    assert_eq!(cursor(&view, cx), (1, 4));
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
     assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
 }
@@ -4068,11 +4213,11 @@ fn vim_deletes_and_changes_selections(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("j shift-v j c");
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
-    cx.simulate_input("}");
+    cx.simulate_input("x");
     cx.simulate_keystrokes("escape");
     assert_eq!(
         text(&view, cx),
-        "fn () {\n    }\n",
+        "fn () {\n    x\n",
         "the first line's indentation stays"
     );
 
@@ -4871,9 +5016,11 @@ fn vim_macros_record_and_play(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
     vim(cx);
     cx.simulate_keystrokes("q q");
-    view.read_with(cx, |v, _| assert_eq!(v.status, "recording @q"));
+    let recording = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.vim_recording(cx));
+    assert_eq!(recording(cx).as_deref(), Some("recording @q"));
     cx.simulate_keystrokes("shift-a ; escape j q");
     cx.run_until_parked();
+    assert_eq!(recording(cx), None);
     view.read_with(cx, |v, _| assert_eq!(v.status, "recorded @q"));
     assert_eq!(text(&view, cx), "a;\nb\nc\nd\nef\nf\n");
     cx.simulate_keystrokes("@ q");
@@ -4904,7 +5051,7 @@ fn vim_macros_type_each_key_once_the_one_before_is_done(cx: &mut TestAppContext)
         text(&view, cx)
     };
     let keys_of = |name: char, cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| v.vim.macros[&name].len())
+        cx.update(|_, cx| cx.global::<detente_gui::vim::Shared>().macros[&name].len())
     };
     // An ex command, entered before the key after it.
     run("q e : s / a / X enter j q", cx);
@@ -5309,8 +5456,8 @@ fn vim_visual_modes_take_the_commands_of_lines(cx: &mut TestAppContext) {
         changed
     };
     let register = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| {
-            let kept = &v.vim.registers[&'"'];
+        cx.update(|_, cx| {
+            let kept = &cx.global::<detente_gui::vim::Shared>().registers[&'"'];
             (kept.text.clone(), kept.linewise)
         })
     };
@@ -5359,6 +5506,23 @@ fn vim_visual_modes_take_the_commands_of_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_repeats_nothing_before_a_change_and_ends_on_the_last_line_shifted(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("n.txt"), "a\nb\nc\nd\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("n.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        (text(&view, cx), cursor(&view, cx))
+    };
+    assert_eq!(run("3 . d d", cx), ("b\nc\nd\n".into(), (0, 0)));
+    let shifted = "    b\n    c\nd\n";
+    assert_eq!(run(": 1 , 2 > enter", cx), (shifted.into(), (1, 4)));
+    assert_eq!(run("g g : 1 , 2 < enter", cx), ("b\nc\nd\n".into(), (1, 0)));
+}
+
+#[gpui::test]
 fn vim_types_an_insert_as_many_times_as_its_count(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let source = "a\n  b\n";
@@ -5383,6 +5547,11 @@ fn vim_types_an_insert_as_many_times_as_its_count(cx: &mut TestAppContext) {
         ("j 2 shift-o c escape", "a\n  c\n  c\n  b\n", (2, 2)),
         // Not once the cursor was moved, as in vim.
         ("3 i x left y escape", "yxa\n  b\n", (0, 0)),
+        ("2 shift-r x y escape", "xyxy\n  b\n", (0, 3)),
+        ("2 shift-r x enter y escape", "x\nyx\ny\n  b\n", (2, 0)),
+        ("j 0 3 shift-r x backspace y escape", "a\nyyy\n", (1, 2)),
+        ("3 shift-r x down y escape", "x\n yb\n", (1, 1)),
+        ("3 shift-r x down escape", "x\n  b\n", (1, 0)),
     ] {
         assert_eq!(run(keys, cx), (changed.into(), at), "{keys}");
         undone(cx);

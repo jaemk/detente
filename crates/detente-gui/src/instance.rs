@@ -1,13 +1,13 @@
 //! The app instance (ARCH-6): executes [`Command`]s against workspace windows, and serves them
 //! on the user's socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use detente_core::command::{
-    AskedKind, Command, FindingState, Lines, OperationStep, Outcome, Place, ProposalStatus,
-    Request, Style, Target,
+    AskedKind, Command, Finding, FindingState, Lines, OperationStep, Outcome, Owner, Place,
+    ProposalStatus, Request, Step, Style, Target, check_each,
 };
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
@@ -39,6 +39,8 @@ pub struct Instance {
     warning: Option<String>,
     /// The named sessions a window is being opened for, while the [`Turn`] is held.
     opening: HashMap<String, std::rc::Weak<()>>,
+    /// The connections whose other end is gone while a wait of theirs is still held.
+    gone: HashSet<u64>,
 }
 
 impl Global for Instance {}
@@ -164,27 +166,38 @@ async fn run_once(
         request.target = Target::Window(cx.update(|cx| window.workspace.read(cx).id));
         opened = Some(window);
     }
-    // Lines given for findings, and those answered, are of their files as they are now.
-    let of_findings = matches!(
+    // Lines given for findings, a tour, or a question, and those answered, are of their files as
+    // they are now.
+    let adds = matches!(
         request.command,
-        Command::AddFindings { .. }
-            | Command::UpdateFinding { .. }
+        Command::AddFindings { .. } | Command::Tour { .. } | Command::Ask { .. }
+    );
+    let of_lines = matches!(
+        request.command,
+        Command::UpdateFinding { .. }
             | Command::ListFindings
             | Command::RemoveFindings { .. }
             | Command::TourFindings
             | Command::ReviewFindings
     );
-    if of_findings {
-        follow_findings(request.target, cx).await;
+    if adds || of_lines {
+        follow_lines(request.target, cx).await;
     }
-    let adds = matches!(request.command, Command::AddFindings { .. });
     let result = cx.update(|cx| match connection {
         Some(connection) => execute_read_on(connection, request, read, cx),
-        None => execute_read(request, read, cx),
+        None => execute_read(request, read, None, cx),
     });
     drop(turn);
-    if let (true, Ok(Outcome::Findings { window, .. })) = (adds, &result) {
-        follow_findings(Target::Window(*window), cx).await;
+    if let (
+        true,
+        Ok(
+            Outcome::Findings { window, .. }
+            | Outcome::TourStarted { window, .. }
+            | Outcome::Asked { window, .. },
+        ),
+    ) = (adds, &result)
+    {
+        follow_lines(Target::Window(*window), cx).await;
     }
     if let (Err(_), Some(window)) = (&result, opened) {
         cx.update(|cx| {
@@ -203,11 +216,11 @@ async fn run_once(
     result
 }
 
-/// Brings the findings of the window `target` names up to date with the edits to their files.
-async fn follow_findings(target: Target, cx: &mut AsyncApp) {
+/// Brings the lines held in the window `target` names up to date with the edits to their files.
+async fn follow_lines(target: Target, cx: &mut AsyncApp) {
     let following = cx.update(|cx| {
         let target = window(target, false, cx).ok()?;
-        Some((target.workspace).update(cx, |ws, cx| ws.follow_findings(cx)))
+        Some((target.workspace).update(cx, |ws, cx| ws.follow_lines(cx)))
     });
     if let Some(following) = following {
         following.await;
@@ -253,7 +266,8 @@ async fn take_turn(request: &mut Request, cx: &mut AsyncApp) -> Option<Turn> {
 const AWAIT_EVERY: Duration = Duration::from_millis(50);
 
 /// Runs `check` every [`AWAIT_EVERY`] until its outcome is no longer pending or `timeout_ms`
-/// passes ([`Command::Await`]), answering with the outcome as it then stands.
+/// passes ([`Command::Await`]), answering with the outcome as it then stands. It ends unanswered
+/// once the other end of `connection` is gone: nobody is told then.
 async fn settle(
     connection: Option<u64>,
     check: Request,
@@ -268,10 +282,16 @@ async fn settle(
     }
     let clock = cx.background_executor().clone();
     let deadline = clock.now() + Duration::from_millis(timeout_ms);
-    let listening = (check.command == Command::CountMessages)
+    let mut listening = (check.command == Command::CountMessages)
         .then(|| cx.update(|cx| listen(&check, cx)))
         .flatten();
     loop {
+        if connection.is_some_and(|connection| cx.update(|cx| is_gone(connection, cx))) {
+            if let Some(listening) = &mut listening {
+                listening.gone = true;
+            }
+            return Err("the connection closed".into());
+        }
         // Where the user is by now is not the awaited command's to change.
         let outcome = Box::pin(run_once(connection, check.clone(), false, cx)).await?;
         let left = deadline.saturating_duration_since(clock.now());
@@ -289,9 +309,10 @@ async fn settle(
 const LISTENS_ON: Duration = Duration::from_secs(2);
 
 /// An agent's wait for messages, which the windows whose messages it is told of show while it is
-/// kept, and [`LISTENS_ON`] longer.
+/// kept, and [`LISTENS_ON`] longer unless the agent is `gone`.
 struct Listening {
     held: Option<std::rc::Rc<()>>,
+    gone: bool,
     windows: Vec<gpui::WeakEntity<Workspace>>,
     cx: AsyncApp,
 }
@@ -308,9 +329,12 @@ impl Listening {
 impl Drop for Listening {
     fn drop(&mut self) {
         let (held, windows) = (self.held.take(), std::mem::take(&mut self.windows));
+        let gone = self.gone;
         self.cx
             .spawn(async move |cx| {
-                cx.background_executor().timer(LISTENS_ON).await;
+                if !gone {
+                    cx.background_executor().timer(LISTENS_ON).await;
+                }
                 drop(held);
                 for window in windows {
                     let _ = window.update(cx, |_, cx| cx.notify());
@@ -330,6 +354,7 @@ fn listen(check: &Request, cx: &mut App) -> Option<Listening> {
     }
     Some(Listening {
         held: Some(held),
+        gone: false,
         windows: windows.iter().map(|w| w.workspace.downgrade()).collect(),
         cx: cx.to_async(),
     })
@@ -556,7 +581,7 @@ fn execute_read_on(
             .collect(),
         _ => Vec::new(),
     };
-    let result = execute_read(request, read, cx);
+    let result = execute_read(request, read, Some(link), cx);
     // A request that reached the window the user focused (e.g. reading the selection before
     // the session made a window) leaves it to the user.
     let claims = !matches!(target, Target::Focused);
@@ -582,9 +607,19 @@ fn execute_read_on(
     result
 }
 
+/// Ends the wait held for `connection`, whose other end is gone.
+pub fn connection_gone(connection: u64, cx: &mut App) {
+    cx.default_global::<Instance>().gone.insert(connection);
+}
+
+fn is_gone(connection: u64, cx: &App) -> bool {
+    (cx.try_global::<Instance>()).is_some_and(|instance| instance.gone.contains(&connection))
+}
+
 /// Marks the windows of the agent session that sent on `connection` disconnected, now that
 /// the connection closed.
 pub fn connection_closed(connection: u64, cx: &mut App) {
+    cx.default_global::<Instance>().gone.remove(&connection);
     let windows = cx
         .try_global::<Instance>()
         .map(|i| i.windows.clone())
@@ -597,6 +632,10 @@ pub fn connection_closed(connection: u64, cx: &mut App) {
     }
 }
 
+/// Tells an agent session that has no window of its own, so no messages either, how it gets one.
+const NO_WINDOW_YET: &str = "the session has no window yet for the user to write in; call open, \
+                             ask, tour, or add_findings first";
+
 /// The windows whose messages are read or counted for the agent of the window `to`, that one
 /// first: also those that no session holds, when no other agent is connected (AGENT-9). An
 /// agent session (`session`) reading the focused window has none of its own yet, and does not
@@ -606,13 +645,16 @@ fn message_windows(
     to: Target,
     cx: &mut App,
 ) -> Result<Vec<WorkspaceWindow>, String> {
-    let target = window(to, false, cx)?;
+    let own = !(session && matches!(to, Target::Focused));
+    let target = window(to, false, cx).map_err(|error| match own {
+        true => error,
+        false => NO_WINDOW_YET.to_owned(),
+    })?;
     let id = target.workspace.entity_id();
     let held = target.workspace.read(cx).session.clone();
     if !session && !held.as_ref().is_some_and(AgentSession::connected) {
         return Ok(vec![target]);
     }
-    let own = !(session && matches!(to, Target::Focused));
     let others = session_windows(AgentSession::connected, cx)
         .iter()
         .any(|w| !own || w.workspace.entity_id() != id);
@@ -635,7 +677,7 @@ fn message_windows(
         );
     }
     match windows.is_empty() {
-        true => Err("the window focused last is another agent session's".into()),
+        true => Err(NO_WINDOW_YET.into()),
         false => Ok(windows),
     }
 }
@@ -653,7 +695,7 @@ fn find_window(id: u64, cx: &App) -> Option<WorkspaceWindow> {
 /// Runs `request`'s command in the window it targets.
 pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
     let read = read(&request.command)?;
-    execute_read(request, read, cx)
+    execute_read(request, read, None, cx)
 }
 
 /// What a command reads from git before it runs: [`run`] reads it off the UI thread.
@@ -723,6 +765,7 @@ fn read(command: &Command) -> Result<Read, String> {
             path,
             base,
             rev,
+            lines,
             ..
         } => {
             let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
@@ -733,6 +776,12 @@ fn read(command: &Command) -> Result<Read, String> {
             .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
             let base = diff_base(&repo, base.clone(), rev.as_deref())?;
             let read = crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?;
+            if let Some(lines) = lines {
+                let file = (scope.as_ref())
+                    .filter(|scope| read.files.iter().any(|file| file.path == **scope))
+                    .ok_or("lines need the path of one changed file")?;
+                check_new_lines(&repo, rev.as_deref(), file, *lines)?;
+            }
             Ok(Read::Diff(repo, scope, base, Box::new(read)))
         }
         Command::OpenPr {
@@ -781,30 +830,46 @@ fn read(command: &Command) -> Result<Read, String> {
 fn checked(mut command: Command) -> Result<Command, String> {
     match &mut command {
         Command::Ask { question } => {
-            for (i, option) in question.options.iter_mut().enumerate() {
-                if let Some(anchor) = option.anchor.take() {
-                    option.anchor =
-                        Some(check_place(anchor).map_err(|e| format!("option {i}: {e}"))?);
-                }
-                if let Some(patch) = &mut option.patch {
-                    let repo = Repo::discover(&patch.repo)
-                        .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
-                        .map_err(|e| format!("option {i}: {e}"))?;
-                    patch.repo = repo.root().to_path_buf();
-                }
-            }
+            let options = std::mem::take(&mut question.options);
+            question.options = check_each(
+                "option",
+                options,
+                |option| &option.label,
+                |mut option| {
+                    option.anchor = option.anchor.map(check_place).transpose()?;
+                    if let Some(patch) = &mut option.patch {
+                        let repo = Repo::discover(&patch.repo)
+                            .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
+                            .map_err(|e| e.to_string())?;
+                        patch.repo = repo.root().to_path_buf();
+                    }
+                    Ok(option)
+                },
+            )?;
         }
         Command::Tour { steps } => {
-            for (i, step) in steps.iter_mut().enumerate() {
-                step.place =
-                    check_place(step.place.clone()).map_err(|e| format!("step {i}: {e}"))?;
-            }
+            let given = std::mem::take(steps);
+            *steps = check_each(
+                "step",
+                given,
+                |step| &step.note,
+                |step| {
+                    let place = check_place(step.place)?;
+                    Ok(Step { place, ..step })
+                },
+            )?;
         }
         Command::AddFindings { findings } => {
-            for (i, finding) in findings.iter_mut().enumerate() {
-                finding.place =
-                    check_place(finding.place.clone()).map_err(|e| format!("finding {i}: {e}"))?;
-            }
+            let given = std::mem::take(findings);
+            *findings = check_each(
+                "finding",
+                given,
+                |finding| &finding.title,
+                |finding| {
+                    let place = check_place(finding.place)?;
+                    Ok(Finding { place, ..finding })
+                },
+            )?;
         }
         _ => {}
     }
@@ -819,8 +884,14 @@ fn mark_reviewed(repo: &Path) -> Result<Outcome, String> {
     Ok(Outcome::Snapshot { commit, previous })
 }
 
-/// [`execute`], with what the command reads from git read already.
-fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, String> {
+/// [`execute`], with what the command reads from git read already, for a session that reaches the
+/// app over `link`.
+fn execute_read(
+    request: Request,
+    read: Read,
+    link: Option<Link>,
+    cx: &mut App,
+) -> Result<Outcome, String> {
     let by_agent = request.session.is_some();
     // A command whose places were checked runs as checked.
     let (command, read) = match read {
@@ -888,21 +959,24 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     })
                 })
                 .map_err(|e| e.to_string())??;
-            let window = target.workspace.read(cx).id;
+            let ws = target.workspace.read(cx);
             Ok(Outcome::Opened {
-                window,
+                window: ws.id,
                 view,
                 highlight,
-                held: target.workspace.read(cx).held,
+                held: ws.held,
+                edits: (ws.view(view)).map_or_else(Default::default, |v| v.read(cx).edits(cx)),
             })
         }
-        Command::OpenDiff { rev, pane, .. } => {
+        Command::OpenDiff {
+            rev, lines, pane, ..
+        } => {
             let Read::Diff(repo, path, base, read) = read else {
                 return Err("the diff was not read".into());
             };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let view = target
+            let (view, highlight) = target
                 .handle
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
@@ -922,8 +996,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                                 window,
                                 cx,
                             )?;
+                            let highlight = match path.as_deref().zip(lines) {
+                                Some((path, lines)) => {
+                                    ws.go_in_diff(view, path, lines, window, cx)?
+                                }
+                                None => None,
+                            };
                             ws.record(view, path, did, cx);
-                            Ok::<_, String>(view)
+                            Ok::<_, String>((view, highlight))
                         })
                     })
                 })
@@ -931,8 +1011,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Ok(Outcome::Opened {
                 window: target.workspace.read(cx).id,
                 view,
-                highlight: None,
+                highlight,
                 held: target.workspace.read(cx).held,
+                edits: Default::default(),
             })
         }
         Command::OpenPr {
@@ -965,6 +1046,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view,
                 highlight: None,
                 held: target.workspace.read(cx).held,
+                edits: Default::default(),
             })
         }
         Command::Follow { .. } => {
@@ -992,6 +1074,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view,
                 highlight: None,
                 held: target.workspace.read(cx).held,
+                edits: Default::default(),
             })
         }
         Command::Highlight {
@@ -1104,6 +1187,16 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::GetLayout => {
             let target = window(request.target, false, cx)?;
             Ok(layout(&target, cx))
+        }
+        Command::Advise => {
+            let target = window(request.target, false, cx)?;
+            let first = target.workspace.update(cx, |ws, _| ws.advise());
+            Ok(Outcome::Advised { first })
+        }
+        Command::FindView { path } => {
+            let target = window(request.target, false, cx)?;
+            let view = target.workspace.read(cx).view_with(&path, cx)?;
+            Ok(Outcome::Found { view })
         }
         Command::SetLayout { layout: new } => {
             let target = window(request.target, false, cx)?;
@@ -1250,6 +1343,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)
         }
+        Command::UnsavedFiles { repo } => Ok(Outcome::UnsavedFiles {
+            files: crate::files::unsaved_edits(&repo, cx),
+        }),
         Command::GetConflicts { .. } => {
             let (_, view) = conflict_view(read, cx)?;
             let shown = shown_in(request.target, &view, cx);
@@ -1261,6 +1357,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             take,
             text,
             replace,
+            note,
             ..
         } => {
             let (repo, view) = conflict_view(read, cx)?;
@@ -1269,8 +1366,17 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view.read(cx).check_not_users(&path, conflict)?;
             }
             let stay = busy_with(&view, cx);
+            let of = crate::conflicts::By {
+                window: match request.target {
+                    Target::Window(id) => Some(id),
+                    _ => None,
+                },
+                session: request.session.zip(link),
+            };
             view.update(cx, |view, cx| {
-                view.take(&path, conflict, take, text, stay, cx)
+                view.take(&path, conflict, take, text, stay, cx)?;
+                view.credit(&path, conflict, of, note, cx);
+                Ok::<_, String>(())
             })?;
             let shown = shown_in(request.target, &view, cx);
             Ok(view.read(cx).settled_state(shown, &path, Some(conflict)))
@@ -1349,10 +1455,19 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             title,
             body,
             lines,
+            fixed,
+            note,
         } => {
+            if note.is_some() && !fixed {
+                return Err("note goes with status fixed".into());
+            }
             let target = window(request.target, false, cx)?;
             let finding = target.workspace.update(cx, |ws, cx| {
-                ws.update_finding(finding, severity, title, body, lines, cx)
+                let updated = ws.update_finding(finding, severity, title, body, lines, cx)?;
+                match fixed {
+                    true => ws.mark_fixed(finding, note, cx),
+                    false => Ok(updated),
+                }
             })?;
             Ok(Outcome::Findings {
                 window: target.workspace.read(cx).id,
@@ -1363,7 +1478,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let target = window(request.target, false, cx)?;
             target
                 .workspace
-                .update(cx, |ws, cx| ws.remove_findings(&ids, cx))?;
+                .update(cx, |ws, cx| ws.remove_findings(&ids, Owner::Agent, cx))?;
             let ws = target.workspace.read(cx);
             Ok(Outcome::Findings {
                 window: ws.id,
@@ -1378,13 +1493,12 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         } => {
             let target = window(request.target, false, cx)?;
             target.workspace.update(cx, |ws, cx| {
-                let did = crate::activity::Did::Committed {
+                let did = Did::Committed {
                     base,
                     commit,
                     subject,
                 };
-                let owner = detente_core::command::Owner::Agent;
-                ws.record_commit(repo, did, owner, cx);
+                ws.record_commit(repo, did, Owner::Agent, cx);
                 Ok(Outcome::Recorded { window: ws.id })
             })
         }
@@ -1409,20 +1523,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        use gpui::Focusable;
-                        // Its text box goes: the focus moves on from it, as when answered.
-                        let typing = (ws.questions.iter().find(|q| q.id == question))
-                            .and_then(|q| q.text.as_ref())
-                            .is_some_and(|text| text.focus_handle(cx).is_focused(window));
-                        let answer = ws.cancel_question(question, cx);
-                        match typing {
-                            true => ws.focus_after_question(window, cx),
-                            // Held as other moves are: the user stays where they are.
-                            false => ws.moving(by_agent, window, cx, |ws, window, cx| {
-                                ws.close_option_views(window, cx)
-                            }),
-                        }
-                        answer
+                        ws.cancel_question(question, by_agent, window, cx)
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -1499,7 +1600,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetProposal { proposal } => {
             let target = window(request.target, false, cx)?;
-            let outcome = (target.workspace).update(cx, |ws, _| ws.told_proposal(proposal))?;
+            let outcome = (target.workspace).update(cx, |ws, cx| ws.told_proposal(proposal, cx))?;
             told(&target, AskedKind::Patch, proposal, cx);
             Ok(outcome)
         }
@@ -1521,9 +1622,16 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetMessages => {
             let windows = message_windows(request.session.is_some(), request.target, cx)?;
-            let messages = (windows.iter())
+            let mut messages: Vec<_> = (windows.iter())
                 .flat_map(|w| w.workspace.update(cx, |ws, cx| ws.take_messages(cx)))
                 .collect();
+            for w in &windows {
+                let overruled = crate::conflicts::take_overruled(&w.workspace, cx).into_iter();
+                messages.extend(overruled.map(|note| detente_core::command::Message {
+                    note,
+                    selection: None,
+                }));
+            }
             // The focused window is not the agent's, so neither is what is asked there.
             let own = matches!(request.target, Target::Window(_));
             let first = windows[0].workspace.read(cx);
@@ -1541,7 +1649,8 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Ok(Outcome::MessageCount {
                 window: windows[0].workspace.read(cx).id,
                 count: (windows.iter())
-                    .map(|w| w.workspace.read(cx).messages.len())
+                    .map(|w| w.workspace.read(cx))
+                    .map(|ws| ws.messages.len() + crate::conflicts::overruled(ws, cx).len())
                     .sum(),
             })
         }
@@ -1595,6 +1704,18 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .last()
                 .map(|w| w.workspace.read(cx).id),
         }),
+        Command::SessionsIn { dir } => {
+            let there = |of: &Path| of.starts_with(&dir) || dir.starts_with(of);
+            let named = |held: &AgentSession| {
+                held.is_named(&held.name) && held.dir.as_deref().is_some_and(there)
+            };
+            let mut names: Vec<_> = (session_windows(named, cx).iter())
+                .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.name.clone()))
+                .collect();
+            names.sort();
+            names.dedup();
+            Ok(Outcome::Sessions { names })
+        }
         Command::EndSession { name } => {
             let mut ended = None;
             for target in session_windows(|held| held.is_named(&name), cx) {
@@ -1685,7 +1806,8 @@ fn bring_forward(window: &mut Window, cx: &App) -> bool {
 }
 
 /// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`,
-/// or the empty tree where there is no such commit yet. Any other must name a commit.
+/// or the empty tree where there is no such commit yet. Any other must name a commit, or with `...`
+/// after it stands for the one it has in common with `rev`, or `HEAD`.
 pub(crate) fn diff_base(
     repo: &Repo,
     base: Option<String>,
@@ -1700,6 +1822,18 @@ pub(crate) fn diff_base(
         Some(base) if base == "reviewed" && !repo.has_commit("reviewed") => repo
             .last_reviewed()
             .ok_or("the work tree was not marked reviewed")?,
+        // Where the branch left it, as git reads `main...`.
+        Some(base) if base.ends_with("...") => {
+            let of = base.trim_end_matches('.');
+            let to = rev.unwrap_or("HEAD");
+            for rev in [of, to] {
+                if !repo.has_commit(rev) {
+                    return Err(format!("no revision {rev}"));
+                }
+            }
+            (repo.merge_base(of, to))
+                .map_err(|_| format!("{of} and {to} have no commit in common"))?
+        }
         Some(base) => base,
         None => match rev {
             // A root commit is compared with nothing: the empty tree.
@@ -1819,7 +1953,7 @@ fn marked(
 
 /// Notes that the agent was given the result of `kind` `id`, unless it has none yet.
 fn told(target: &WorkspaceWindow, kind: AskedKind, id: u64, cx: &mut App) {
-    (target.workspace).update(cx, |ws, _| ws.told_result(kind, id));
+    (target.workspace).update(cx, |ws, cx| ws.told_result(kind, id, cx));
 }
 
 fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &mut App) -> Result<Outcome, String> {
@@ -1969,7 +2103,9 @@ pub(crate) fn front(cx: &mut App) -> Option<WorkspaceWindow> {
 pub(crate) fn tell_in_front(error: String, cx: &mut App) {
     // The window may be handling what failed right now.
     cx.defer(move |cx| match front(cx) {
-        Some(front) => (front.workspace).update(cx, |workspace, cx| workspace.tell(error, cx)),
+        Some(front) => {
+            (front.workspace).update(cx, |workspace, cx| workspace.tell_failed(error, cx))
+        }
         None => log::error!("{error}"),
     });
 }
@@ -2115,11 +2251,17 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
 enum Message {
     Request(
         u64,
-        Request,
+        Box<Request>,
         std::sync::mpsc::Sender<Result<Outcome, String>>,
     ),
+    /// The other end of a connection went while a wait of its is held.
+    Gone(u64),
     Closed(u64),
 }
+
+/// How often a thread that holds a wait looks whether its other end is still there.
+#[cfg(unix)]
+const LOOKS_EVERY: Duration = Duration::from_millis(250);
 
 /// Whether other connections' requests run while `command` does: it waits for the user, a
 /// language server, or GitHub. A connection sends its next request once it has its answer.
@@ -2148,13 +2290,14 @@ async fn answer_requests(
             Message::Request(connection, request, reply) if runs_beside(&request.command) => {
                 let run = run.clone();
                 cx.spawn(async move |cx| {
-                    let _ = reply.send(run(connection, request, cx).await);
+                    let _ = reply.send(run(connection, *request, cx).await);
                 })
                 .detach();
             }
             Message::Request(connection, request, reply) => {
-                let _ = reply.send(run(connection, request, cx).await);
+                let _ = reply.send(run(connection, *request, cx).await);
             }
+            Message::Gone(connection) => cx.update(|cx| connection_gone(connection, cx)),
             Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
         }
     }
@@ -2164,7 +2307,7 @@ async fn answer_requests(
 /// thread.
 #[cfg(unix)]
 pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
-    use std::sync::mpsc;
+    use std::sync::mpsc::{self, RecvTimeoutError};
 
     let (send, receive) = async_channel::unbounded::<Message>();
     cx.spawn(async move |cx| {
@@ -2176,13 +2319,24 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
     std::thread::spawn(move || {
         let close = send.clone();
         let served = server.serve_connections(
-            move |connection, request| {
+            move |connection, request, peer| {
                 let (reply, result) = mpsc::channel();
-                send.send_blocking(Message::Request(connection, request, reply))
-                    .map_err(|_| "the app is exiting".to_string())?;
-                result
-                    .recv()
-                    .unwrap_or_else(|_| Err("the app is exiting".into()))
+                let held = matches!(request.command, Command::Await { .. });
+                let exiting = || "the app is exiting".to_string();
+                send.send_blocking(Message::Request(connection, Box::new(request), reply))
+                    .map_err(|_| exiting())?;
+                while held && !peer.gone() {
+                    match result.recv_timeout(LOOKS_EVERY) {
+                        Ok(answer) => return answer,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return Err(exiting()),
+                    }
+                }
+                if held {
+                    let _ = send.send_blocking(Message::Gone(connection));
+                }
+                // The wait ends before its connection counts as closed.
+                result.recv().unwrap_or_else(|_| Err(exiting()))
             },
             move |connection| {
                 let _ = close.send_blocking(Message::Closed(connection));
@@ -2222,7 +2376,7 @@ mod tests {
                 named: false,
                 command,
             };
-            let asked = Message::Request(1, request, reply);
+            let asked = Message::Request(1, Box::new(request), reply);
             send.try_send(asked).unwrap();
             answer
         };

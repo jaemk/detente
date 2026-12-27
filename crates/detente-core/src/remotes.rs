@@ -5,7 +5,7 @@
 use crate::git::{Error, Head, Repo};
 use crate::github::Upstream;
 use crate::operation::Started;
-use crate::wait::CANCELLED;
+use crate::wait::{CANCELLED, Wait};
 
 /// How a pull joins what the branch and its upstream each have over the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,12 +122,16 @@ pub(crate) fn commits(count: usize) -> String {
     }
 }
 
+/// What `error` of a cancelled push to `to` says when something went there: `to` may have it all.
+pub(crate) fn cancelled_late(error: &Error, to: &str) -> Option<String> {
+    let sent = Wait::current().is_some_and(|wait| wait.sent());
+    let maybe = format!("{CANCELLED}, but {to} may have it");
+    (error.cancelled() && sent).then(|| error.message.replacen(CANCELLED, &maybe, 1))
+}
+
 /// What `error` says of git's, without the lines that are advice, name the remote's URL, or say
 /// what git set out to do, and with what to do when git would have asked for a password.
 fn said(error: &Error) -> String {
-    if error.message == CANCELLED {
-        return CANCELLED.into();
-    }
     let noise = ["hint: ", "To ", "Updating "];
     let lines: Vec<&str> = (error.message.lines())
         .filter(|line| *line != "hint:" && !noise.iter().any(|noise| line.starts_with(noise)))
@@ -138,7 +142,9 @@ fn said(error: &Error) -> String {
         "Permission denied (publickey",
         "Host key verification failed",
     ];
-    if asked.iter().any(|asked| message.contains(asked)) {
+    if error.cancelled() {
+        message
+    } else if asked.iter().any(|asked| message.contains(asked)) {
         format!(
             "{message}\ngit has no credentials for the remote: run `gh auth setup-git`, or the \
              command once in a terminal"
@@ -215,11 +221,37 @@ impl Repo {
         })
     }
 
-    /// Fetches the branches of `remote`, which is not the one [`Self::fetch`] fetches from.
-    pub fn fetch_from(&self, remote: &str) -> Result<String, String> {
-        self.git_transfer(&["fetch", "--quiet", "--", remote])
+    /// Fetches from `remote`, which is not the one [`Self::fetch`] fetches from, `to`
+    /// (`origin/fix`), a branch of it, among others.
+    pub fn fetch_from(&self, remote: &str, to: &str) -> Result<String, String> {
+        let named = to.strip_prefix(&format!("{remote}/")).filter(|name| {
+            self.config(&format!("remote.{remote}.url")).is_some()
+                && !self.fetches(remote, &format!("refs/heads/{name}"))
+        });
+        let named = named.map(|name| format!("+refs/heads/{name}:refs/remotes/{remote}/{name}"));
+        let mut args = vec!["fetch", "--quiet", "--", remote];
+        args.extend(named.as_deref());
+        self.git_transfer(&args)
             .map_err(|e| format!("could not fetch from {remote}: {}", said(&e)))?;
-        Ok(format!("fetched from {remote}"))
+        Ok(match named {
+            Some(_) => format!("fetched {to}"),
+            None => format!("fetched from {remote}"),
+        })
+    }
+
+    /// Whether git is configured to fetch the branch `full` (`refs/heads/fix`) of `remote`. In a
+    /// clone of a single branch it is not to fetch the others.
+    fn fetches(&self, remote: &str, full: &str) -> bool {
+        let specs = self.git(&["config", "--get-all", &format!("remote.{remote}.fetch")]);
+        let specs = String::from_utf8_lossy(&specs.unwrap_or_default()).into_owned();
+        specs.lines().any(|spec| {
+            let from = spec.trim_start_matches('+').split(':').next();
+            let from = from.unwrap_or_default();
+            match from.split_once('*') {
+                Some((start, end)) => full.starts_with(start) && full.ends_with(end),
+                None => from == full,
+            }
+        })
     }
 
     /// Runs `git COMMAND`, a `fetch` or `pull` with its options, for the branch checked out: from its
@@ -265,6 +297,13 @@ impl Repo {
     /// else as git is configured. A branch that has commits of its own, with neither, is left as it
     /// is ([`Started::Apart`]).
     pub fn pull(&self, join: Option<Join>) -> Result<Started, String> {
+        // git begins a merge over a cherry-pick whose conflicts are resolved.
+        if let Some(op) = self.operation() {
+            return match self.has_unmerged() {
+                true => Ok(Started::Conflicts),
+                false => Err(format!("could not pull: a {op} is in progress")),
+            };
+        }
         let head = self.head()?;
         let Some(branch) = head.branch else {
             return Err("could not pull: no branch is checked out".into());
@@ -290,7 +329,7 @@ impl Repo {
                 }
             }
             let now = self.head()?;
-            if error.message != CANCELLED
+            if !error.cancelled()
                 && join.is_none()
                 && now.ahead > 0
                 && now.behind > 0
@@ -503,35 +542,55 @@ impl Repo {
                 }
             }
         }
-        let Place {
-            branch, to, from, ..
-        } = place;
-        args.extend(place.args);
+        args.extend(place.args.iter().cloned());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        if let Err(error) = self.git_transfer(&args) {
+        // The commit pushed is `at`, not one that was made meanwhile.
+        let done = self.git_transfer(&args);
+        let tracked = self.tracks(&place);
+        if let Err(error) = done {
             let has = match error.keeps() {
                 // Not of one with commits that were not fetched either.
-                Some(Kept::More) if head.replaced && error.message.contains(BEHIND) => Kept::Older,
+                Some(Kept::More) if error.message.contains(BEHIND) && self.had_all(&place) => {
+                    Kept::Older
+                }
                 Some(has) => has,
-                None => return Err(failed(said(&error))),
+                None => {
+                    let maybe = cancelled_late(&error, &place.to);
+                    return Err(failed(maybe.unwrap_or_else(|| said(&error))));
+                }
             };
             return Ok(Pushed::Refused {
-                branch,
-                to,
+                branch: place.branch,
+                to: place.to,
                 has,
-                from,
+                from: match place.from {
+                    // One git does not fetch can not be followed.
+                    From::New(remote) if !tracked => From::Other(remote),
+                    from => from,
+                },
             });
         }
         if place.of_pull {
-            // Not one that was committed meanwhile.
-            self.pushed(&branch, &at);
+            self.pushed(&place.branch, &at);
         }
+        if !tracked && let Some((_, seen)) = &place.seen {
+            // git says where the others are now, for a push with force to know what it replaces.
+            let _ = self.git(&["update-ref", seen, &at]);
+        }
+        let Place {
+            branch, to, from, ..
+        } = place;
         Ok(Pushed::Done(match (from, was, head.ahead) {
-            (From::New(_), ..) => format!("pushed {branch} to {to}, its upstream now"),
-            (_, Some(was), _) => {
+            (from, Some(was), _) => {
+                let new = if matches!(from, From::New(_)) {
+                    ", its upstream now"
+                } else {
+                    ""
+                };
                 let was = crate::git::short(&was);
-                format!("pushed {branch} to {to}, replacing what it had: it was at {was}")
+                format!("pushed {branch} to {to}{new}, replacing what it had: it was at {was}")
             }
+            (From::New(_), ..) => format!("pushed {branch} to {to}, its upstream now"),
             (From::Upstream, ..) if gone => format!("pushed {branch} to {to}, which was gone"),
             (From::Upstream, _, ahead) if how == Push::Plain && !head.uncounted => match ahead {
                 0 => format!("{to} is up to date with {branch}"),
@@ -562,15 +621,30 @@ impl Repo {
         Ok(Lease::Held(options, Some(at).filter(|at| !at.is_empty())))
     }
 
-    /// Whether the branch of `head` is pushed to its upstream, and every commit that has over it
-    /// is the user's, and was of the branch once.
-    pub(crate) fn replaces_its_own(&self, head: &Head) -> bool {
-        let others = self.place(head).ok().and_then(|place| {
-            let (_, seen) = place.seen.filter(|_| place.from == From::Upstream)?;
-            let at = self.commit_hash(&seen).ok()?;
-            self.others_in(&place.branch, &at, &seen).ok()
+    /// Whether git keeps where the branch there was seen last, as it is pushed and fetched.
+    fn tracks(&self, place: &Place) -> bool {
+        match (&place.from, &place.seen) {
+            (From::New(remote) | From::Other(remote), Some((name, _))) => {
+                self.fetches(remote, name)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether every commit `place` has over its branch, as last seen here, is the user's, and was
+    /// of the branch once.
+    fn had_all(&self, place: &Place) -> bool {
+        let others = place.seen.as_ref().and_then(|(_, seen)| {
+            let at = self.commit_hash(seen).ok()?;
+            self.others_in(&place.branch, &at, seen).ok()
         });
         others.is_some_and(|others| others.is_empty())
+    }
+
+    /// [`Self::had_all`] of the branch of `head`, when it is pushed to its upstream.
+    pub(crate) fn replaces_its_own(&self, head: &Head) -> bool {
+        let place = self.place(head);
+        place.is_ok_and(|place| place.from == From::Upstream && self.had_all(&place))
     }
 
     /// Whether a remote's branch has the commit checked out, as last seen here.
@@ -667,7 +741,7 @@ impl Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::operation::STASH_CONFLICTS;
     use std::path::Path;
@@ -986,12 +1060,146 @@ mod tests {
         assert_eq!(at("mine"), git(d, &["rev-parse", "HEAD"]));
         assert_eq!(at("hub"), git(&theirs, &["rev-parse", "HEAD"]));
         git(&theirs, &["push", "-q", "../mine", "main:next"]);
-        assert_eq!(ours.fetch_from("mine").unwrap(), "fetched from mine");
+        let fetched = ours.fetch_from("mine", "mine/main");
+        assert_eq!(fetched.unwrap(), "fetched from mine");
         assert!(ours.has_commit("refs/remotes/mine/next"));
         assert_eq!(
-            ours.fetch_from("none").unwrap_err().lines().next(),
+            (ours.fetch_from("none", "none/main").unwrap_err().lines()).next(),
             Some("could not fetch from none: fatal: 'none' does not appear to be a git repository")
         );
+
+        // What it had there before an amend is replaced, whatever its upstream has.
+        git(d, &["commit", "-q", "--amend", "-m", "again"]);
+        assert!(!ours.head().unwrap().replaced);
+        assert_eq!(refused(&ours, Push::Plain), Kept::Older);
+        assert!(pushed(&ours, Push::Force).contains("replacing what it had"));
+        commit(&theirs, "b", "theirs\n");
+        git(&theirs, &["push", "-qf", "../mine", "main"]);
+        ours.fetch_from("mine", "mine/main").unwrap();
+        assert_eq!(refused(&ours, Push::Plain), Kept::More);
+    }
+
+    #[test]
+    fn a_clone_of_one_branch_pushes_others() {
+        let (dir, _, theirs) = clones();
+        git(&theirs, &["switch", "-qc", "fix"]);
+        commit(&theirs, "b", "theirs\n");
+        git(&theirs, &["push", "-q", "origin", "fix"]);
+        git(
+            dir.path(),
+            &["clone", "-q", "--single-branch", "hub", "one"],
+        );
+        let d = dir.path().join("one");
+        for (key, value) in [("name", "Me"), ("email", "me@example.com")] {
+            git(&d, &["config", &format!("user.{key}"), value]);
+        }
+        let ours = Repo::discover(&d).unwrap();
+        git(&d, &["switch", "-qc", "fix"]);
+        commit(&d, "c", "ours\n");
+        // It could not be pulled from once followed.
+        let kept = |has| {
+            Ok(Pushed::Refused {
+                branch: "fix".into(),
+                to: "origin/fix".into(),
+                has,
+                from: From::Other("origin".into()),
+            })
+        };
+        assert_eq!(ours.push_branch(Push::Plain), kept(Kept::More));
+        assert_eq!(ours.push_branch(Push::Force), kept(Kept::Unseen));
+        let fetched = ours.fetch_from("origin", "origin/fix");
+        assert_eq!(fetched.unwrap(), "fetched origin/fix");
+        let at = match ours.push_branch(Push::Force) {
+            Ok(Pushed::Replaces { at, commits, .. }) if commits.len() == 1 => at,
+            other => panic!("{other:?}"),
+        };
+        assert!(pushed(&ours, Push::Over(at)).contains("replacing what it had"));
+        // Where that is now is known.
+        git(&d, &["commit", "-q", "--amend", "-m", "again"]);
+        assert_eq!(refused(&ours, Push::Plain), Kept::Older);
+        assert!(pushed(&ours, Push::Force).contains("replacing what it had"));
+        git(&d, &["switch", "-qc", "new"]);
+        let said = "pushed new to origin/new, its upstream now";
+        assert_eq!(pushed(&ours, Push::Plain), said);
+        assert_eq!(
+            git(&d, &["rev-parse", "origin/new"]),
+            git(&d, &["rev-parse", "new"])
+        );
+    }
+
+    #[test]
+    fn a_pull_leaves_what_is_in_progress() {
+        use crate::operation::Operation;
+        let (_dir, ours, theirs) = clones();
+        let d = ours.root();
+        commit(&theirs, "b", "theirs\n");
+        git(&theirs, &["push", "-q"]);
+        git(d, &["switch", "-qc", "side"]);
+        commit(d, "a", "side\n");
+        git(d, &["switch", "-q", "main"]);
+        commit(d, "a", "main\n");
+        let picked = ours.start_operation(Operation::CherryPick, "side");
+        assert_eq!(picked, Ok(Started::Conflicts));
+        assert_eq!(ours.pull(None), Ok(Started::Conflicts));
+        std::fs::write(d.join("a"), "both\n").unwrap();
+        git(d, &["add", "a"]);
+        for join in [None, Some(Join::Merge), Some(Join::Rebase)] {
+            let refused = "could not pull: a cherry-pick is in progress";
+            assert_eq!(ours.pull(join), Err(refused.into()));
+        }
+        assert_eq!(ours.operation(), Some(Operation::CherryPick));
+        assert_eq!(git(d, &["show", ":a"]), "both");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_push_waits_for_its_hook_but_not_for_what_that_leaves_running() {
+        let (dir, ours, _) = clones();
+        let d = ours.root();
+        let begun = dir.path().join("begun");
+        let hook = d.join(".git/hooks/pre-push");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        script(&hook, "sleep 60 &");
+        commit(d, "a", "two\n");
+        let started = std::time::Instant::now();
+        let push = || ours.push_branch(Push::Plain);
+        let done = crate::wait::Wait::default().during(push);
+        let said = "pushed 1 commit to origin/main";
+        assert_eq!(done, Ok(Pushed::Done(said.into())));
+        commit(d, "a", "three\n");
+        assert_eq!(push(), Ok(Pushed::Done(said.into())));
+        assert!(started.elapsed().as_secs() < 30);
+
+        // Cancelled, it says what the hook did.
+        commit(d, "a", "four\n");
+        let trap = "trap 'echo put it back; exit 1' INT";
+        script(
+            &hook,
+            &format!("{trap}\ntouch '{}'\nsleep 60", begun.display()),
+        );
+        let (pushed, took) = cancelled(&begun, push);
+        assert_eq!(pushed, Err("could not push: cancelled\nput it back".into()));
+        assert!(took.as_secs() < 30);
+
+        // Once it was sent, the remote may have it.
+        std::fs::remove_file(&hook).unwrap();
+        std::fs::remove_file(&begun).unwrap();
+        let url = git(d, &["config", "remote.origin.url"]);
+        let there = Path::new(&url).join("hooks/post-receive");
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        script(&there, &format!("touch '{}'\nsleep 5", begun.display()));
+        let (pushed, _) = cancelled(&begun, push);
+        let error = pushed.unwrap_err();
+        let said = "could not push: cancelled, but origin/main may have it";
+        assert!(error.starts_with(said), "{error}");
+
+        // Also when the remote had all of its commits.
+        std::fs::remove_file(&begun).unwrap();
+        git(d, &["switch", "-q", "-c", "next"]);
+        let (pushed, _) = cancelled(&begun, || ours.push_branch(Push::New));
+        let error = pushed.unwrap_err();
+        let said = "could not push: cancelled, but origin/next may have it";
+        assert!(error.starts_with(said), "{error}");
     }
 
     #[test]
@@ -1115,7 +1323,7 @@ mod tests {
 
     /// What `work` comes to when it is cancelled once `begun` is there, and how long it took.
     #[cfg(unix)]
-    fn cancelled<R>(begun: &Path, work: impl FnOnce() -> R) -> (R, std::time::Duration) {
+    pub(crate) fn cancelled<R>(begun: &Path, work: impl FnOnce() -> R) -> (R, std::time::Duration) {
         let wait = crate::wait::Wait::default();
         let started = std::time::Instant::now();
         std::thread::scope(|scope| {
@@ -1130,7 +1338,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn script(at: &Path, text: &str) {
+    pub(crate) fn script(at: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(at, format!("#!/bin/sh\n{text}\n")).unwrap();
         std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1176,7 +1384,8 @@ mod tests {
         let said = "pulled 1 commit from origin/main into main";
         assert_eq!(pulled, Ok(Started::Done(said.into())));
         assert_eq!(git(d, &["status", "--porcelain"]), "");
-        assert!(!d.join(".git/detente/pull-steps").exists());
+        let steps = std::fs::read_dir(d.join(".git/detente/pulls")).unwrap();
+        assert_eq!(steps.count(), 0);
     }
 
     #[test]

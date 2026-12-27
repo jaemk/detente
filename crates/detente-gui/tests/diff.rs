@@ -119,6 +119,7 @@ fn diff(repo: &Path, path: &str, base: Option<&str>, rev: Option<&str>) -> Comma
         base: base.map(Into::into),
         rev: rev.map(Into::into),
         pane: None,
+        lines: None,
     }
 }
 
@@ -128,6 +129,7 @@ fn opened(view: u64) -> Result<Outcome, String> {
         view,
         highlight: None,
         held: false,
+        edits: Default::default(),
     })
 }
 
@@ -146,6 +148,75 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
             diff.filled(),
         )
     })
+}
+
+#[gpui::test]
+fn an_agent_opens_a_diff_at_lines(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let text: String = (1..=200).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(d.join("long.rs"), &text).unwrap();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/new.rs"), "new\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "long"]);
+    std::fs::write(d.join("long.rs"), format!("first\n{text}")).unwrap();
+    std::fs::write(d.join("src/new.rs"), "newer\n").unwrap();
+    let at = |path: &str, start, end| {
+        let mut command = diff(d, path, None, None);
+        if let Command::OpenDiff { lines, .. } = &mut command {
+            *lines = Some(Lines { start, end });
+        }
+        command
+    };
+    let Ok(Outcome::Opened {
+        view, highlight, ..
+    }) = run(cx, at("long.rs", 1, 2))
+    else {
+        panic!()
+    };
+    let marks = |cx: &mut TestAppContext| {
+        let w = window(cx);
+        cx.update(|cx| {
+            let listed = w.workspace.read(cx).listed_highlights(cx);
+            let listed = listed.into_iter();
+            (listed.map(|h| (Some(h.id), h.path, h.lines))).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        marks(cx),
+        [(highlight, "long.rs".into(), Lines { start: 1, end: 2 })]
+    );
+    let current = |cx: &mut TestAppContext| {
+        let w = window(cx);
+        cx.update(|cx| {
+            let ws = w.workspace.read(cx);
+            ws.visible(cx)[0].lines.expect("lines in view")
+        })
+    };
+    assert_eq!(current(cx).start, 1);
+    // Others of the same diff take the place of those.
+    let Ok(Outcome::Opened {
+        view: again,
+        highlight,
+        ..
+    }) = run(cx, at("long.rs", 3, 3))
+    else {
+        panic!()
+    };
+    assert_eq!(again, view);
+    assert_eq!(
+        marks(cx),
+        [(highlight, "long.rs".into(), Lines { start: 3, end: 3 })]
+    );
+
+    let refused = "lines need the path of one changed file";
+    assert_eq!(run(cx, at("", 1, 1)), Err(refused.into()));
+    assert_eq!(run(cx, at("src", 1, 1)), Err(refused.into()));
+    let past = run(cx, at("src/new.rs", 5, 5)).unwrap_err();
+    assert!(past.contains("src/new.rs"), "{past}");
+    assert_eq!(marks(cx).len(), 1, "nothing was opened");
 }
 
 #[gpui::test]
@@ -2255,7 +2326,7 @@ fn text_is_found_in_all_the_files_of_a_diff(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let view = view.read(cx);
-            (view.path().to_owned(), view.find_place(cx))
+            (view.path().to_owned(), view.find_place())
         })
     };
     let is = |path: &str, place: &str| (path.into(), place.to_owned());
@@ -2288,6 +2359,53 @@ fn text_is_found_in_all_the_files_of_a_diff(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let status = vcx.update(|_, cx| view.read(cx).status.clone());
     assert_eq!(status.as_deref(), Some("\"absent\" is not in any file"));
+}
+
+#[gpui::test]
+fn what_counts_as_a_match_is_chosen_in_a_diff(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "Run rerun run(1)\n").unwrap();
+    std::fs::write(d.join("b.rs"), "rerun\nrun(2)\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let place = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).find_place())
+    };
+    let press = |vcx: &mut VisualTestContext, id: &'static str| {
+        let button = vcx.debug_bounds(id).expect(id);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    };
+
+    vcx.simulate_keystrokes("secondary-f");
+    vcx.simulate_input("run");
+    assert_eq!(place(vcx), "1 of 3");
+    press(vcx, "match-word");
+    assert_eq!(place(vcx), "1 of 2", "Run and run(1)");
+    press(vcx, "match-case");
+    assert_eq!(place(vcx), "1 of 1");
+    // The other files are searched for the same.
+    press(vcx, "find-all-files");
+    assert_eq!(place(vcx), "1 of 2 in 2 files");
+    press(vcx, "match-word");
+    assert_eq!(place(vcx), "2 of 4 in 2 files", "still run(1)");
+
+    // An expression, and one that is none.
+    press(vcx, "match-expression");
+    vcx.simulate_keystrokes("secondary-f");
+    vcx.simulate_input("run\\(\\d");
+    assert_eq!(place(vcx), "1 of 2 in 2 files");
+    vcx.simulate_input("(");
+    let error = "not a regular expression: unclosed group";
+    assert_eq!(place(vcx), error);
+    vcx.simulate_keystrokes("enter");
+    let status = vcx.update(|_, cx| view.read(cx).status.clone());
+    assert_eq!(status.as_deref(), Some(error));
 }
 
 #[gpui::test]
@@ -2575,6 +2693,29 @@ fn the_next_result_is_shown_from_a_diff(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_base_with_dots_is_where_the_branch_left_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["branch", "-M", "trunk"]);
+    let head = std::fs::read_to_string(d.join(".git/refs/heads/trunk")).unwrap();
+    git(d, &["checkout", "-q", "-f", "-b", "topic"]);
+    git(d, &["checkout", "-q", "trunk"]);
+    git(d, &["commit", "-q", "--allow-empty", "-m", "since"]);
+    git(d, &["checkout", "-q", "topic"]);
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "a.rs", Some("trunk..."), None)), opened(1));
+    let w = window(cx);
+    let base = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().read(cx).base.clone());
+    assert_eq!(base, head.trim());
+    assert_eq!(
+        run(cx, diff(d, "a.rs", Some("nope..."), None)),
+        Err("no revision nope".into())
+    );
+}
+
+#[gpui::test]
 fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -2778,6 +2919,39 @@ fn a_narrow_diff_keeps_its_files_name_and_buttons_in_view(cx: &mut TestAppContex
     assert!(narrow.0 < wide.0, "an icon in place of the words");
     assert_eq!((wide.1, narrow.1, least.1), (true, true, false));
     assert_eq!(shown(1400.), wide);
+}
+
+#[gpui::test]
+fn a_narrow_diff_says_only_whole_words_in_its_status_bar(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    assert_eq!(run(cx, diff(dir.path(), "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|_, cx| {
+        let shown = w.workspace.read(cx).diff(1).unwrap().clone();
+        shown.update(cx, |diff, cx| {
+            diff.status = Some("the work tree changed; reloaded".into());
+            cx.notify();
+        });
+    });
+    // The room the message takes, all of it in its place.
+    let mut said = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        let said = vcx.debug_bounds("diff-status").unwrap();
+        let position = vcx.debug_bounds("diff-position").unwrap();
+        assert!(said.right() <= position.left(), "{said:?} at {width}");
+        assert!(said.size.height < gpui::px(24.), "one line at {width}");
+        assert!(
+            position.right() <= gpui::px(width),
+            "{position:?} at {width}"
+        );
+        assert!(position.size.height < gpui::px(30.), "one line at {width}");
+        said.size.width
+    };
+    let whole = said(1400.);
+    assert!(said(620.) < whole);
 }
 
 #[gpui::test]
@@ -3561,7 +3735,7 @@ fn text_is_found_across_the_files_in_one_scroll(cx: &mut TestAppContext) {
             (
                 view.path().to_owned(),
                 view.selected_rows().start,
-                view.find_place(cx),
+                view.find_place(),
             )
         })
     };
@@ -3714,6 +3888,7 @@ fn moved_code_says_where_its_other_end_is_and_goes_there(cx: &mut TestAppContext
         base: Some("HEAD".into()),
         rev: None,
         pane: None,
+        lines: None,
     };
     run(cx, opens).unwrap();
     let w = window(cx);

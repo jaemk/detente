@@ -896,7 +896,7 @@ impl DiffView {
                     .px(px(6.))
                     .py(px(1.))
                     .rounded_full()
-                    .bg(color.opacity(0.15))
+                    .bg(crate::chrome::tint(color, 0.15))
                     .text_color(color)
                     .text_xs()
                     .cursor_pointer()

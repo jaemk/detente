@@ -41,8 +41,12 @@ enum Ends {
     All(async_channel::Sender<()>),
 }
 
+/// Which wait it is, for what began it to say and to end that one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Id(u64);
+
 struct Job {
-    id: u64,
+    id: Id,
     label: SharedString,
     /// How many ticks it has lasted, and since it last got further.
     age: u32,
@@ -58,6 +62,14 @@ impl Job {
     /// Whether it lasts long enough to be offered to be cancelled, and can be.
     fn can_end(&self) -> bool {
         self.age >= SLOW && !matches!(self.ends, Ends::Nothing) && !self.wait.is_cancelled()
+    }
+
+    fn shown(&self) -> Shown {
+        Shown {
+            id: self.id,
+            text: self.text(),
+            can_end: self.can_end(),
+        }
     }
 
     /// `Fetching the commits of #7... 45%, 12 MiB, 8 s`
@@ -81,10 +93,10 @@ impl Job {
 }
 
 /// What a window shows of the waits.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Shown {
     /// The [`Job`] it is of.
-    id: u64,
+    id: Id,
     text: SharedString,
     /// Whether [`cancel`] would end it.
     can_end: bool,
@@ -98,13 +110,16 @@ struct State {
     shown: Option<(Shown, u32)>,
     /// Whether a task is ticking.
     ticking: bool,
+    /// How many of the waits that are let finish came to something else than was asked for.
+    fell_short: u64,
 }
 
 impl State {
-    fn add(&mut self, label: SharedString, wait: Wait, ends: Ends) -> u64 {
+    fn add(&mut self, label: SharedString, wait: Wait, ends: Ends) -> Id {
         self.next += 1;
+        let id = Id(self.next);
         self.jobs.push(Job {
-            id: self.next,
+            id,
             label,
             age: 0,
             silent: 0,
@@ -113,19 +128,32 @@ impl State {
             ends,
             finishes: false,
         });
-        self.next
+        id
     }
 
-    /// The wait to say: the newest slow one that can be ended, for others not to come over its
-    /// button, or else the newest.
+    fn job(&self, id: Id) -> Option<&Job> {
+        self.jobs.iter().find(|job| job.id == id)
+    }
+
+    /// The wait to say: the one said, or the newest, that is slow and can be ended, for others not
+    /// to come over its button, or else the newest.
     fn due(&self) -> Option<Shown> {
-        let slow = self.jobs.iter().rfind(|job| job.can_end());
+        let said = self
+            .shown
+            .as_ref()
+            .and_then(|(shown, _)| self.job(shown.id));
+        let slow = (said.filter(|job| job.can_end()))
+            .or_else(|| self.jobs.iter().rfind(|job| job.can_end()));
         let job = slow.or_else(|| self.jobs.iter().rfind(|job| job.age >= SHOW_AFTER))?;
-        Some(Shown {
-            id: job.id,
-            text: job.text(),
-            can_end: job.can_end(),
-        })
+        Some(job.shown())
+    }
+
+    /// The newest wait other than `said` that is slow and can be ended, or else the newest.
+    fn beside(&self, said: Id) -> Option<Shown> {
+        let others = || self.jobs.iter().filter(|job| job.id != said);
+        let slow = others().rfind(|job| job.can_end());
+        let job = slow.or_else(|| others().rfind(|job| job.age >= SHOW_AFTER))?;
+        Some(job.shown())
     }
 
     /// The newest wait whose label starts with `label`.
@@ -175,14 +203,26 @@ impl Busy {
 /// A wait under way, until it is dropped.
 pub struct Waiting {
     busy: Option<Busy>,
-    id: u64,
+    id: Id,
     wait: Wait,
+    /// Whether what it is for was done, of one that is let finish ([`steps`]).
+    went: bool,
+}
+
+impl Waiting {
+    /// Says whether what was asked for is what it `went` to, before it ends.
+    fn came_to(&mut self, went: bool) {
+        self.went = went;
+    }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
         if let Some(busy) = &self.busy {
-            busy.state().jobs.retain(|job| job.id != self.id);
+            let mut state = busy.state();
+            let falls_short = !self.went && state.job(self.id).is_some_and(|job| job.finishes);
+            state.fell_short += u64::from(falls_short);
+            state.jobs.retain(|job| job.id != self.id);
         }
     }
 }
@@ -202,8 +242,9 @@ fn begin(label: SharedString, ends: Ends, cx: &App) -> Waiting {
     let Some(busy) = cx.try_global::<Busy>().cloned() else {
         return Waiting {
             busy: None,
-            id: 0,
+            id: Id(0),
             wait,
+            went: false,
         };
     };
     let (id, ticking) = {
@@ -231,13 +272,19 @@ fn begin(label: SharedString, ends: Ends, cx: &App) -> Waiting {
         busy: Some(busy),
         id,
         wait,
+        went: false,
     }
 }
 
-/// `work` as part of `waiting`, which ends with it.
-async fn work_on<R>(waiting: Waiting, work: impl Future<Output = R>) -> R {
+/// `work` as part of `waiting`.
+async fn part_of<R>(waiting: &Waiting, work: impl Future<Output = R>) -> R {
     let mut work = pin!(work);
     poll_fn(|cx| waiting.wait.during(|| work.as_mut().poll(cx))).await
+}
+
+/// [`part_of`] `waiting`, which ends with it.
+async fn work_on<R>(waiting: Waiting, work: impl Future<Output = R>) -> R {
+    part_of(&waiting, work).await
 }
 
 /// `work` on a background thread, as `background_spawn` runs it, with `label` shown while it
@@ -257,23 +304,44 @@ pub fn transfer<R: Send + 'static>(
     cx: &App,
     work: impl Future<Output = R> + Send + 'static,
 ) -> Task<R> {
-    cx.background_spawn(work_on(begin(label.into(), Ends::Git, cx), work))
+    transfer_as(label, cx, work).1
 }
 
-/// [`transfer`] for work of several steps that would leave the user's changes set aside if it did
-/// not come to the last: quitting waits for it ([`once_finished`]).
-pub fn steps<R: Send + 'static>(
+/// [`transfer`], with which wait it is.
+pub fn transfer_as<R: Send + 'static>(
     label: impl Into<SharedString>,
     cx: &App,
     work: impl Future<Output = R> + Send + 'static,
-) -> Task<R> {
+) -> (Id, Task<R>) {
     let waiting = begin(label.into(), Ends::Git, cx);
+    (waiting.id, cx.background_spawn(work_on(waiting, work)))
+}
+
+/// [`spawn`] for work of several steps that would leave the user's changes set aside if it did not
+/// come to the last: quitting waits for it ([`once_finished`]). `went` says whether what it made is
+/// what was asked for. Only of one that is a `transfer` can its git command be cancelled.
+pub fn steps<R: Send + 'static>(
+    label: impl Into<SharedString>,
+    transfer: bool,
+    cx: &App,
+    work: impl Future<Output = R> + Send + 'static,
+    went: fn(&R) -> bool,
+) -> Task<R> {
+    let ends = match transfer {
+        true => Ends::Git,
+        false => Ends::Nothing,
+    };
+    let mut waiting = begin(label.into(), ends, cx);
     if let Some(busy) = &waiting.busy
         && let Some(job) = (busy.state().jobs.iter_mut()).find(|job| job.id == waiting.id)
     {
         job.finishes = true;
     }
-    cx.background_spawn(work_on(waiting, work))
+    cx.background_spawn(async move {
+        let made = part_of(&waiting, work).await;
+        waiting.came_to(went(&made));
+        made
+    })
 }
 
 /// What is under way that has to finish before the app ends ([`steps`]), if anything.
@@ -283,13 +351,23 @@ pub fn unfinished(cx: &App) -> Option<SharedString> {
     Some(job.label.clone())
 }
 
-/// Runs `then` once nothing is [`unfinished`].
-pub(crate) fn once_finished(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+/// How many of those came to something else than was asked for, for [`once_finished`].
+pub(crate) fn fell_short(cx: &App) -> u64 {
+    (cx.try_global::<Busy>()).map_or(0, |busy| busy.state().fell_short)
+}
+
+/// Runs `then` once nothing is [`unfinished`], with whether all of it came to what was asked for
+/// since [`fell_short`] was `before`.
+pub(crate) fn once_finished(
+    before: u64,
+    cx: &mut App,
+    then: impl FnOnce(bool, &mut App) + 'static,
+) {
     cx.spawn(async move |cx| {
         while cx.update(|cx| unfinished(cx).is_some()) {
             cx.background_executor().timer(TICK).await;
         }
-        cx.update(then);
+        cx.update(|cx| then(fell_short(cx) == before, cx));
     })
     .detach();
 }
@@ -328,11 +406,12 @@ pub fn cancel(cx: &App) {
     if let Some(busy) = cx.try_global::<Busy>() {
         let state = busy.state();
         let shown = state.shown.as_ref().map(|(shown, _)| shown.id);
-        end(state.jobs.iter().find(|job| Some(job.id) == shown));
+        end(&state, shown);
     }
 }
 
-fn end(job: Option<&Job>) {
+fn end(state: &State, id: Option<Id>) {
+    let job = id.and_then(|id| state.job(id));
     let Some(job) = job.filter(|job| job.can_end()) else {
         return;
     };
@@ -372,11 +451,10 @@ pub fn can_cancel(cx: &App) -> bool {
     shown(cx).is_some_and(|shown| shown.can_end)
 }
 
-/// What is said of the newest wait whose label starts with `label`, whatever else is waited for,
-/// once it has lasted long enough to.
-pub fn text_of(label: &str, cx: &App) -> Option<SharedString> {
+/// What is said of the wait `id`, whatever else is waited for, once it has lasted long enough to.
+pub fn text_of(id: Id, cx: &App) -> Option<SharedString> {
     let state = cx.try_global::<Busy>()?.state();
-    let job = state.labelled(label).filter(|job| job.age >= SHOW_AFTER)?;
+    let job = state.job(id).filter(|job| job.age >= SHOW_AFTER)?;
     Some(job.text())
 }
 
@@ -389,33 +467,40 @@ pub fn progress(label: &str, cx: &App) -> Option<String> {
 
 /// The button that cancels the newest wait whose label starts with one of `labels`, once it is
 /// slow.
-pub fn cancel_button(id: &'static str, labels: Vec<String>, cx: &App) -> Option<Button> {
-    let of = move |state: &State, act: &dyn Fn(&Job)| {
-        let job = labels.iter().find_map(|label| state.labelled(label));
-        job.filter(|job| job.can_end()).map(act).is_some()
+pub fn cancel_labelled(name: &'static str, labels: &[String], cx: &App) -> Option<Button> {
+    let id = {
+        let state = cx.try_global::<Busy>()?.state();
+        labels.iter().find_map(|label| state.labelled(label))?.id
     };
-    of(&cx.try_global::<Busy>()?.state(), &|_| {}).then(|| {
-        cancels(id, move |cx| {
-            if let Some(busy) = cx.try_global::<Busy>() {
-                of(&busy.state(), &|job| end(Some(job)));
-            }
-        })
+    cancel_button(name, id, cx)
+}
+
+/// The button that cancels the wait `id`, once it is slow.
+pub fn cancel_button(name: &'static str, id: Id, cx: &App) -> Option<Button> {
+    let state = cx.try_global::<Busy>()?.state();
+    let can = state.job(id).is_some_and(Job::can_end);
+    // One of its own for each wait: a click is not begun on the button of one and ended on another's.
+    can.then(|| {
+        Button::new((name, id.0))
+            .ghost()
+            .xsmall()
+            .label("Cancel")
+            .debug_selector(move || name.into())
+            .on_click(move |_, _, cx| {
+                if let Some(busy) = cx.try_global::<Busy>() {
+                    end(&busy.state(), Some(id));
+                }
+            })
     })
 }
 
-fn cancels(id: &'static str, cancel: impl Fn(&App) + 'static) -> Button {
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .label("Cancel")
-        .debug_selector(move || id.into())
-        .on_click(move |_, _, cx| cancel(cx))
-}
-
 /// The spinner and label at the foot of a window, at its left over its views, while there is
-/// a wait.
-pub fn indicator(cx: &App) -> Option<impl IntoElement> {
-    let label = label(cx)?;
+/// a wait that is not `said` elsewhere in it.
+pub fn indicator(said: Option<Id>, cx: &App) -> Option<impl IntoElement> {
+    let shown = shown(cx).and_then(|shown| match said {
+        Some(said) if shown.id == said => cx.try_global::<Busy>()?.state().beside(said),
+        _ => Some(shown),
+    })?;
     let theme = cx.theme();
     // Over what the views draw, whichever came first.
     Some(gpui::deferred(
@@ -436,8 +521,8 @@ pub fn indicator(cx: &App) -> Option<impl IntoElement> {
             .text_color(theme.muted_foreground)
             .debug_selector(|| "busy".into())
             .child(Spinner::new().xsmall().color(theme.muted_foreground))
-            .child(label)
-            .children(can_cancel(cx).then(|| cancels("busy-cancel", cancel))),
+            .child(shown.text)
+            .children(cancel_button("busy-cancel", shown.id, cx)),
     ))
 }
 
@@ -473,8 +558,26 @@ mod tests {
         state.shown.as_ref().map(|(shown, _)| shown.text.as_ref())
     }
 
-    fn add(state: &mut State, label: &'static str) -> u64 {
+    fn add(state: &mut State, label: &'static str) -> Id {
         state.add(label.into(), Wait::default(), Ends::Nothing)
+    }
+
+    #[test]
+    fn a_wait_beside_the_one_said_elsewhere_is_said() {
+        let mut state = State::default();
+        let commit = state.add("Committing...".into(), Wait::default(), Ends::Git);
+        for _ in 0..SLOW {
+            state.tick();
+        }
+        assert_eq!(state.beside(commit), None);
+        add(&mut state, "Fetching...");
+        assert_eq!(state.beside(commit), None, "not at once");
+        for _ in 0..SHOW_AFTER {
+            state.tick();
+        }
+        assert_eq!(shown(&state), Some("Committing... 5 s"));
+        let beside = state.beside(commit).expect("the fetch");
+        assert_eq!(beside.text, "Fetching...");
     }
 
     #[test]

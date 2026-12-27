@@ -23,6 +23,7 @@ fn app(socket: &Path) {
                 view: 1,
                 highlight: None,
                 held: false,
+                edits: Default::default(),
             }),
             _ => Err("unsupported".into()),
         })

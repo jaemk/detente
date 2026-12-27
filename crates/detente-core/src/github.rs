@@ -1545,7 +1545,7 @@ fn named_pull(
     arg: &str,
 ) -> Result<Named, String> {
     let named = parse_pull(arg).ok_or(format!(
-        "{arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
+        "{arg}: not a pull request (N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL)"
     ))?;
     let here = Repo::discover(dir).map_err(|e| e.to_string());
     let Some(repository) = named.repository else {
@@ -4792,6 +4792,14 @@ pub fn suggestion(body: &str) -> Option<String> {
     })
 }
 
+/// How many `suggestion` blocks comment `body` has; [`suggestion`] gives the first.
+pub fn suggestions_in(body: &str) -> usize {
+    let parts = body_parts(body).into_iter();
+    parts
+        .filter(|p| matches!(p, BodyPart::Suggestion(_)))
+        .count()
+}
+
 /// A `suggestion` block replacing lines with `text`, fenced by more backticks than any run in
 /// it.
 pub fn suggestion_block(text: &str) -> String {
@@ -5861,7 +5869,7 @@ mod tests {
     #[test]
     fn the_state_of_the_checks_is_of_each_workflows_last_run() {
         let check = |run: u64, conclusion: &str| {
-            let run = json!({"databaseId": run, "event": "push", "workflow": {"name": "ci"}});
+            let run = json!({"databaseId": run, "event": "push", "workflow": {"id": "W_1", "name": "ci"}});
             let conclusion = (!conclusion.is_empty()).then_some(conclusion);
             json!({"__typename": "CheckRun", "name": "test", "conclusion": conclusion,
                 "checkSuite": {"workflowRun": run}})
@@ -6619,7 +6627,7 @@ mod tests {
         let of_run = |id: u64| {
             let mut check = check("c");
             check["checkSuite"] = json!({"workflowRun": {
-                "databaseId": id, "event": "push", "workflow": {"name": "ci"}}});
+                "databaseId": id, "event": "push", "workflow": {"id": "W_1", "name": "ci"}}});
             check
         };
         let mut refused = object(vec![of_run(2)], None);
@@ -6658,7 +6666,10 @@ mod tests {
             json!({"__typename": "CheckRun", "name": name, "conclusion": conclusion,
                 "status": "COMPLETED", "detailsUrl": null, "checkSuite": {"workflowRun": run}})
         };
-        let run = |id: u64, workflow: &str, event: &str| json!({"databaseId": id, "event": event, "workflow": {"name": workflow}});
+        let of = |workflow: Value, id: u64, event: &str| json!({"databaseId": id, "event": event, "workflow": workflow});
+        let run = |id: u64, workflow: &str, event: &str| {
+            of(json!({"id": workflow, "name": workflow}), id, event)
+        };
         let contexts = [
             check("test", "CANCELLED", run(1, "ci", "pull_request")),
             check("lint", "SUCCESS", run(1, "ci", "pull_request")),
@@ -6667,6 +6678,12 @@ mod tests {
             check("test", "FAILURE", run(2, "ci", "pull_request")),
             check("test", "SKIPPED", run(1, "ci", "push")),
             check("test", "NEUTRAL", run(1, "docs", "pull_request")),
+            // Another file's workflow that took the name.
+            check(
+                "lint",
+                "NEUTRAL",
+                of(json!({"id": "new", "name": "ci"}), 9, "pull_request"),
+            ),
             // Of another app than Actions, or a run the token cannot read.
             check("test", "TIMED_OUT", Value::Null),
             check("test", "STALE", Value::Null),
@@ -6683,6 +6700,7 @@ mod tests {
                 ("test", "failure"),
                 ("test", "skipped"),
                 ("test", "neutral"),
+                ("lint", "neutral"),
                 ("test", "timed_out"),
                 ("test", "stale"),
             ]
@@ -6692,11 +6710,12 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "lint",
+                "ci / lint (pull_request)",
                 "ci / test (pull_request)",
                 "ci / test (pull_request)",
                 "ci / test (push)",
                 "docs / test (pull_request)",
+                "ci / lint (pull_request)",
                 "test",
                 "test",
             ]
@@ -7993,6 +8012,9 @@ mod tests {
         assert_eq!(suggestion("```suggestion\n```"), Some(String::new()));
         assert_eq!(suggestion("```rust\nx\n```"), None);
         assert_eq!(suggestion("```suggestion\nunclosed"), None);
+        let two = format!("{body}\n```suggestion\nc\n```\n```rust\nx\n```\n");
+        assert_eq!((suggestions_in(&two), suggestions_in("none")), (2, 0));
+        assert_eq!(suggestion(&two), suggestion(body), "the first");
         // Lines holding fences of their own, and a block quoted inside another.
         for text in ["```\nx\n```\n", "````rust\n", "a ``` b\n", ""] {
             let block = suggestion_block(text);
@@ -8432,7 +8454,7 @@ mod tests {
         );
         assert_eq!(
             load(d, "nope", &mut client).unwrap_err(),
-            "nope: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
+            "nope: not a pull request (N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL)"
         );
         git(
             d,

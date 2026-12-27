@@ -15,6 +15,7 @@
 
 pub mod avatars;
 pub mod bookmarks;
+pub mod brackets;
 pub mod branches;
 pub mod clones;
 pub mod command;
@@ -31,6 +32,7 @@ pub mod github_app;
 pub mod graph;
 pub mod hidden_trees;
 pub mod history;
+pub mod invisible;
 #[cfg(unix)]
 pub mod ipc;
 pub mod job_log;
@@ -51,6 +53,7 @@ pub mod owners;
 pub mod palette;
 pub mod patch;
 pub mod pictures;
+pub mod pulse;
 pub mod rebase;
 pub mod recent;
 pub mod remotes;

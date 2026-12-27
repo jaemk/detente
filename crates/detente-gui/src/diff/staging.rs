@@ -68,14 +68,6 @@ impl Discard {
     }
 }
 
-/// What is said while a commit is made.
-const COMMITTING: &str = "Committing...";
-
-/// What is said of the commit being made, once it takes a while.
-pub(crate) fn committing(cx: &App) -> Option<SharedString> {
-    crate::busy::text_of(COMMITTING, cx)
-}
-
 /// What a work tree diff knows of the index, and the commit being written.
 pub struct StagingState {
     /// How much of each changed file is staged.
@@ -96,8 +88,8 @@ pub struct StagingState {
     prepared: Option<String>,
     /// Whether the commit replaces the last one.
     pub amend: bool,
-    /// The message of the commit to amend, once read, and whether it is pushed.
-    amended: Option<String>,
+    /// The commit to amend, once read, and whether it is pushed.
+    amended: Option<Amended>,
     pub amends_pushed: bool,
     /// The message put in the box when the last commit was undone.
     undone: Option<String>,
@@ -106,6 +98,8 @@ pub struct StagingState {
     pub skip_hooks: Option<bool>,
     /// Whether the index or the work tree is being changed, or a commit made.
     pub working: bool,
+    /// The wait for the commit being made.
+    pub committing: Option<crate::busy::Id>,
     /// How many times that was done: what was read of the index before the last is not taken.
     turn: u64,
     /// Files whose box was clicked while it was, and whether to stage them, for once it is done.
@@ -118,6 +112,13 @@ pub struct StagingState {
     pub asking: Option<Discard>,
     /// What was discarded, the last one last, and the patches that put it back.
     pub discarded: Vec<(String, PathBuf)>,
+}
+
+/// The commit that Amend was ticked for.
+struct Amended {
+    /// None when there is none yet.
+    commit: Option<String>,
+    message: String,
 }
 
 impl StagingState {
@@ -154,6 +155,7 @@ impl StagingState {
             signoff: false,
             skip_hooks: None,
             working: false,
+            committing: None,
             turn: 0,
             waiting: Vec::new(),
             clicked: BTreeMap::new(),
@@ -172,6 +174,8 @@ pub(super) struct ReadStaging {
     /// The shown file's staged lines, when they were read again.
     lines: Option<(LinesOf, Option<ChangedLines>)>,
     prepared: Option<String>,
+    /// The last commit, when one is to be amended.
+    last: Option<Option<String>>,
 }
 
 /// What [`read`] is to read.
@@ -181,12 +185,19 @@ pub(super) struct Wanted {
     shown: ChangedPath,
     /// What its staged lines were read from.
     known: Option<LinesOf>,
+    /// Whether the last commit is to be amended.
+    amend: bool,
 }
 
 /// Reads what is staged, and the lines that are of the shown file unless they were read from
 /// the same as the known ones. Not on the UI thread.
 pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
-    let Wanted { turn, shown, known } = wanted;
+    let Wanted {
+        turn,
+        shown,
+        known,
+        amend,
+    } = wanted;
     let files = repo.staged_and_submodules().map_err(|e| e.to_string());
     let part = (files.as_ref()).is_ok_and(|(files, _)| staged_of(files, shown) == Staged::Part);
     let of = part.then(|| {
@@ -204,6 +215,7 @@ pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
         files,
         lines,
         prepared: repo.prepared_message(),
+        last: amend.then(|| repo.head_id()),
     }
 }
 
@@ -254,6 +266,7 @@ impl DiffView {
             turn: self.staging.turn,
             shown,
             known: self.staging.lines_of.clone(),
+            amend: self.staging.amend,
         })
     }
 
@@ -271,23 +284,35 @@ impl DiffView {
         .detach();
     }
 
+    /// The turn of staging, which each change to the index made here ends, and whether the last
+    /// commit is to be amended.
+    pub(super) fn staging_turn(&self) -> (u64, bool) {
+        (self.staging.turn, self.staging.amend)
+    }
+
+    /// Takes what was read of the index. Returns whether it is as known.
     pub(super) fn took_staging(
         &mut self,
         read: ReadStaging,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // Not an answer from before what is being done now, or was done last.
         if self.staging.working || read.turn != self.staging.turn {
-            return;
+            return false;
         }
+        let mut still = read.prepared == self.staging.prepared && read.files.is_ok();
         self.took_prepared(read.prepared, window, cx);
+        if let Some(last) = read.last {
+            self.amends_still(last, window, cx);
+        }
         let clicked = !std::mem::take(&mut self.staging.clicked).is_empty();
         let same = |(files, submodules): &StagedAndSubmodules| {
             *files == self.staging.files && *submodules == self.staging.submodules
         };
         let other = read.files.ok().filter(|read| !same(read));
         if clicked || other.is_some() {
+            still = false;
             if let Some(files) = other {
                 (self.staging.files, self.staging.submodules) = files;
             }
@@ -297,10 +322,12 @@ impl DiffView {
         if let Some((of, lines)) = read.lines
             && of.0 == self.path()
         {
+            still = false;
             self.staging.lines_of = Some(of);
             self.staging.lines = lines;
             cx.notify();
         }
+        still
     }
 
     /// Puts the message git prepared in the box, once, unless something is written there, and
@@ -322,6 +349,31 @@ impl DiffView {
         }
     }
 
+    /// Unticks Amend once `last`, the last commit, is not the one it was ticked for: another would
+    /// be replaced, and its message lost.
+    fn amends_still(&mut self, last: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let of = self.staging.amended.as_ref().map(|of| &of.commit);
+        let Some(of) = of.filter(|of| **of != last) else {
+            return;
+        };
+        let of = of.as_deref().and_then(|of| of.get(..8));
+        let of = of.unwrap_or("what was").to_owned();
+        self.stop_amending(window, cx);
+        self.say_done(format!("Amend is off: {of} is not the last commit now"), cx);
+    }
+
+    /// Unticks Amend, and takes the message of the commit away as it was given.
+    fn stop_amending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.staging.amend = false;
+        self.staging.amends_pushed = false;
+        if let Some(of) = self.staging.amended.take()
+            && of.message == *self.staging.message.read(cx).value()
+        {
+            (self.staging.message).update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
     /// Reads what is staged once the last commit was undone, and puts its `message` in the box,
     /// unless something is written there: over that of the commit undone before it.
     pub(crate) fn commit_undone(
@@ -330,6 +382,8 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // It was ticked for the commit undone.
+        self.stop_amending(window, cx);
         self.read_staging(window, cx);
         let undone = self.staging.undone.take();
         let written = self.staging.message.read(cx).value();
@@ -353,7 +407,7 @@ impl DiffView {
     /// Whether closing would lose the commit message: the user's own, or the last commit's as
     /// they changed it to amend that.
     pub(super) fn message_unsent(&self, cx: &App) -> bool {
-        let last = self.staging.amended.as_deref().map(str::trim);
+        let last = (self.staging.amended.as_ref()).map(|of| of.message.trim());
         self.message_written(cx) && (last != Some(self.staging.message.read(cx).value().trim()))
     }
 
@@ -455,6 +509,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.typed.lines = false;
         let file = self.shown_changes()?;
         if self.staged(self.selected) == Staged::Conflict {
             return Err("it has a conflict: resolve it first".into());
@@ -503,6 +558,7 @@ impl DiffView {
     /// the index again.
     fn worked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.staging.working = false;
+        self.staging.committing = None;
         self.staging.turn += 1;
         let waiting = std::mem::take(&mut self.staging.waiting);
         if waiting.is_empty() {
@@ -574,6 +630,7 @@ impl DiffView {
 
     /// Asks whether to discard the selected changed lines, or the change the cursor is in.
     pub fn ask_discard_lines(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.typed.lines = false;
         let lines = Discard::Lines(
             self.shown_changes()?,
             self.chosen_lines()?,
@@ -663,15 +720,19 @@ impl DiffView {
         cx.notify();
         let repo = self.repo.clone();
         let reading = cx.background_spawn(async move {
-            (repo.last_message().unwrap_or_default(), repo.is_pushed())
+            let (commit, message) = repo.last_commit().unzip();
+            (message.unwrap_or_default(), commit, repo.is_pushed())
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (last, pushed) = reading.await;
+            let (last, commit, pushed) = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.staging.amends_pushed = this.staging.amend && pushed;
                 cx.notify();
                 let written = this.staging.message.read(cx).value().to_string();
-                this.staging.amended = this.staging.amend.then(|| last.clone());
+                this.staging.amended = this.staging.amend.then(|| Amended {
+                    commit,
+                    message: last.clone(),
+                });
                 let text = match this.staging.amend {
                     true if written.trim().is_empty() => last,
                     false if written == last => String::new(),
@@ -784,27 +845,38 @@ impl DiffView {
             signoff: self.staging.signoff,
             skip_hooks: self.staging.skip_hooks == Some(true),
         };
+        let amends = match (how.amend, &self.staging.amended) {
+            (true, None) => return Err("the last commit is still being read".into()),
+            (true, Some(of)) => of.commit.clone(),
+            (false, _) => None,
+        };
         self.staging.working = true;
         self.staging.error = None;
         self.pr.sync_error = None;
         cx.notify();
         let (repo, sent) = (self.repo.clone(), message.clone());
         // A hook can take a while: the tests, a formatter. So can a window for a passphrase.
-        let made = crate::busy::transfer(COMMITTING, cx, async move {
-            put(&repo, &again, true).map_err(|error| (error, false))?;
+        let (committing, made) = crate::busy::transfer_as("Committing...", cx, async move {
             let was = repo.head_id().filter(|_| how.amend);
+            if was != amends {
+                let error = "not amended: another commit is the last one now, see the history";
+                return Err((error.into(), false));
+            }
+            put(&repo, &again, true).map_err(|error| (error, false))?;
             let made = repo.commit_staged(&sent, how).map_err(|error| {
                 let by_hook = repo.refused_by_hook(&error);
                 (error, by_hook)
             });
             made.map(|commit| (repo.parent_or_empty(&commit), commit, was))
         });
+        self.staging.committing = Some(committing);
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match made {
                     Ok((base, commit, was)) => {
                         this.staging.amend = false;
+                        this.staging.amended = None;
                         this.staging.skip_hooks = None;
                         this.staging.discarded.clear();
                         this.staging.asking = None;
@@ -812,6 +884,12 @@ impl DiffView {
                         if this.staging.message.read(cx).value() == message {
                             (this.staging.message)
                                 .update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        // As vim's commands leave it, the keys are the diff's again.
+                        let box_has =
+                            gpui::Focusable::focus_handle(this.staging.message.read(cx), cx);
+                        if crate::settings::settings(cx).vim && box_has.is_focused(window) {
+                            window.focus(&this.focus, cx);
                         }
                         let short = commit.get(..8).unwrap_or(&commit);
                         let subject = message.trim().lines().next().unwrap_or_default();
@@ -1064,10 +1142,24 @@ impl DiffView {
             n => Some(format!("{n} files conflict")),
         };
         let starts = self.staging.working && !text.trim().is_empty() && why.is_some();
+        // Said once it takes a while.
+        let committing =
+            (self.staging.committing).and_then(|id| Some((id, crate::busy::text_of(id, cx)?)));
         v_flex()
             .debug_selector(|| "commit-box".into())
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 window.focus(&this.focus, cx);
+            }))
+            // From the boxes to tick as well: the message's own is above.
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                let message = this.staging.message.focus_handle(cx);
+                if key.key == "enter" && key.modifiers.secondary(cx) && !message.is_focused(window)
+                {
+                    cx.stop_propagation();
+                    let result = this.commit(window, cx);
+                    this.report(result, cx);
+                }
             }))
             .flex_none()
             .gap_1p5()
@@ -1162,8 +1254,8 @@ impl DiffView {
                         )
                     })),
             )
-            .child(match committing(cx).filter(|_| self.staging.working) {
-                Some(said) => h_flex()
+            .child(match committing {
+                Some((id, said)) => h_flex()
                     .debug_selector(|| "committing".into())
                     .h_6()
                     .gap_2()
@@ -1171,11 +1263,7 @@ impl DiffView {
                     .text_color(muted)
                     .child(Spinner::new().xsmall().color(muted))
                     .child(div().flex_1().min_w_0().truncate().child(said))
-                    .children(crate::busy::cancel_button(
-                        "commit-cancel",
-                        vec![COMMITTING.into()],
-                        cx,
-                    ))
+                    .children(crate::busy::cancel_button("commit-cancel", id, cx))
                     .into_any_element(),
                 None => Button::new("commit")
                     .primary()

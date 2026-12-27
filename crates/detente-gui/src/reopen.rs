@@ -21,7 +21,28 @@ const KEPT: usize = 20;
 pub struct Closed {
     pub pane: u64,
     pub index: usize,
-    pub what: Reopen,
+    pub what: Kept,
+}
+
+/// What a closed tab showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    Again(Reopen),
+    /// The conflicts of the work tree at this root, as they are when it is opened again.
+    Conflicts(PathBuf),
+}
+
+impl Kept {
+    /// What `view` shows, when it can be shown again.
+    pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Self> {
+        match view {
+            View::Conflicts(conflicts) => {
+                let root = conflicts.read(cx).repo()?.root().to_path_buf();
+                Some(Self::Conflicts(root))
+            }
+            view => of(view, cx).map(Self::Again),
+        }
+    }
 }
 
 /// What `view` shows, when it can be shown again: conflicts and patches not yet in git cannot.
@@ -195,7 +216,7 @@ impl Reading {
 
 impl Workspace {
     /// Keeps the tab closed at `index` of pane `pane`, dropping the oldest past [`KEPT`].
-    pub(crate) fn keep_closed(&mut self, pane: u64, index: usize, what: Reopen) {
+    pub(crate) fn keep_closed(&mut self, pane: u64, index: usize, what: Kept) {
         self.closed.push(Closed { pane, index, what });
         if self.closed.len() > KEPT {
             self.closed.remove(0);
@@ -204,9 +225,12 @@ impl Workspace {
 
     /// Shows the tab closed last again, where it was (`ReopenTab`).
     pub fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.closed.pop() {
-            Some(closed) => self.reopen(closed.what, Some((closed.pane, closed.index)), window, cx),
-            None => self.tell("no closed tab to reopen", cx),
+        let Some(Closed { pane, index, what }) = self.closed.pop() else {
+            return self.tell("no closed tab to reopen", cx);
+        };
+        match what {
+            Kept::Again(what) => self.reopen(what, Some((pane, index)), window, cx),
+            Kept::Conflicts(root) => self.show_conflicts_of(Repo::at(root), window, cx),
         }
     }
 

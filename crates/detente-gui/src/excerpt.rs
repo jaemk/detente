@@ -165,7 +165,7 @@ pub(crate) fn draw(
     let styles = colors.styles(path, first.1.start..last.1.end, cx);
     let digits = last.0.to_string().len();
     let fill = HighlightStyle {
-        background_color: Some(theme.warning.opacity(0.25)),
+        background_color: Some(crate::chrome::tint(theme.warning, 0.25)),
         ..Default::default()
     };
     (lines.iter())

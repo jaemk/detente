@@ -296,6 +296,39 @@ fn takes_files_as_git_or_detente_wrote_them() {
 }
 
 #[test]
+fn takes_a_file_git_was_told_not_to_merge() {
+    let dir = conflicted("1\nx\n3\n", "1\nours\n3\n", "1\ntheirs\n3\n");
+    let d = dir.path();
+    std::fs::write(d.join("file"), "1\nours\n3\n").unwrap();
+    // Without the attribute, someone took ours by hand.
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(EDITED));
+    std::fs::write(d.join(".gitattributes"), "file -merge\n").unwrap();
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .code(1)
+        .stdout("file: 1 conflict left\n");
+}
+
+#[test]
+fn takes_lines_both_sides_replaced_as_one_conflict() {
+    let ours = "A\n\nb\n\nc\n\nend\n";
+    let dir = conflicted("a\n\nb\n\nc\n\nend\n", ours, "x\n\nend\n");
+    let d = dir.path();
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .code(1)
+        .stdout("file: 1 conflict left\n");
+    let written = std::fs::read_to_string(d.join("file")).unwrap();
+    assert!(written.contains("A\n\nb\n\nc\n"), "{written}");
+}
+
+#[test]
 fn takes_files_added_on_both_sides_as_git_wrote_them() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();

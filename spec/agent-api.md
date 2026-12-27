@@ -45,7 +45,9 @@ user focused last), and `ask`, `await_answer`, and
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. An argument the tool's schema does not have, also in an item of a list, is refused with
-those it takes, and null counts as leaving one out. Each request carries the session's name (the repository's directory name, else the
+those it takes, and null counts as leaving one out (`await_patch` and `cancel_patch` take `patch` for
+`proposal`, as `detente wait patch` names it, and `annotate` `text` for `note`). A view that is not
+there is refused with those there are. Each request carries the session's name (the repository's directory name, else the
 working directory's); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
@@ -60,17 +62,29 @@ name left in that directory before the asking server started, `RUNNING` ms ago.
 - `open`: a file at a revision (default the work tree), scrolled to a line range, in a pane
   (default the focused one) as a new or existing tab. An image opens too, drawn (WORKSP-3);
   another file that is not UTF-8 text is refused.
-- `open_diff`: files between two revisions, or a revision and the work tree.
+- `open_diff`: files between two revisions, or a revision and the work tree, at lines of the new
+  version of one of them when given. `open` and it put a `note` on the lines, as `annotate` does.
+  A `base` ending in `...` is the last commit it and `rev` (`HEAD` when left out) have in common:
+  `main...` shows what a branch changed (`instance::diff_base`,
+  `crates/detente-gui/tests/diff.rs`). So it is for a place with `base`.
 - `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).
-- `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4).
+- `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4). The first two take the view that shows
+  `path` when no `view` is given (`find_view`: one in front before one behind it, the focused pane's
+  first).
 - `focus`, `scroll`, `close`: a view, pane, or range.
 - `raise`: bring the session's window to the foreground, unless the user turned that off
   (WORKSP-7).
 
 Paths are absolute or relative to the server's working directory, or to a `repo` directory given
 per call; lines are `start_line` and `end_line` (1-based, inclusive) or a `PATH:START-END`
-suffix. Tools return the ids of the views and marks they made.
+suffix. Tools return the ids of the views and marks they made. Those
+of highlights, questions, tours, findings, and patches are counted for the whole app, so an old one names
+nothing in a window made since (`crates/detente-gui/src/ids.rs`,
+`crates/detente-gui/tests/findings.rs`). The
+items of a list (findings, tour steps, options, review comments) are all checked before any is refused,
+and the error names each that is, by its number from 1 and its title, and says that nothing was added
+(`command::check_each`). Indexes in results (a tour's `step`, a question's `chosen`) are from 0.
 
 ## AGENT-3 Reading
 
@@ -81,9 +95,16 @@ suffix. Tools return the ids of the views and marks they made.
 - `get_selection`: the focused view's selection, or a given view's, with its text.
 - `get_visible`: each pane's visible line range.
 
+These, `open`, and the files of `get_status` say `unsaved` of a view or file whose edits are not saved,
+which the file on disk is then without, and `changed_on_disk` when the file on disk is not the text the
+view read (`command::Unsaved`). Both are left out when false. The file is read when an agent asks.
+`get_status` lists a file with unsaved edits that git finds unchanged as `unchanged`.
+
 Built: `focus` shows a view in its pane (or a pane's shown view) and focuses it; `scroll` moves
 a view's cursor to a line without a highlight, in a diff of the shown file's new version, and
 with a `path` shows that changed file of a diff;
+the answers of `layout`, `focus`, `scroll`, and `close` name the repository of the views once, and at a
+view only where it is another;
 `get_visible` gives each pane's shown view and the lines in view, in a diff of the shown file's
 new version (its old version when only removed lines are)
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`).
@@ -109,12 +130,13 @@ stepping to the previous and next ("2 of 3"), and keeps showing it while it is o
 (`crates/detente-gui/tests/questions.rs`).
 
 Every place an agent learns this says it plainly, since an agent that waits in the foreground
-stalls the chat: a pending result also carries `next`, an instruction to run `wait` in the
+stalls the chat: the first pending result in a session's window (the command `advise` keeps count, until
+the session ends) also carries `next`, an instruction to run `wait` in the
 background (Claude Code's `run_in_background` as the example) and not to run it in the
 foreground, poll, sleep, or call the matching `await_` tool, and to cancel with the matching
 `cancel_` tool when the user answers in the chat. The server's instructions say the same, the
 `await_` tools' descriptions open with how they block and say to use them only when the user
-asks to wait, and the `detente` skill (AGENT-10) has a section of these rules
+asks to wait, or with a timeout of 0 to read a result, and the `detente` skill (AGENT-10) has a section of these rules
 (`crates/detente-core/src/mcp.rs`, `crates/detente/tests/agent.rs`).
 
 Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tools `ask`,
@@ -126,9 +148,14 @@ Answer and Dismiss buttons (also the DismissQuestion action). Answers are `answe
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 (`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). An option's anchor
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
-its line. Alt-1 to alt-9 (with cmd on macOS) choose the open question's options and secondary-enter
+its line. Its lines follow the edits to a file of the work tree, as a finding's do (AGENT-6). Alt-1 to alt-9 (with cmd on macOS) choose the open question's options and secondary-enter
 answers it (also from its text box). The text box of a question asked with none open takes the focus,
-unless the user is typing in another box or an editor (WORKSP-7); once a question closes, the focus
+unless the user is typing in another box or an editor (WORKSP-7). One the agent cancels while the
+user is at its text box, or wrote there, stays in the panel with "The agent withdrew this question",
+its text, and a Close button in place of its options, so that the next letters do not go to a file. The text
+written until then is in the answer (`text` of `cancelled`). It goes with Close, DismissQuestion,
+or, with nothing written, once the focus leaves its box, and a new question takes its place unless the
+user is at it (`Asked::kept`). Once a question closes, the focus
 moves to the next one's text box, else the focused pane's view, else the window, but stays in a box of
 something else, as a comment's (`Workspace::focus_after_question`). An option may instead carry a `patch`, a unified
 diff checked against the work tree as for `propose_patch` (AGENT-7): choosing it shows the patch
@@ -148,19 +175,25 @@ line range (as for `open`), or with `diff` set, a file in a diff (as for `open_d
 the line in the new version, with the step's lines highlighted), which one with a `base` is; steps
 are checked before the tour starts, and one whose file does not have its lines is refused. The window shows the
 oldest open tour below any question: the step number, its place, its note, Agree and Dismiss
-toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
+toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move,
+and f9 on the last step is Done. While the tour is the section in front, secondary-alt-a and
+secondary-alt-d are its Agree and Dismiss, rather than those of a finding the list has selected.
 A line under the heading has a part for each step, colored by what the user made of it, that shows
 the step when clicked (`Workspace::step_line`). The step number opens a list of the steps, each with its finding's title, the first line of its
 note, or its place, and what the user made of it, and clicking one shows it. End tour, on every step, finishes the tour with
 what was judged so far.
-When that tour ends, the next open one's step is shown.
-The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
-verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
+When that tour ends, the next open one's step is shown. One the agent cancels while the user is at
+its comment box stays, as a question does (AGENT-4), until they press Close or leave the empty box.
+The result is the status (`pending`, `done`, `ended` when the user ended it without having seen its
+last step, or `cancelled`), the current step, and each step's
+verdict and comment, with `seen` when it was shown and, in a tour of findings, the id of its `finding`
+(`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
 A file step may list `highlights` (lines, a style defaulting to `info`, and a Markdown note
 making it an annotation, WORKSP-4) placed while the step is shown and cleared when it is left or
 the tour ends. A diff step's `highlights` are lines of the file's new version: their rows are
 filled in the diff and their notes drawn under them (WORKSP-8), and the notes are listed with
-the step in the panel. A step with `pull`
+the step in the panel. The lines of a step and of its highlights follow the edits to a file of the
+work tree, as a finding's do (AGENT-6). A step with `pull`
 (the number of a pull request the window shows, as `open_pr` opened it) shows its file in that
 pull request's view at the line in the new version, with highlights as for a diff step; it takes
 no `rev` or `base`, and is refused when the window does not show the pull request or the pull
@@ -171,12 +204,13 @@ the same way (`crates/detente-gui/tests/pulls.rs`).
 
 A findings view lists items with a severity, a location, a title, and a Markdown body:
 `add_findings`, `update_finding`, and `list_findings` (with the user's triage status: open,
-accepted, dismissed, and comments). A tour can step through the findings. For a pull request,
+accepted, dismissed, and comments, or that the agent fixed it). A tour can step through the findings. For a pull request,
 accepted findings become comments in the pending GitHub review (REVIEW-6), which the user
 submits.
 
 Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
-the same names (`add_findings` answers with the ids alone). A finding's place is as for a tour step (AGENT-5) and is checked when added.
+the same names (`add_findings` answers with the ids alone, and with `wait`, the `detente wait message`
+command that ends once the user asks for fixes). A finding's place is as for a tour step (AGENT-5) and is checked when added.
 The lines of one in the work tree follow the edits made to its file (`findings::lines`, which looks
 at those files every second and when the agent asks), and `update_finding` can move them;
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
@@ -186,12 +220,17 @@ and those in a review, or none (`Workspace::choose_all`); a click on the count o
 (Markdown), a "Not an issue" toggle (dismissed), and a box for a note to the agent (its
 comment) (`crates/detente-gui/tests/findings.rs`, `crates/detente-core/src/mcp.rs`). F10 and
 shift-F10 select the next and previous finding in the list's order, and secondary-alt-a and
-secondary-alt-d accept and dismiss the selected one (again, reopen it). "Ask the agent to fix N"
+secondary-alt-d accept and dismiss the selected one (again, reopen it), or judge the step of a tour in
+front (AGENT-5); F10 brings the list back to the front. "Ask the agent to fix N"
 queues a message (AGENT-9) naming the chosen findings, most severe first, each with its id,
-place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and marked sent
+place, title, and note (`Workspace::ask_to_fix`), and then the dismissed ones with a note the agent was
+not sent yet. Those named are marked sent, the chosen ones unticked
 (`sent` in `list_findings`), which All leaves alone, until the user triages one or edits its
-note. A selected finding has Remove, and the list has Remove all dismissed, each confirmed
-first; `remove_findings` (the command and the MCP tool) does the same, all of the ids or none,
+note. `update_finding` with `"status": "fixed"` and an optional `note` marks one as fixed
+(`Workspace::mark_fixed`): its row stays, struck through, with the note under its text, the list says
+how many there are ("2 fixed"), and ticking it again has it fixed anew. The other statuses are the
+user's to give. A selected finding has Remove, and the list has Remove all dismissed, which takes the
+fixed ones too, each confirmed first; `remove_findings` (the command and the MCP tool, which answers with the ids left) does the same, all of the ids or none,
 and a tour of a removed finding goes on. `tour_findings` (the command and the MCP tool, and the panel's "Tour the
 open findings" button) starts a tour with a step per open finding not sent to the agent, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
@@ -224,17 +263,22 @@ written through a temporary index, so nothing changes) in a tab named after the 
 The side panel shows one pending patch, the one whose diff was in front last, with buttons
 stepping to the others and their diffs when several are pending: its title, how many files it
 changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
-the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision;
-after that the status is `pending` again, as the user can accept it once more. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
+the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision
+(as does an Accept refused for unsaved edits, below);
+after that the status is `pending` again, as the user can accept it once more. The panel says that the
+agent was told only once it was (`Proposing::said`). While no pane shows its diff, Accept is disabled and Show is the button to press. Once
 it is decided, the next one's diff takes its place, and one proposed while the user writes about
 another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones
 (`git apply --include`), is disabled with none, and the result names them in `files` when not
 all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which
-may be nothing, and the result carries it as `note`. Checking,
+may be nothing, and the result carries it as `note`. A patch the agent cancels while the user is at
+that box, or at the one with their edit, or wrote there, leaves the text in the panel until they press
+Close, as a question does (AGENT-4; `Workspace::patch_withdrawn`). Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
 that would decide a patch being applied is refused. Accept is refused while a file it would change,
-or rename, has unsaved edits in any window, by name, as is Undo below. The
+or rename, has unsaved edits in any window, by name, as is Undo below. The MCP tool names those files
+in `unsaved` of its pending result, so that the agent can say so first. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
 view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
@@ -315,11 +359,21 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. For a file that is not
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
-refusing any other take. It answers with the conflict as settled and how many are open in its file
+refusing any other take. It answers with the conflict as settled, without its texts, but for what the
+wand made (`get_conflicts` gives those of open conflicts, and of settled ones with `settled`), and how many are open in its file
 and in all, as `mark_resolved` does without the conflict. The view goes to what was settled, unless the user is at work in its
 window (WORKSP-7), and its tab comes to the front of its pane, but not for a command that waits
 (ARCH-6). `get_conflicts` says for each settled conflict whether the agent or the user settled it
-(`by`), and `resolve_conflict` refuses one the user settled unless given `replace`. It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
+(`by`), and `resolve_conflict` refuses one the user settled unless given `replace`. Its `note`, why
+the conflict is settled so, is shown under the result and read with `get_conflicts`. When the user
+settles otherwise what an agent did, or undoes it, the agent's messages have a note that says what it
+is now, once for each state it is read in (`conflicts::take_overruled`), also when it reads them after
+the operation ended or the tab closed (`conflicts::agent::keep_untold`). The note goes to the agent
+that settled it, by its session, or by its window when it has none (`By`). A place of an option, a tour
+step, or a finding in a work tree file with conflicts follows the lines of the result (with our side
+of the open conflicts), and opens the conflict tab at the conflict its first
+line is in, in the numbering of `get_conflicts`, unless another window has that tab; so does
+`scroll`. It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
 continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without
@@ -367,7 +421,8 @@ line and place: Edit puts one back in the message box, and Remove, then "Confirm
 it (`crates/detente-gui/tests/workspace.rs`). An agent hears of messages as they are sent by running
 `detente wait message` (CLI-8) in the background, as the server's instructions and the skill say:
 it awaits the command `count_messages`, which reads nothing. The panel says that an agent is waiting
-while such a wait is under way (and for 2 seconds after one, `instance::Listening`), that it was told once
+while such a wait is under way (and for 2 seconds after one, `instance::Listening`, but not after one
+that was killed), that it was told once
 one ended for a message, and else that the agent is not waiting (`Workspace::reader`,
 `crates/detente-gui/tests/workspace.rs`). The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).
@@ -389,11 +444,13 @@ gives the window a named session's request ran in to the name rather than the co
 window is not marked disconnected when the connection closes. `session_window(NAME)` reads the
 window the name holds (the newest open one), whether or not it ended, and `end_session(NAME)`
 marks it disconnected as AGENT-1 does when an MCP session's connection closes; its next command
-takes it back. A window an MCP session holds is never a named session's, whatever its label,
+takes it back. `sessions_in(DIR)` reads the names that hold a window whose agent works in DIR, above, or
+below it: `detente agent` adds them to a refusal for want of a window, for an agent that forgot
+its session's name. A window an MCP session holds is never a named session's, whatever its label,
 unless `DETENTE_SESSION` names the session of `detente mcp` too: it then starts with the window
 the name holds, and ends the session when it exits.
 
-Built: the request field `named` and the commands `session_window` and `end_session`
+Built: the request field `named` and the commands `session_window`, `sessions_in`, and `end_session`
 (`crates/detente-gui/tests/workspace.rs`), `detente agent` (CLI-12), and the skill `skills/detente/SKILL.md` with the `mind.toml` declaring the source, which follows the `vX.Y.Z` release tags so the skill matches the released binary; a test checks that every tool and argument the skill names exists (`crates/detente/tests/agent.rs`).
 
 ## AGENT-11 Starting an agent

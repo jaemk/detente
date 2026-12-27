@@ -244,15 +244,24 @@ impl GraphView {
         planning.running = true;
         let (repo, plan) = (self.repo.clone(), planning.plan.clone());
         let label = "Rebasing...";
+        let of = repo.clone();
         let rebasing = match stash {
-            true => crate::busy::steps(label, cx, async move {
-                repo.with_changes_aside("rebase", |repo| repo.rebase(&plan))
-            }),
+            true => {
+                let work =
+                    async move { repo.with_changes_aside("rebase", |repo| repo.rebase(&plan)) };
+                let went = |done: &_| matches!(done, Ok(Started::Done(_)));
+                crate::busy::steps(label, false, cx, work, went)
+            }
             false => crate::busy::spawn(label, cx, async move { repo.rebase(&plan) }),
         };
         cx.spawn(async move |this, cx| {
             let done = rebasing.await;
-            let _ = this.update(cx, |this, cx| {
+            let late = match &done {
+                Ok(done) => crate::branches::late(done),
+                Err(error) => Some(error.clone()),
+            };
+            let late = crate::branches::told_in_front(late, &of);
+            let told = this.update(cx, |this, cx| {
                 match done {
                     Ok(Started::WouldLose) => {
                         if let Some(planning) = &mut this.planning {
@@ -274,6 +283,9 @@ impl GraphView {
                 }
                 cx.notify();
             });
+            if told.is_err() {
+                late(cx);
+            }
         })
         .detach();
     }
@@ -342,7 +354,7 @@ impl GraphView {
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(color)
-                    .hover(|d| d.bg(color.opacity(0.15)))
+                    .hover(|d| d.bg(crate::chrome::tint(color, 0.15)))
                     .child(name(&step.action))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -458,10 +470,14 @@ impl GraphView {
         let theme = cx.theme();
         let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
         let steps = &planning.plan.steps;
-        let what = format!(
-            "Rebase {}, oldest first",
-            crate::remotes::commits(steps.len())
-        );
+        let commits = crate::remotes::commits(steps.len());
+        let what = match &planning.plan.branch {
+            Some(branch) => {
+                let branch = crate::truncate(branch, 40);
+                format!("Rebase {commits} of {branch}, oldest first")
+            }
+            None => format!("Rebase {commits}, oldest first"),
+        };
         let hint = match steps.iter().any(|step| step.pushed) {
             true => "Some are pushed: the branch then has to be pushed with force.",
             false => {
@@ -528,11 +544,22 @@ impl GraphView {
             .id("rebase-view")
             .debug_selector(|| "rebase-view".into())
             .track_focus(&self.focus)
-            .key_context(REBASE_CONTEXT)
+            .key_context(match crate::settings::settings(cx).vim {
+                true => concat!("Rebase", " ", "VimList"),
+                false => REBASE_CONTEXT,
+            })
             .flex_1()
             .min_h_0()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_step(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, _, cx| {
+                this.select_step(isize::MIN, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::vim::FileEnd, _, cx| {
+                    this.select_step(isize::MAX, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &MoveCommitDown, _, cx| this.move_step(1, cx)))
             .on_action(cx.listener(|this, _: &MoveCommitUp, _, cx| this.move_step(-1, cx)))
             .on_action(cx.listener(|this, _: &PickCommit, _, cx| this.set_action(Action::Pick, cx)))

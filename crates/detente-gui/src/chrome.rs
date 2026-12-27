@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use detente_core::github::{PullState, Reviews, StackPlace, with_emoji};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AvailableSpace, ClickEvent, HighlightStyle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    App, AvailableSpace, ClickEvent, Entity, Focusable, HighlightStyle, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 /// Between the parts of a breadcrumb.
@@ -165,7 +166,7 @@ pub(crate) fn said_bar(color: gpui::Hsla) -> gpui::Div {
         .px_3()
         .py_1()
         .text_sm()
-        .bg(color.opacity(0.15))
+        .bg(tint(color, 0.15))
 }
 
 /// `bars` over the foot of the view they are put in, clear of its status line: what is under them
@@ -504,6 +505,18 @@ pub fn status_end(kind: FileKind, cx: &App) -> impl IntoElement {
         })
 }
 
+/// `text` in a status bar: of a message too long for its place, the first words that fit.
+pub fn status_text(text: impl Into<SharedString>) -> gpui::Div {
+    // The rest wraps to a second line, out of view.
+    let line = px(20.);
+    div()
+        .min_w_0()
+        .h(line)
+        .line_height(line)
+        .overflow_hidden()
+        .child(text.into())
+}
+
 /// `element`, giving `by` times as much of its width as another where a line is too narrow.
 pub fn gives_way<E: Styled>(mut element: E, by: f32) -> E {
     element.style().flex_shrink = Some(by);
@@ -527,12 +540,22 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> gpui::Div {
         .px(px(6.))
         .rounded_sm()
         .text_xs()
-        .bg(color.opacity(0.15))
+        .bg(tint(color, 0.15))
         .text_color(color)
         .child(text.into())
 }
 
-/// What stands for an open or closed issue, and its color.
+/// A fill of `share` of `color`, one of the theme's for what is good, bad, or to be seen. In the light
+/// theme these are dark, for text to read well in, and a fill of one as dark would be dull.
+pub fn tint(color: Hsla, share: f32) -> Hsla {
+    let light = if color.s < 0.1 {
+        color.l
+    } else {
+        color.l.max(0.45)
+    };
+    Hsla { l: light, ..color }.opacity(share)
+}
+
 /// The icon of an issue closed for `reason`: `completed`, `not planned`, or `duplicate`.
 pub fn closed_icon(reason: Option<&str>) -> IconName {
     match reason {
@@ -541,6 +564,7 @@ pub fn closed_icon(reason: Option<&str>) -> IconName {
     }
 }
 
+/// What stands for an open or closed issue, and its color.
 pub fn issue_icon(open: bool, cx: &App) -> (IconName, Hsla) {
     match open {
         true => (IconName::CircleDot, cx.theme().success),
@@ -695,7 +719,7 @@ pub fn state(icon: IconName, name: impl Into<SharedString>, color: Hsla) -> impl
         .px(px(6.))
         .py(px(1.))
         .rounded_full()
-        .bg(color.opacity(0.15))
+        .bg(tint(color, 0.15))
         .text_color(color)
         .text_xs()
         .child(Icon::from(icon).xsmall())
@@ -1092,6 +1116,36 @@ pub(crate) fn section_foot(cx: &App) -> gpui::Div {
         .border_color(cx.theme().border)
 }
 
+/// The foot of a section that the agent took back while the user wrote in its box, `text`: what
+/// they wrote stays there until they press Close.
+pub(crate) fn withdrawn(
+    said: &'static str,
+    text: &Entity<TextareaState>,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Div {
+    let said = div().text_sm().text_color(cx.theme().warning).child(said);
+    let close = Button::new("close-withdrawn")
+        .label("Close")
+        .debug_selector(|| "close-withdrawn".into())
+        .on_click(close);
+    section_foot(cx)
+        .child(said)
+        .child(Textarea::new(text))
+        .child(h_flex().child(close))
+}
+
+/// The text written in `text`, trimmed, when there is any.
+pub(crate) fn written(text: &Entity<TextareaState>, cx: &App) -> Option<String> {
+    let text = text.read(cx).value().trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Whether `text` has the focus.
+pub(crate) fn focused(text: &Entity<TextareaState>, window: &Window, cx: &App) -> bool {
+    text.focus_handle(cx).is_focused(window)
+}
+
 /// "2 of 3" between buttons to the previous and next `what`, for a panel showing one of
 /// several. `at` is the shown one's position, from 0.
 pub(crate) fn pager(
@@ -1153,6 +1207,15 @@ pub(crate) fn fill_over(
         (range, fill)
     });
     gpui::combine_highlights(under, fills).collect()
+}
+
+/// Half as many of `list`'s `rows` as are in view.
+pub(crate) fn half_page(list: &gpui::UniformListScrollHandle, rows: usize) -> isize {
+    let shown = list.0.borrow().last_item_size.map_or(0., |size| {
+        let row = size.contents.height / rows.max(1) as f32;
+        size.item.height / row.max(gpui::px(1.))
+    });
+    ((shown / 2.) as isize).max(1)
 }
 
 #[cfg(test)]

@@ -177,6 +177,26 @@ pub enum Shows {
     Run,
 }
 
+/// How the text of a work tree file that a view has stands to the file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unsaved {
+    /// Whether it has edits that are not saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaved: bool,
+    /// Whether the file on disk is not the text the edits were made to, or was deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed_on_disk: bool,
+}
+
+/// A file with unsaved edits in a view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsavedFile {
+    /// Relative to the repository.
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub edits: Unsaved,
+}
+
 /// What a view shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewInfo {
@@ -194,6 +214,8 @@ pub struct ViewInfo {
     /// Whether an agent session opened it (WORKSP-7).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent: bool,
+    #[serde(flatten)]
+    pub edits: Unsaved,
 }
 
 /// The panel at a window's side.
@@ -236,7 +258,7 @@ pub enum AskedKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedItem {
     pub kind: AskedKind,
-    /// Unique among those of its kind in the window.
+    /// Unique among those of its kind in the app.
     pub id: u64,
     pub title: String,
     /// Whether the user has yet to decide.
@@ -316,6 +338,64 @@ impl Columns {
     }
 }
 
+/// The first line a Markdown `note` says, without the marks of a heading, a list, a quote, or
+/// bold. None for one that starts with code.
+pub fn first_said(note: &str) -> Option<String> {
+    let marks = |word: &str| word.trim_matches('#').is_empty() || [">", "-", "*"].contains(&word);
+    let bare = |line: &str| {
+        let mut line = line.trim();
+        while let Some((first, rest)) = line.split_once(' ')
+            && marks(first)
+        {
+            line = rest.trim_start();
+        }
+        line.to_owned()
+    };
+    let line = (note.lines().map(bare)).find(|line| line.chars().any(char::is_alphanumeric))?;
+    (!line.starts_with("```")).then(|| line.replace("**", ""))
+}
+
+/// How an error names item `index` of a list of `kind`: `finding 2 (No timeout)`, counted from 1.
+pub fn item_name(kind: &str, index: usize, title: &str) -> String {
+    const LONGEST: usize = 60;
+    let number = index + 1;
+    let Some(title) = first_said(title) else {
+        return format!("{kind} {number}");
+    };
+    match title.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{kind} {number} ({}...)", title[..end].trim_end()),
+        None => format!("{kind} {number} ({title})"),
+    }
+}
+
+/// Why none of a list's items was taken: what is wrong with each one `refused`.
+pub fn none_added(mut refused: Vec<String>) -> String {
+    refused.push("nothing was added".into());
+    refused.join("\n")
+}
+
+/// Each of `items` as `check` gives it. When it refuses any none is taken, and the error is
+/// what is wrong with every one of those, each named by its `kind`, number, and `title`.
+pub fn check_each<T, U>(
+    kind: &str,
+    items: impl IntoIterator<Item = T>,
+    title: impl Fn(&T) -> &str,
+    mut check: impl FnMut(T) -> Result<U, String>,
+) -> Result<Vec<U>, String> {
+    let (mut taken, mut refused) = (Vec::new(), Vec::new());
+    for (i, item) in items.into_iter().enumerate() {
+        let name = item_name(kind, i, title(&item));
+        match check(item) {
+            Ok(item) => taken.push(item),
+            Err(problem) => refused.push(format!("{name}: {problem}")),
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(taken),
+        false => Err(none_added(refused)),
+    }
+}
+
 /// What an option of a question shows: a file at lines, or with `diff` its changes.
 pub type Anchor = Place;
 
@@ -384,8 +464,11 @@ pub enum Answer {
     },
     /// The user dismissed it without answering.
     Dismissed,
-    /// The asker cancelled it.
-    Cancelled,
+    /// The asker cancelled it, with the text the user had written by then.
+    Cancelled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
 /// A place to show: `path` of `repo` at `rev` (the work tree when `None`) scrolled to `lines`,
@@ -545,6 +628,9 @@ pub struct ConflictState {
     /// Who settled it, unless it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Owner>,
+    /// Why the agent settled it so, while that stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub ours: String,
     pub base: String,
     pub theirs: String,
@@ -570,7 +656,7 @@ pub struct NotText {
     pub reason: String,
 }
 
-/// The user's triage of a finding.
+/// The user's triage of a finding, or that the agent fixed it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Triage {
@@ -578,23 +664,27 @@ pub enum Triage {
     Open,
     Accepted,
     Dismissed,
+    Fixed,
 }
 
 /// A finding in a window and the user's triage of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingState {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     #[serde(flatten)]
     pub finding: Finding,
     pub status: Triage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// What the agent said of its fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Whether it was added to a pull request's review as a comment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_review: bool,
-    /// Whether the user asked the agent to fix it, and has not changed their triage or note
-    /// since.
+    /// Whether the agent has it as the user left it: they asked it to fix it, or sent their note
+    /// on one dismissed, or it is fixed, and their triage and note are the same since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sent: bool,
 }
@@ -607,9 +697,15 @@ pub enum Verdict {
     Dismiss,
 }
 
-/// How the user reacted to a tour step; empty when they did not.
+/// How the user reacted to a tour step; empty when they were not shown it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reaction {
+    /// The finding it is about, in a tour of findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<u64>,
+    /// Whether the step was shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seen: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -641,6 +737,8 @@ pub enum TourStatus {
     Pending,
     /// The user finished it.
     Done,
+    /// The user ended it before its last step.
+    Ended,
     /// The agent cancelled it.
     Cancelled,
 }
@@ -730,7 +828,8 @@ pub enum Command {
     },
     /// Opens the files changed from revision `base` to revision `rev` (the work tree when
     /// `None`) within `path` (a file or directory; the whole repository when `None`) in pane
-    /// `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work tree.
+    /// `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work tree. With `lines`,
+    /// goes to those of the new version of `path`, a file then, and highlights them.
     OpenDiff {
         repo: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -739,6 +838,8 @@ pub enum Command {
         base: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<Lines>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
@@ -782,8 +883,14 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         draft: bool,
     },
+    /// Asks whether the agent has yet to be told how to wait for what it asks in the window: yes
+    /// once in a session.
+    Advise,
     /// Reads the window's layout.
     GetLayout,
+    /// Finds the view that shows file `path`, or a diff that has it among its changes: one in
+    /// front before one behind it, the focused pane's first.
+    FindView { path: PathBuf },
     /// Rearranges the window's views into `layout`, which places each view exactly once.
     SetLayout { layout: Layout },
     /// Closes view `view`, and its pane when that was its last tab.
@@ -914,13 +1021,16 @@ pub enum Command {
         #[serde(default = "yes")]
         resolved: bool,
     },
+    /// Lists the files of the work tree at `repo` with unsaved edits in a view of any window.
+    UnsavedFiles { repo: PathBuf },
     /// Reads the conflicts of the repository at `repo` from its conflict tab, opening one
     /// when none is open (AGENT-8).
     GetConflicts { repo: PathBuf },
     /// Settles conflict `conflict` (its number among the file's conflicts, from 0) of `path` in
     /// the conflict tab of the repository at `repo`, opening one when none is open, with
     /// `take`, else with `text` as its result (AGENT-8). Nothing is written until the file is
-    /// marked resolved. One the user settled is left as it is unless `replace` is set.
+    /// marked resolved. One the user settled is left as it is unless `replace` is set. `note` is
+    /// shown under the result.
     ResolveConflict {
         repo: PathBuf,
         path: PathBuf,
@@ -931,6 +1041,8 @@ pub enum Command {
         text: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replace: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Marks unmerged file `path` resolved in the conflict tab of the repository at `repo`,
     /// as the user would (CONFLI-5): writes and stages it when none of its conflicts is open.
@@ -953,6 +1065,12 @@ pub enum Command {
         /// The lines of its file it is about now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<Lines>,
+        /// Marks it as [`Triage::Fixed`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixed: bool,
+        /// What to say of the fix, for the user; only with `fixed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Reads the window's findings and their triage.
     ListFindings,
@@ -1008,6 +1126,9 @@ pub enum Command {
     LeftWindow { dir: PathBuf, running: u64 },
     /// Reads the window named session `name` holds (AGENT-10), whether or not it ended.
     SessionWindow { name: String },
+    /// Reads the names of the named sessions (AGENT-10) that hold a window, whose agents worked in
+    /// `dir`, in a directory of it, or in one it is in.
+    SessionsIn { dir: PathBuf },
     /// Ends named session `name` (AGENT-10): its window is marked disconnected, as an MCP
     /// session's is when its connection closes.
     EndSession { name: String },
@@ -1048,6 +1169,10 @@ pub enum Outcome {
     Session {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<u64>,
+    },
+    /// The names of sessions, sorted ([`Command::SessionsIn`]).
+    Sessions {
+        names: Vec<String>,
     },
     /// A window is opening for `start`.
     Starting,
@@ -1095,6 +1220,12 @@ pub enum Outcome {
         highlight: Option<u64>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         held: bool,
+        #[serde(flatten)]
+        edits: Unsaved,
+    },
+    /// The files of a work tree with unsaved edits.
+    UnsavedFiles {
+        files: Vec<UnsavedFile>,
     },
     /// The window raised, or, when `raised` is false, the window that asked for attention
     /// because the settings turn raising off.
@@ -1106,7 +1237,7 @@ pub enum Outcome {
     Drafted {
         window: u64,
     },
-    /// The highlight added, unique within its window, and in a diff view the file it is on.
+    /// The highlight added, unique within the app, and in a diff view the file it is on.
     Highlighted {
         highlight: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1127,12 +1258,12 @@ pub enum Outcome {
         #[serde(flatten)]
         selection: Selected,
     },
-    /// The question asked, unique within its window.
+    /// The question asked, unique within the app.
     Asked {
         window: u64,
         question: u64,
     },
-    /// The tour started, unique within its window.
+    /// The tour started, unique within the app.
     TourStarted {
         window: u64,
         tour: u64,
@@ -1224,7 +1355,7 @@ pub enum Outcome {
         #[serde(flatten)]
         answer: Answer,
     },
-    /// The patch proposed, unique within its window, and the diff view showing it.
+    /// The patch proposed, unique within the app, and the diff view showing it.
     Proposed {
         window: u64,
         proposal: u64,
@@ -1252,6 +1383,14 @@ pub enum Outcome {
         messages: Vec<Message>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         asked: Vec<AskedItem>,
+    },
+    /// The view [`Command::FindView`] found.
+    Found {
+        view: u64,
+    },
+    /// Whether the agent has yet to be told how to wait ([`Command::Advise`]).
+    Advised {
+        first: bool,
     },
     /// How many messages the user sent from a window wait to be read.
     MessageCount {
@@ -1398,8 +1537,12 @@ impl Outcome {
             Outcome::Pong { .. }
             | Outcome::Starting
             | Outcome::Snapshot { .. }
+            | Outcome::UnsavedFiles { .. }
             | Outcome::Session { .. }
+            | Outcome::Sessions { .. }
             | Outcome::Highlighted { .. }
+            | Outcome::Advised { .. }
+            | Outcome::Found { .. }
             | Outcome::Cleared { .. }
             | Outcome::Tour { .. }
             | Outcome::Proposal { .. }
@@ -1428,6 +1571,48 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_listed_by_its_first_line() {
+        for (note, said) in [
+            ("The **only** check\n\nIt is here.", Some("The only check")),
+            ("\n\n## The `Push` call\n", Some("The `Push` call")),
+            ("- one\n- two", Some("one")),
+            ("> ### Quoted", Some("Quoted")),
+            ("--force is not checked", Some("--force is not checked")),
+            ("```rust\nfn a() {}\n```", None),
+            (" \n", None),
+            ("---\ntext", Some("text")),
+        ] {
+            assert_eq!(first_said(note).as_deref(), said, "{note:?}");
+        }
+    }
+
+    #[test]
+    fn a_lists_items_are_all_checked_and_none_taken_when_one_is_refused() {
+        let check = |items: &[&'static str]| {
+            check_each(
+                "step",
+                items.to_vec(),
+                |item| item,
+                |item| {
+                    (!item.ends_with('?'))
+                        .then_some(item.len())
+                        .ok_or("unsure".into())
+                },
+            )
+        };
+        assert_eq!(check(&["a", "bc"]), Ok(vec![1, 2]));
+        let long = format!("{}?", "word ".repeat(20));
+        let long: &'static str = long.leak();
+        assert_eq!(
+            check(&["a?", "b", "", "?", long]).unwrap_err(),
+            format!(
+                "step 1 (a?): unsure\nstep 4: unsure\nstep 5 ({}...): unsure\nnothing was added",
+                "word ".repeat(12).trim_end()
+            )
+        );
+    }
 
     #[test]
     fn locations_take_lines_and_ranges() {

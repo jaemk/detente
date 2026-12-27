@@ -101,25 +101,69 @@ fn cancel_ends_the_wait_beside_it_alone(cx: &mut TestAppContext) {
     cx.update(busy::init);
     // As a git command that puts things back first when it is told to stop.
     let git = |cx: &mut TestAppContext, label: &'static str| {
-        cx.update(|cx| busy::transfer(label, cx, std::future::pending::<()>()))
+        cx.update(|cx| busy::transfer_as(label, cx, std::future::pending::<()>()))
     };
-    let fetch = git(cx, "Fetching...");
-    let push = git(cx, "Pushing...");
+    let (fetching, fetch) = git(cx, "Fetching...");
+    let (pushing, push) = git(cx, "Pushing...");
     pass(cx, 5_100);
     assert_eq!(label(cx).as_deref(), Some("Pushing... 5 s"));
     cx.update(|cx| busy::cancel(cx));
     pass(cx, 100);
     assert_eq!(label(cx).as_deref(), Some("Fetching... 5 s"), "the other");
-    let of = |label: &str, cx: &mut TestAppContext| {
-        cx.update(|cx| busy::text_of(label, cx).map(|text| text.to_string()))
+    let of = |id, cx: &mut TestAppContext| {
+        cx.update(|cx| busy::text_of(id, cx).map(|text| text.to_string()))
     };
-    assert_eq!(of("Push", cx).as_deref(), Some("Pushing... stopping, 5 s"));
-    assert_eq!(of("Fetching", cx).as_deref(), Some("Fetching... 5 s"));
-    assert_eq!(of("Pulling", cx), None);
+    let said = of(pushing, cx);
+    assert_eq!(said.as_deref(), Some("Pushing... stopping, 5 s"));
+    assert_eq!(of(fetching, cx).as_deref(), Some("Fetching... 5 s"));
     cx.update(|cx| busy::cancel(cx));
     pass(cx, 100);
     let said = label(cx);
     assert_eq!(said.as_deref(), Some("Pushing... stopping, 5 s"));
     assert!(!cx.update(|cx| busy::can_cancel(cx)));
     drop((fetch, push));
+}
+
+#[gpui::test]
+fn the_wait_cancel_is_beside_stays_said_and_others_have_their_own(cx: &mut TestAppContext) {
+    cx.update(busy::init);
+    let commit = |cx: &mut TestAppContext| {
+        cx.update(|cx| busy::transfer_as("Committing...", cx, std::future::pending::<()>()))
+    };
+    let (first, one) = commit(cx);
+    pass(cx, 5_100);
+    let (second, two) = commit(cx);
+    pass(cx, 6_000);
+    // Both can be ended now: the button is not put beside the other under the pointer.
+    assert_eq!(label(cx).as_deref(), Some("Committing... 11 s"));
+    let of = |id, cx: &mut TestAppContext| {
+        cx.update(|cx| busy::text_of(id, cx).map(|text| text.to_string()))
+    };
+    assert_eq!(of(second, cx).as_deref(), Some("Committing... 6 s"));
+    let can = |id, cx: &mut TestAppContext| {
+        cx.update(|cx| busy::cancel_button("cancel", id, cx).is_some())
+    };
+    assert!(can(first, cx) && can(second, cx));
+    drop(one);
+    pass(cx, 100);
+    assert_eq!(of(first, cx), None);
+    assert!(!can(first, cx) && can(second, cx));
+    assert_eq!(label(cx).as_deref(), Some("Committing... 6 s"));
+    drop(two);
+}
+
+#[gpui::test]
+fn only_what_ends_at_once_can_be_cancelled_with_changes_aside(cx: &mut TestAppContext) {
+    cx.update(busy::init);
+    for transfer in [false, true] {
+        let work = std::future::pending::<()>();
+        let done = cx.update(|cx| busy::steps("Merging...", transfer, cx, work, |_| true));
+        pass(cx, 6_000);
+        assert_eq!(cx.update(|cx| busy::can_cancel(cx)), transfer);
+        assert_eq!(label(cx).as_deref(), Some("Merging... 6 s"));
+        assert!(cx.update(|cx| busy::unfinished(cx).is_some()));
+        drop(done);
+        pass(cx, 400);
+        assert!(cx.update(|cx| busy::unfinished(cx).is_none()));
+    }
 }

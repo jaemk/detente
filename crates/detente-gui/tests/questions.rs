@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::time::Duration;
 
 use detente_core::command::{
-    Anchor, Answer, Choice, Command, Lines, Outcome, PatchAnchor, Request, Target, ViewInfo,
+    Anchor, Answer, Choice, Command, Lines, Outcome, Owner, PatchAnchor, Request, Target, ViewInfo,
 };
 use detente_core::settings::Settings;
 use detente_gui::instance::{Instance, WorkspaceWindow};
@@ -96,6 +96,12 @@ fn window(cx: &mut TestAppContext) -> WorkspaceWindow {
     cx.update(|cx| cx.global::<Instance>().windows[0].clone())
 }
 
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let at = vcx.debug_bounds(selector).expect(selector).center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
 #[gpui::test]
 fn a_question_takes_the_front_of_the_side_panel(cx: &mut TestAppContext) {
     use detente_gui::workspace::SideTab;
@@ -184,7 +190,7 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
         ..anchor.clone()
     };
     let refused = run(cx, ask(vec![choice("x", Some(missing))], false, false));
-    assert!(refused.unwrap_err().starts_with("option 0: nope.rs: "));
+    assert!(refused.unwrap_err().starts_with("option 1 (x): nope.rs: "));
     assert_eq!(
         run(cx, ask(Vec::new(), false, false)),
         Err("a question needs options or free_text".into())
@@ -362,8 +368,8 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
             ask(vec![choice("x", Some(changes("b.rs")))], false, false)
         ),
         Err(
-            "option 0: b.rs did not change from HEAD to the work tree: give base to compare from \
-             another revision, e.g. for a branch's changes"
+            "option 1 (x): b.rs did not change from HEAD to the work tree: give base to compare \
+             from another revision, e.g. for a branch's changes\nnothing was added"
                 .into()
         )
     );
@@ -397,6 +403,80 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn options_stay_on_their_lines_as_their_files_are_edited(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let anchor = Anchor {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 3 }),
+        diff: false,
+        base: None,
+        pull: None,
+    };
+    let options = vec![choice("a", Some(anchor)), choice("b", None)];
+    run(cx, ask(options, false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    std::fs::write(d.join("a.rs"), "zero\none\ntwo\nthree\n").unwrap();
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-1"));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let place = ws.questions[0].question.options[0].anchor.as_ref().unwrap();
+        assert_eq!(place.describe(), "a.rs:3-4", "as the option says");
+        let code = ws.active_view().unwrap().code().unwrap().read(cx);
+        let shown: Vec<Lines> = code.highlights.iter().map(|h| h.lines).collect();
+        assert_eq!(shown, [Lines { start: 3, end: 4 }]);
+    });
+}
+
+#[gpui::test]
+fn an_answer_is_listed_with_its_place_and_until_read_that_it_was_not(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let anchor = Anchor {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 2 }),
+        diff: false,
+        base: None,
+        pull: None,
+    };
+    let options = vec![choice("a", None), choice("b", Some(anchor))];
+    run(cx, ask(options, false, true)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    vcx.simulate_input("because");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-1"));
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    vcx.run_until_parked();
+    // The activity alone is hidden to its strip.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_side_panel(cx)));
+    vcx.run_until_parked();
+    let summary = vcx.update(|_, cx| ws.read(cx).activity[0].summary());
+    assert_eq!(summary, "question Which?: a, because");
+
+    assert!(vcx.debug_bounds("activity-unread-0").is_some());
+    answer(vcx, 1).unwrap();
+    assert_eq!(vcx.debug_bounds("activity-unread-0"), None);
+
+    click(vcx, "activity-0");
+    let views = vcx.update(|_, cx| ws.read(cx).views(cx));
+    let shown: Vec<_> = views.iter().map(|v| v.path.clone()).collect();
+    assert_eq!(shown, [Path::new("a.rs")]);
+}
+
+#[gpui::test]
 fn options_can_show_patches(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -407,7 +487,7 @@ fn options_can_show_patches(cx: &mut TestAppContext) {
     let second = "--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@\n one\n two\n-three\n+THREE\n";
     let stale = "--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,1 @@\n-nope\n+NOPE\n";
     let refused = run(cx, ask(vec![patch_choice("x", d, stale)], false, false));
-    assert!(refused.unwrap_err().starts_with("option 0: "));
+    assert!(refused.unwrap_err().starts_with("option 1 (x): "));
     let both = Choice {
         anchor: Some(Anchor {
             repo: d.to_path_buf(),
@@ -464,6 +544,11 @@ fn options_can_show_patches(cx: &mut TestAppContext) {
     );
 
     run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
+    vcx.simulate_input(" not");
+    vcx.update(|_, cx| {
+        let text = ws.read(cx).questions[0].text.clone().unwrap();
+        assert_eq!(text.read(cx).value().as_ref(), "why not");
+    });
     assert_eq!(
         vcx.update(|_, cx| ws.read(cx).tabs().count()),
         0,
@@ -510,7 +595,7 @@ fn questions_of_several_options_dismissed_and_cancelled(cx: &mut TestAppContext)
         run(vcx, Command::CancelQuestion { question: 2 }),
         Ok(Outcome::Answer {
             question: 2,
-            answer: Answer::Cancelled
+            answer: Answer::Cancelled { text: None }
         })
     );
     run(vcx, ask(options(), false, false)).unwrap();
@@ -519,6 +604,17 @@ fn questions_of_several_options_dismissed_and_cancelled(cx: &mut TestAppContext)
     let again = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.dismiss(3, cx)));
     assert_eq!(again, Err("question 3 is closed".into()));
     assert!(vcx.update(|_, cx| ws.read(cx).open_question().is_none()));
+    // The activity has what became of each.
+    let listed: Vec<(Owner, String)> = vcx.update(|_, cx| {
+        let entries = ws.read(cx).activity.iter();
+        entries.map(|e| (e.owner, e.summary())).collect()
+    });
+    let expected = [
+        (Owner::User, "question Which?: b, c"),
+        (Owner::Agent, "question Which?: withdrawn"),
+        (Owner::User, "question Which?: dismissed"),
+    ];
+    assert_eq!(listed, expected.map(|(owner, said)| (owner, said.into())));
 }
 
 #[gpui::test]
@@ -676,11 +772,6 @@ fn open_questions_are_stepped_through(cx: &mut TestAppContext) {
     let ws = w.workspace.clone();
     let shown =
         |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).open_question().map(|q| q.id));
-    let click = |vcx: &mut VisualTestContext, id| {
-        let button = vcx.debug_bounds(id).unwrap().center();
-        vcx.simulate_click(button, gpui::Modifiers::none());
-        vcx.run_until_parked();
-    };
 
     assert_eq!(shown(vcx), Some(1), "the oldest");
     click(vcx, "next-question");
@@ -723,11 +814,34 @@ fn a_question_cancelled_while_typing_its_answer_leaves_the_keys_working(cx: &mut
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
 
-    // The first question's text box has the focus when the agent cancels it.
+    // The first question's text box has the focus when the agent cancels it: it stays there with
+    // what was written, and the keys answer nothing else.
     vcx.simulate_input("half");
-    run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
+    let cancelled = Answer::Cancelled {
+        text: Some("half".into()),
+    };
+    let outcome = run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
+    let expected = Outcome::Answer {
+        question: 1,
+        answer: cancelled.clone(),
+    };
+    assert_eq!(outcome, expected);
+    assert!(vcx.debug_bounds("close-withdrawn").is_some());
+    vcx.simulate_input(" a word");
+    let enter = format!("{}-enter", detente_gui::SECONDARY);
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-2 {enter}"));
+    let (shown, text) = vcx.update(|_, cx| {
+        let open = w.workspace.read(cx).open_question().unwrap();
+        (open.id, open.text.as_ref().unwrap().read(cx).value())
+    });
+    assert_eq!((shown, text.as_ref()), (1, "half a word"));
+    assert_eq!(answer(vcx, 1), Ok(cancelled));
+    assert_eq!(answer(vcx, 2), Ok(Answer::Pending));
+
+    // Left, the next question has the keys.
+    click(vcx, "close-withdrawn");
     vcx.simulate_keystrokes(&format!("{CHOOSE}-2"));
-    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    vcx.simulate_keystrokes(&enter);
     assert_eq!(
         answer(vcx, 2),
         Ok(Answer::Answered {
@@ -736,6 +850,121 @@ fn a_question_cancelled_while_typing_its_answer_leaves_the_keys_working(cx: &mut
             text: None,
         })
     );
+}
+
+#[gpui::test]
+fn a_withdrawn_question_stays_while_the_user_is_at_its_box(cx: &mut TestAppContext) {
+    use gpui::Focusable as _;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let ask = || ask(vec![choice("a", None)], false, true);
+    let shown =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).open_question().map(|q| q.id));
+    let focus = |vcx: &mut VisualTestContext, question: Option<usize>| {
+        vcx.update(|window, cx| {
+            let at = match question {
+                Some(i) => (ws.read(cx).questions[i].text.as_ref().unwrap()).focus_handle(cx),
+                None => ws.read(cx).active_view().unwrap().focus_handle(cx),
+            };
+            window.focus(&at, cx);
+        });
+        vcx.run_until_parked();
+    };
+
+    // With its box empty, until the focus leaves that.
+    run(vcx, ask()).unwrap();
+    run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
+    assert_eq!(answer(vcx, 1), Ok(Answer::Cancelled { text: None }));
+    assert_eq!(shown(vcx), Some(1));
+    focus(vcx, None);
+    assert_eq!(shown(vcx), None);
+
+    // With something written, also once the focus left it. Another one takes its place.
+    run(vcx, ask()).unwrap();
+    vcx.simulate_input("half");
+    focus(vcx, None);
+    run(vcx, Command::CancelQuestion { question: 2 }).unwrap();
+    assert_eq!(shown(vcx), Some(2));
+    run(vcx, ask()).unwrap();
+    assert_eq!(shown(vcx), Some(3));
+
+    // Not when the user is at it.
+    focus(vcx, Some(2));
+    vcx.simulate_input("so");
+    run(vcx, Command::CancelQuestion { question: 3 }).unwrap();
+    run(vcx, ask()).unwrap();
+    assert_eq!(shown(vcx), Some(3));
+    vcx.dispatch_action(detente_gui::DismissQuestion);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), Some(4));
+    vcx.simulate_input("mine");
+    let texts = vcx.update(|_, cx| {
+        let text = |i: usize| {
+            let ws = ws.read(cx);
+            let text = ws.questions[i].text.as_ref().unwrap();
+            text.read(cx).value().to_string()
+        };
+        [text(1), text(2), text(3)]
+    });
+    assert_eq!(texts, ["half", "so", "mine"]);
+    let code = vcx.update(|_, cx| {
+        let view = ws.read(cx).active_view().unwrap().code().unwrap().read(cx);
+        view.editor.read(cx).value().to_string()
+    });
+    assert_eq!(code, "one\ntwo\nthree\n");
+}
+
+#[gpui::test]
+fn the_next_question_has_the_keys_once_one_is_answered(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ask = || ask(vec![choice("a", None)], false, true);
+    let enter = format!("{}-enter", detente_gui::SECONDARY);
+
+    // The file under the panel has the focus between the two, but nothing was typed there.
+    run(vcx, ask()).unwrap();
+    vcx.simulate_input("first");
+    vcx.simulate_keystrokes(&enter);
+    run(vcx, ask()).unwrap();
+    vcx.simulate_input("second");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-1 {enter}"));
+    run(vcx, ask()).unwrap();
+    vcx.simulate_input("third");
+    vcx.simulate_keystrokes(&enter);
+    let texts = [1, 2, 3].map(|question| match answer(vcx, question) {
+        Ok(Answer::Answered { text, .. }) => text.unwrap(),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(texts, ["first", "second", "third"]);
+    let code = vcx.update(|_, cx| {
+        let view = w.workspace.read(cx).active_view().unwrap();
+        let code = view.code().unwrap().read(cx);
+        code.editor.read(cx).value().to_string()
+    });
+    assert_eq!(code, "one\ntwo\nthree\n");
 }
 
 #[gpui::test]

@@ -29,6 +29,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     view: seen.len() as u64,
                     highlight: lines.map(|_| 1),
                     held: false,
+                    edits: Default::default(),
                 }),
                 Cmd::Follow { link, .. } if link.ends_with("/8") => {
                     Err("o/n is in no folder opened here".into())
@@ -41,6 +42,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     view: seen.len() as u64,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 }),
                 _ => Err("unsupported".into()),
             }
@@ -242,6 +244,7 @@ fn diffs_revisions_or_the_work_tree() {
         base: base.map(Into::into),
         rev: rev.map(Into::into),
         pane: None,
+        lines: None,
     };
     assert_eq!(
         sent,
@@ -314,7 +317,8 @@ fn review_refuses_what_is_not_a_pull_request_of_a_github_repository() {
             .assert()
             .code(2)
     };
-    review("nope").stderr("error: nope: not a pull request (N, #N, OWNER/NAME#N, or a URL)\n");
+    let forms = "N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL";
+    review("nope").stderr(format!("error: nope: not a pull request ({forms})\n"));
     let out = review("12").get_output().stderr.clone();
     let out = String::from_utf8(out).unwrap();
     assert!(

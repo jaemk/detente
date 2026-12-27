@@ -14,7 +14,7 @@ A command that shows something starts the app when it is not running. `detente h
 
 ## `detente [PATH]`
 
-Opens the app on the repository containing PATH (the current directory by default): its merge conflicts if it has any, else the tabs it had when it was open last, else its uncommitted changes, else its README. With a GitHub remote it lists its pull requests too. Outside a repository it shows a welcome page.
+Opens the app on the repository containing PATH (the current directory by default): its merge conflicts if it has any, else the tabs it had when it was open last, else its uncommitted changes, else its README or first file. With a GitHub remote it lists its pull requests too. Outside a repository it shows a welcome page.
 
 PATH may be a file, which is shown unless the repository has conflicts, or a [link](views.md#links): GitHub's or `detente://`. A directory named like a command is given as `./issues`. With nothing at PATH it exits 2 and opens no window.
 
@@ -67,7 +67,7 @@ Clones a GitHub repository (`OWNER/NAME` or a URL) to `~/src/OWNER/NAME` and pri
 detente issues [--closed | --all] [QUERY...]
 ```
 
-Lists the current repository's open issues (closed ones with `--closed`, both with `--all`), most recently updated first, e.g. `detente issues label:bug crash`. QUERY is GitHub's search syntax. Needs a [GitHub token](github-token.md).
+Lists up to 100 of the current repository's open issues (closed ones with `--closed`, both with `--all`), most recently updated first, e.g. `detente issues label:bug crash`. QUERY is GitHub's search syntax. Needs a [GitHub token](github-token.md).
 
 ## conflicts and resolve
 
@@ -80,7 +80,7 @@ detente resolve [--dry-run] [--force] [--keep ours|theirs] [FILE...]
 
 `resolve` applies the [magic wand](conflicts.md#the-magic-wand) to the repository's unmerged files, or the given ones, and stages those that have no conflict left. `--dry-run` writes nothing, and `--force` also rebuilds files edited by hand since the merge. Exits 0 when everything resolved, 1 when conflicts remain, 2 on errors.
 
-With `--keep ours|theirs`, takes files that are not text merges (deleted on one side, binary, a symbolic link, or a submodule) and keeps that side of each, deleting the file when that side did.
+With `--keep ours|theirs` and the files named, takes those that are not text merges (deleted on one side, binary, a symbolic link, or a submodule) and keeps that side of each, deleting the file when that side did.
 
 ## auth
 

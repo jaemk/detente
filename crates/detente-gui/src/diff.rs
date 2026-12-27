@@ -12,11 +12,12 @@ use std::sync::Arc;
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::declarations::InDiff;
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
-use detente_core::git::{NOT_TEXT, Repo};
+use detente_core::git::{NOT_TEXT, REVIEWED_REF, Repo};
 use detente_core::github::{
     self, Client, PullRequest, PullState, Repository, ReviewEvent, ReviewThread, Side, Viewed,
 };
 use detente_core::line_shift::{Trail, Version};
+use detente_core::pulse::Pulse;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -34,6 +35,7 @@ use gpui::{
 use crate::activity::{Did, UserDid};
 use crate::chrome::PathText;
 use crate::code::occurrences;
+use crate::looks::{self, Settled};
 use crate::lsp::Ask;
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
@@ -58,6 +60,7 @@ mod flow;
 mod glance;
 mod images;
 mod local_viewed;
+mod motions;
 mod moved;
 mod opening;
 mod outbox;
@@ -82,8 +85,7 @@ pub use conversation::ThreadsOf;
 pub(crate) use conversation::{GoTo, check_icon, check_rank, counted, fold_heading, state_color};
 pub use declarations::{GoToChanged, ListChanged};
 pub use edit::SetPullBase;
-pub use find::{FIND_CONTEXT, FindState, find_in};
-pub(crate) use find::{find_bar, found_fill};
+pub use find::FindState;
 pub use flow::Finish;
 pub use glance::OpenPeeked;
 pub use images::{ImageCompare, ImageMode, ImageSide, Images};
@@ -93,7 +95,6 @@ pub use pull::PullViewState;
 pub use range::SinceShown;
 pub use review::new_thread;
 pub use stack::{ListStack, OpenStacked, ShowStacked};
-pub(crate) use staging::committing;
 pub use staging::{Discard, StagingState};
 pub use tree::ListRow;
 
@@ -120,7 +121,7 @@ const UNDER_HEADER: usize = 3;
 /// Lines of a changed file's new version highlighted in the diff (AGENT-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,
@@ -348,6 +349,15 @@ fn opens_split(cx: &App) -> bool {
 /// How often a work tree diff reads its language server's diagnostics (NAVIGA-10).
 const LSP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// What a check of the work tree is for: the shown file, what is compared with, and what of the
+/// index is asked for ([`DiffView::staging_turn`]).
+#[derive(PartialEq)]
+struct CheckedFor {
+    shown: PathBuf,
+    base: String,
+    staging: (u64, bool),
+}
+
 /// How often a work tree diff checks whether the work tree changed under it.
 const WORK_TREE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -537,6 +547,13 @@ pub struct DiffView {
     shown_stamp: Stamp,
     /// Whether a check of the work tree is out.
     checking: bool,
+    /// The last check that left nothing to do, by what it was for.
+    settled: Option<Settled<CheckedFor>>,
+    /// How long the last check took.
+    check_took: std::time::Duration,
+    /// How many checks read the work tree in full, for tests.
+    #[doc(hidden)]
+    pub full_checks: usize,
     /// Why the last check of the work tree failed, so it is said once.
     unfollowed: Option<String>,
     /// The file shown when nothing was changed any more: shown again once it is.
@@ -563,6 +580,8 @@ pub struct DiffView {
     columns: Option<(usize, usize)>,
     /// The byte of the cursor row's line the caret is at, once a click or a key placed it.
     caret: Option<usize>,
+    /// What was typed of a vim command.
+    typed: motions::Typed,
     /// Where the mouse button went down, while it is down.
     press: Option<Press>,
     /// Whether the mouse moved to other text since its button went down.
@@ -1065,6 +1084,9 @@ impl DiffView {
             reloading: None,
             shown_stamp: None,
             checking: false,
+            settled: None,
+            check_took: std::time::Duration::ZERO,
+            full_checks: 0,
             unfollowed: None,
             emptied: None,
             error: None,
@@ -1088,6 +1110,7 @@ impl DiffView {
             anchor: None,
             columns: None,
             caret: None,
+            typed: Default::default(),
             press: None,
             dragged: false,
             marks: Vec::new(),
@@ -1140,6 +1163,7 @@ impl DiffView {
         view.find_moves(cx);
         view.find_owners(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
+        Self::watch_count(cx).detach();
         cx.on_release(|this: &mut Self, cx| {
             this.release_images(|_| false, cx);
             this.stop_pull_server(cx);
@@ -1250,16 +1274,19 @@ impl DiffView {
             view.polls_server = true;
             view.poll_server(cx);
             cx.spawn_in(window, async move |this, cx| {
+                let mut wait = WORK_TREE_POLL;
                 loop {
-                    cx.background_executor().timer(WORK_TREE_POLL).await;
-                    let alive = this.update_in(cx, |this, window, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let next = this.update_in(cx, |this, window, cx| {
                         if this.in_front.get() {
-                            this.check_work_tree(window, cx);
+                            this.follow_work_tree(window, cx);
                         }
+                        looks::rest(this.check_took, WORK_TREE_POLL)
                     });
-                    if alive.is_err() {
+                    let Ok(next) = next else {
                         break;
-                    }
+                    };
+                    wait = next;
                 }
             })
             .detach();
@@ -1662,11 +1689,40 @@ impl DiffView {
     /// shown file's size or time. One that did is listed again and the shown file diffed again,
     /// keeping its place. Read off the UI thread.
     pub fn check_work_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_unless(None, window, cx);
+    }
+
+    /// As [`Self::check_work_tree`], unless the work tree is as the last check left it.
+    fn follow_work_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let settled = self.settled.as_ref();
+        let pulse = settled.and_then(|settled| settled.pulse_for(&self.checked_for(), now));
+        self.check_unless(pulse, window, cx);
+    }
+
+    /// What a check now is for.
+    fn checked_for(&self) -> CheckedFor {
+        CheckedFor {
+            shown: self.path().to_path_buf(),
+            base: self.base.clone(),
+            staging: self.staging_turn(),
+        }
+    }
+
+    /// [`Self::check_work_tree`], unless the work tree's pulse is `settled`.
+    fn check_unless(
+        &mut self,
+        settled: Option<Pulse>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Not while a file is being computed to show.
         if self.rev.is_some() || self.checking || self.loading.is_some() {
             return;
         }
         self.checking = true;
+        let began = cx.background_executor().now();
+        let checked_for = self.checked_for();
         let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
         let follows = self.since_reviewed;
         let shown = self.path().to_path_buf();
@@ -1674,6 +1730,13 @@ impl DiffView {
         let others = self.other_stamps();
         let staging = self.staging_wanted();
         let read = cx.background_spawn(async move {
+            // Before the rest: what changes while that is read differs from it.
+            let mut revs = vec![base.as_str()];
+            revs.extend(follows.then_some(REVIEWED_REF));
+            let pulse = repo.pulse(&revs).ok();
+            if settled.is_some() && pulse == settled {
+                return None;
+            }
             let staged = staging.map(|wanted| staging::read(&repo, &wanted));
             // Marked reviewed again, here or by an agent: the diff starts over from there.
             let again = (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
@@ -1685,21 +1748,31 @@ impl DiffView {
                 .map(|(path, _)| path)
                 .collect();
             let stamp = stamp(&repo.root().join(&shown));
-            (again, files, stamp, shown, found, edited, staged)
+            Some((pulse, again, files, stamp, shown, found, edited, staged))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (again, files, stamp, shown, found, edited, staged) = read.await;
+            let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.checking = false;
+                let now = cx.background_executor().now();
+                this.check_took = now.saturating_duration_since(began);
+                let Some((pulse, again, files, stamp, shown, found, edited, staged)) = read else {
+                    return;
+                };
+                this.full_checks += 1;
+                this.settled = None;
+                let mut still = found.is_empty() && edited.is_empty();
                 this.others_edited(&edited, cx);
                 this.took_marked(found, cx);
                 if let Some(staged) = staged {
-                    this.took_staging(staged, window, cx);
+                    still &= this.took_staging(staged, window, cx);
                 }
                 if let Some(base) = again {
                     return this.start_from_review(base, files, window, cx);
                 }
-                this.took_work_tree(files, stamp, &shown, window, cx);
+                still &= this.took_work_tree(files, stamp, &shown, window, cx);
+                let pulse = pulse.filter(|_| still);
+                this.settled = pulse.map(|pulse| Settled::new(pulse, checked_for, now));
             });
         })
         .detach();
@@ -1748,6 +1821,8 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Shows the changed `files` when they or the shown file, whose stamp is `stamp`, are others
+    /// than before. Returns whether they are the same.
     fn took_work_tree(
         &mut self,
         files: Result<Vec<Changed>, String>,
@@ -1755,13 +1830,13 @@ impl DiffView {
         shown: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // Another file was chosen while the work tree was read.
         if self.loading.is_some() || self.path() != shown {
-            return;
+            return false;
         }
         let files = match files {
-            Ok(files) if self.held_open(&files) => return,
+            Ok(files) if self.held_open(&files) => return false,
             Ok(files) => files,
             Err(error) => {
                 // Said once: the diff stays as it was until something changes again.
@@ -1771,7 +1846,7 @@ impl DiffView {
                     self.unfollowed = Some(error);
                     cx.notify();
                 }
-                return;
+                return false;
             }
         };
         if let Some(gone) = self.unfollowed.take() {
@@ -1780,10 +1855,11 @@ impl DiffView {
         // With no file shown the stamp is of none.
         if files == self.files && (files.is_empty() || stamp == self.shown_stamp) {
             self.follow_owners(cx);
-            return;
+            return true;
         }
         self.status = Some("the work tree changed; reloaded".into());
         self.show_files(files, window, cx);
+        false
     }
 
     /// Shows `files`, the changed files listed again, keeping the shown one when it is still
@@ -1969,7 +2045,8 @@ impl DiffView {
             } else {
                 self.unfolded.clear();
                 self.close_draft_kept(cx);
-                self.caret = None;
+                // Rows selected were those of the text before.
+                self.clear_selection(cx);
                 self.lay_out_from_top();
                 match place.filter(|_| !self.diff.rows.is_empty()) {
                     Some(Place::Line(old, new)) => {
@@ -2287,9 +2364,11 @@ impl DiffView {
     }
 
     /// Moves the cursor to row `row` (the last when past it) and scrolls to it, clearing the
-    /// selection.
+    /// selection, or with vim's `V` extending it.
     fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.anchor = None;
+        if !self.selecting() {
+            self.anchor = None;
+        }
         self.columns = None;
         self.place_cursor(row, window, cx);
     }
@@ -2313,7 +2392,8 @@ impl DiffView {
         let to = self.step(by);
         let last = self.diff.rows.len().saturating_sub(1);
         // Past the file's end, on into the next file when they are in one scroll.
-        if self.all.is_some() && by != 0 && to.min(last) == self.cursor {
+        let stays = to.min(last) == self.cursor;
+        if self.all.is_some() && by != 0 && stays && !self.selecting() {
             return self.step_file_to(by.signum(), by < 0, window, cx);
         }
         self.move_to(to, window, cx);
@@ -2524,6 +2604,7 @@ impl DiffView {
 
     /// Clears the selection and the caret.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.typed.lines = false;
         self.caret = None;
         self.anchor = None;
         self.columns = None;
@@ -2564,6 +2645,8 @@ impl DiffView {
         };
         match hunks.into_iter().find(|&h| h > at) {
             Some(row) => self.jump_to(self.change_from(row), window, cx),
+            // The rows selected are of one file.
+            None if self.selecting() => {}
             None => self.step_file(1, window, cx),
         }
     }
@@ -2578,6 +2661,7 @@ impl DiffView {
         };
         match hunks.into_iter().rfind(|&h| h < at) {
             Some(row) => self.jump_to(self.change_from(row), window, cx),
+            None if self.selecting() => {}
             None => self.step_file_to(-1, true, window, cx),
         }
     }
@@ -3049,6 +3133,24 @@ impl DiffView {
             }
             None => return false,
         };
+        cx.emit(OpenFile { rev, path, line });
+        true
+    }
+
+    /// Asks for the shown file as the diff's new side has it, to search from: at the cursor's
+    /// line, or at a removed one's the next that is there. False when that side has no line of it.
+    pub fn open_to_search(&mut self, cx: &mut Context<Self>) -> bool {
+        let new = |row: &Row| match row {
+            Row::Same { new, .. } | Row::Added { new } => Some(*new),
+            Row::Removed { .. } => None,
+        };
+        let at = self.cursor.min(self.diff.rows.len());
+        let (before, after) = self.diff.rows.split_at(at);
+        let line = (after.iter().find_map(new)).or_else(|| before.iter().rev().find_map(new));
+        let (Some(file), Some(line)) = (self.files.get(self.selected), line) else {
+            return false;
+        };
+        let (rev, path) = (self.rev.clone(), file.path.clone());
         cx.emit(OpenFile { rev, path, line });
         true
     }
@@ -3527,7 +3629,7 @@ impl DiffView {
                 gpui::transparent_black()
             })
             .when(self.is_read(row), |d| d.opacity(READ))
-            .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+            .when_some(color, |d, c| d.bg(crate::chrome::tint(c, 0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
             .children(fill)
             .child(self.number(row, old, cx))
@@ -3616,7 +3718,7 @@ impl DiffView {
                     gpui::transparent_black()
                 })
                 .when(self.is_read(row), |d| d.opacity(READ))
-                .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+                .when_some(color, |d, c| d.bg(crate::chrome::tint(c, 0.15)))
                 .when(selected, |d| d.bg(selection.opacity(0.5)))
                 .children(fill)
                 // An unchanged row is on both sides: its button stays on the new one.
@@ -3678,6 +3780,7 @@ impl DiffView {
             // The click ends a drag that selected text.
             return;
         }
+        self.typed.lines = false;
         if event.modifiers().shift {
             self.extend_to(row, window, cx)
         } else {
@@ -3877,7 +3980,7 @@ impl DiffView {
     fn mark_fill(&self, row: usize, cx: &gpui::App) -> Option<gpui::Div> {
         let (m, _) = self.row_mark(row)?;
         let color = crate::code::style_color(m.style, cx.theme());
-        let fill = color.opacity(0.18 * crate::code::fill_share(m.style));
+        let fill = crate::chrome::tint(color, 0.18 * crate::code::fill_share(m.style));
         Some(
             div()
                 .debug_selector(move || format!("mark-fill-{row}"))
@@ -3935,7 +4038,8 @@ impl DiffView {
             .cursor_pointer()
             .text_color(theme.muted_foreground)
             .when(touched, |d| {
-                d.bg(theme.info.opacity(0.25)).text_color(theme.foreground)
+                d.bg(crate::chrome::tint(theme.info, 0.25))
+                    .text_color(theme.foreground)
             })
             .when(line.is_some() && self.row_staged(row), |d| {
                 let tick = Icon::from(IconName::Check).xsmall();
@@ -4000,7 +4104,8 @@ impl DiffView {
                 cx.stop_propagation();
                 this.comment_on(row, window, cx);
             }));
-        let fill = (marked.is_none() && self.touched(row)).then(|| theme.info.opacity(0.25));
+        let fill =
+            (marked.is_none() && self.touched(row)).then(|| crate::chrome::tint(theme.info, 0.25));
         Self::badge_cell(marked, cx)
             .relative()
             .when_some(fill, |d, fill| d.bg(fill))
@@ -4041,7 +4146,7 @@ impl DiffView {
                 .filter(|(r, _)| !r.is_empty());
             // The words that differ from the line's other version are filled more.
             let fill = gpui::HighlightStyle {
-                background_color: color.map(|c| c.opacity(0.35)),
+                background_color: color.map(|c| crate::chrome::tint(c, 0.35)),
                 ..Default::default()
             };
             let words = self.words_of(row).iter();
@@ -4058,7 +4163,10 @@ impl DiffView {
         .map(|(range, style)| {
             let color = crate::code::style_color(style, theme);
             let fill = gpui::HighlightStyle {
-                background_color: Some(color.opacity(0.35 * crate::code::fill_share(style))),
+                background_color: Some(crate::chrome::tint(
+                    color,
+                    0.35 * crate::code::fill_share(style),
+                )),
                 ..Default::default()
             };
             // `marked_columns` gives them as shown already.
@@ -4132,13 +4240,18 @@ impl DiffView {
             true => styles,
             false => gpui::combine_highlights(styles, problems).collect(),
         };
+        let hidden = (detente_core::invisible::in_line(line).into_iter())
+            .map(|r| self.shown_offset(line, r.start)..self.shown_offset(line, r.end))
+            .map(|r| (r, crate::chrome::tint(theme.warning, 0.5)))
+            .collect();
+        let styles = crate::chrome::fill_over(styles, hidden);
         // Matches of the find bar's text are filled as the code view's search fills them: the
         // one gone to in the selection color, which marks the place in place of the caret.
         let found = self.found_in_row(row);
         let caret = caret.filter(|_| !found.iter().any(|(_, current)| *current));
         let found: Vec<_> = (found.into_iter())
             .filter(|(range, _)| range.end <= text.len())
-            .map(|(range, current)| (range, find::found_fill(current, theme)))
+            .map(|(range, current)| (range, crate::find_bar::found_fill(current, theme)))
             .collect();
         // A place among the words that differ still shows as one of them.
         let filled = |range: Range<usize>| {
@@ -4531,6 +4644,9 @@ impl Render for DiffView {
         };
         let at = self.position().map(|(place, what)| {
             h_flex()
+                .debug_selector(|| "diff-position".into())
+                .flex_none()
+                .whitespace_nowrap()
                 .gap_2()
                 .child(div().text_color(color).child(place))
                 .children(what.map(|what| div().text_color(muted).child(format!("({what})"))))
@@ -4546,6 +4662,8 @@ impl Render for DiffView {
         let room = self.room;
         let place = (count > 1).then(|| {
             h_flex()
+                .flex_none()
+                .whitespace_nowrap()
                 .gap_1()
                 .child(
                     Button::new("previous-file")
@@ -4925,15 +5043,14 @@ impl Render for DiffView {
                             .overflow_hidden()
                             .gap_3()
                             .children(comment)
-                            .children(
-                                self.status
-                                    .clone()
-                                    .map(|s| div().text_color(muted).child(s)),
-                            )
+                            .children(self.status.clone().map(|said| {
+                                crate::chrome::status_text(said)
+                                    .debug_selector(|| "diff-status".into())
+                                    .text_color(muted)
+                            }))
                             .children(self.searching.as_ref().map(|name| {
-                                div()
+                                crate::chrome::status_text(format!("searching for {name}..."))
                                     .text_color(searching)
-                                    .child(format!("searching for {name}..."))
                             }))
                             .children(self.problem().map(|p| {
                                 let source = p
@@ -5002,34 +5119,53 @@ impl Render for DiffView {
             .children(header)
             .child(h_flex().flex_1().min_h_0().w_full().child(diff))
             .children(said)
-            .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
-            .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
+            .map(|d| Self::with_motions(d, cx))
+            .on_action(cx.listener(|this, _: &LineDown, window, cx| {
+                let by = this.times() as isize;
+                this.move_by(by, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &LineUp, window, cx| {
+                let by = this.times() as isize;
+                this.move_by(-by, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &PageDown, window, cx| {
                     this.move_by(PAGE as isize, window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::vim::FileStart, window, cx| {
-                this.move_to(0, window, cx)
+                this.go_to_end(false, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::vim::FileEnd, window, cx| {
-                this.move_to(usize::MAX, window, cx)
+                this.go_to_end(true, window, cx)
             }))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| {
                 this.move_by(-(PAGE as isize), window, cx)
             }))
-            .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
+            .on_action(cx.listener(|this, _: &NextChange, window, cx| {
+                for _ in 0..this.times() {
+                    this.next_change(window, cx);
+                    // Its changes are not known yet, to count on through them.
+                    if this.loading.is_some_and(|file| file != this.selected) {
+                        break;
+                    }
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::NextProblem, window, cx| {
                 this.step_problem(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::PreviousProblem, window, cx| {
                 this.step_problem(false, window, cx);
             }))
-            .on_action(
-                cx.listener(|this, _: &PreviousChange, window, cx| {
-                    this.previous_change(window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &PreviousChange, window, cx| {
+                for _ in 0..this.times() {
+                    this.previous_change(window, cx);
+                    // Its changes are not known yet, to count on through them.
+                    if this.loading.is_some_and(|file| file != this.selected) {
+                        break;
+                    }
+                }
+            }))
             // Off in the menu where there is no commit to go to.
             .when(self.pull.is_some() || self.own_commit().is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::NextCommit, window, cx| {
@@ -5267,10 +5403,14 @@ impl Render for DiffView {
                     this.toggle_whitespace(window, cx)
                 }),
             )
-            .on_action(
-                cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.extend_by(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendDown, window, cx| {
+                let by = this.times() as isize;
+                this.extend_by(by, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| {
+                let by = this.times() as isize;
+                this.extend_by(-by, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NewComment, window, cx| {
                 let result = this.open_draft(window, cx);
                 this.report(result, cx);
@@ -5294,7 +5434,11 @@ impl Render for DiffView {
                     true if this.find.open => this.close_find(window, cx),
                     true if this.pr.actions_open => this.show_actions(false, cx),
                     true if this.pr.finishing => this.open_finish(false, window, cx),
-                    _ => this.clear_selection(cx),
+                    true => {
+                        this.clear_selection(cx);
+                        cx.propagate();
+                    }
+                    false => this.clear_selection(cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))

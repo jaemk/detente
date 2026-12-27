@@ -370,7 +370,7 @@ mod tests {
         repo.rename_branch("them/fix", "them/other").unwrap();
         assert_eq!(head(&repo), (upstream(), 1, 0));
         git(&work, &["switch", "-q", "main"]);
-        repo.delete_branch("them/other", true).unwrap();
+        repo.delete_branch("them/other", 1).unwrap();
         assert_eq!(git(&work, &["for-each-ref", SEEN]), "");
     }
 

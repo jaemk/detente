@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::branches::Pick;
 use crate::files::{Change, DraggedFile};
+use crate::looks::{self, Settled};
 use crate::workspace::{View, Workspace};
 
 /// The most files tried to find one to start a search from.
@@ -115,11 +116,17 @@ pub struct FileTree {
     listings: u64,
     /// The row to put the cursor on once the files are listed again.
     reveal: Option<PathBuf>,
-    /// When the marks were last read, and whether a read is running.
+    /// When the marks were last read, how long that took, and whether a read is running.
     marks_read: Option<std::time::Instant>,
+    marks_took: std::time::Duration,
     reading_marks: bool,
     /// Whether the marks changed since that read began.
     marks_again: bool,
+    /// The work tree the marks were read of, by its root.
+    marks_of: Option<Settled<PathBuf>>,
+    /// How many times the marks were read again, for tests.
+    #[doc(hidden)]
+    pub marks_reads: usize,
     /// Reads the marks once they may be read again, after a drawing that came too soon for it.
     marks_due: Option<gpui::Task<()>>,
     /// Whether Refresh asked for the files again; the open directories are kept.
@@ -269,8 +276,11 @@ impl Default for FileTree {
             listings: 0,
             reveal: None,
             marks_read: None,
+            marks_took: std::time::Duration::ZERO,
             reading_marks: false,
             marks_again: false,
+            marks_of: None,
+            marks_reads: 0,
             marks_due: None,
             stale: false,
             focus: None,
@@ -342,6 +352,11 @@ enum Opened {
     File(Option<String>),
     /// What the diff of a deleted one reads.
     Deleted(Box<crate::diff::Read>),
+}
+
+/// Whether the file at `path` is read in no time, so without leaving the UI thread.
+fn small(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() <= 1024 * 1024)
 }
 
 impl Workspace {
@@ -488,17 +503,19 @@ impl Workspace {
                 if this.active_tab() != asked {
                     return;
                 }
+                let first_new = this.next_view();
                 let opened = read.and_then(|(repo, rev, path, text)| {
                     let location = Location {
                         path,
                         line: 0,
                         column: 0,
                     };
-                    let id = this.show_text(repo, rev, location, Some(text), None, window, cx)?;
-                    this.code_view(id)
+                    this.show_text(repo, rev, location, Some(text), None, window, cx)
                 });
                 match opened {
-                    Ok(view) => view.update(cx, |view, cx| view.search_start(&search, window, cx)),
+                    Ok(id) => {
+                        this.search_from(id, asked, id >= first_new, search, window, cx);
+                    }
                     Err(error) => this.tell(error, cx),
                 }
             });
@@ -572,6 +589,30 @@ impl Workspace {
                 self.tree.scroll.scroll_to_item(at, ScrollStrategy::Center);
             }
         }
+    }
+
+    /// Lists the files of the repository the agent's session works in, `dir` or one above it,
+    /// until the window shows something of one.
+    pub(crate) fn list_session_files(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        if self.tree.shown.is_some() || self.tabs().next().is_some() {
+            return;
+        }
+        let listed = cx.background_spawn(async move {
+            let root = Repo::discover(&dir).ok()?.root().to_path_buf();
+            let listed = list(&root, None);
+            Some((root, listed))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((root, listed)) = listed.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.tree.shown.is_none() && this.tree_subject(cx).is_none() {
+                    this.show_listed((root, None), listed, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Shows what was listed for `key` (repository root and revision).
@@ -710,6 +751,7 @@ impl Workspace {
     /// Reads the marks and what is checked out again, however lately they were.
     pub(crate) fn read_marks_now(&mut self, cx: &mut Context<Self>) {
         self.tree.marks_read = None;
+        self.tree.marks_of = None;
         self.tree.marks_again = self.tree.reading_marks;
         self.refresh_marks(cx);
         for tab in self.panes().iter().flat_map(|pane| &pane.tabs) {
@@ -721,8 +763,9 @@ impl Workspace {
     }
 
     /// Reads the work tree's marks again off the UI thread once they are older than
-    /// [`MARKS_EVERY`], so they follow saves and staging as the window is used. While they are
-    /// not, what the window is drawn for may have changed them: they are read when they are.
+    /// [`MARKS_EVERY`] and the work tree is another, so they follow saves and staging as the window
+    /// is used. While they are not, what the window is drawn for may have changed them: they are
+    /// read when they are.
     fn refresh_marks(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let Some((root, None)) = self.tree.shown.clone() else {
@@ -731,12 +774,13 @@ impl Workspace {
         if self.tree.reading_marks {
             return;
         }
+        let every = looks::rest(self.tree.marks_took, MARKS_EVERY);
         let read = self.tree.marks_read;
-        let since = read.map_or(MARKS_EVERY, |read| now.saturating_duration_since(read));
-        if since < MARKS_EVERY {
+        let since = read.map_or(every, |read| now.saturating_duration_since(read));
+        if since < every {
             if self.tree.marks_due.is_none() {
                 self.tree.marks_due = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(MARKS_EVERY - since).await;
+                    cx.background_executor().timer(every - since).await;
                     let _ = this.update(cx, |this, cx| {
                         this.tree.marks_due = None;
                         this.refresh_marks(cx);
@@ -747,13 +791,34 @@ impl Workspace {
         }
         self.tree.reading_marks = true;
         let read_root = root.clone();
-        let read = cx.background_spawn(async move { read_status(&Repo::discover(&read_root)?) });
+        let settled = self.tree.marks_of.as_ref();
+        let settled = settled.and_then(|settled| settled.pulse_for(&root, now));
+        let read = cx.background_spawn(async move {
+            // Before the marks: what changes while they are read differs from it.
+            let pulse = Repo::at(read_root.clone()).pulse(&[]).ok();
+            let same = settled.is_some() && pulse == settled;
+            (!same).then(|| {
+                (
+                    pulse,
+                    Repo::discover(&read_root).and_then(|at| read_status(&at)),
+                )
+            })
+        });
         cx.spawn(async move |this, cx| {
-            let (marks, checkout) = match read.await {
-                Ok((marks, checkout)) => (Ok(marks), Some(checkout)),
-                Err(error) => (Err(error), None),
-            };
+            let read = read.await;
             let _ = this.update(cx, |this, cx| {
+                let done = cx.background_executor().now();
+                this.tree.marks_took = done.saturating_duration_since(now);
+                let Some((pulse, read)) = read else {
+                    return this.keep_marks(cx);
+                };
+                this.tree.marks_reads += 1;
+                let (marks, checkout) = match read {
+                    Ok((marks, checkout)) => (Ok(marks), Some(checkout)),
+                    Err(error) => (Err(error), None),
+                };
+                let pulse = pulse.filter(|_| marks.is_ok());
+                this.tree.marks_of = pulse.map(|pulse| Settled::new(pulse, root.clone(), done));
                 // As the marks: only for the work tree still listed.
                 if let Some(checkout) = checkout
                     && this.tree.shown.as_ref() == Some(&(root.clone(), None))
@@ -769,6 +834,15 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Keeps the marks, of a work tree that is as it was when they were read.
+    fn keep_marks(&mut self, cx: &mut Context<Self>) {
+        self.tree.reading_marks = false;
+        if std::mem::take(&mut self.tree.marks_again) {
+            return self.refresh_marks(cx);
+        }
+        self.tree.marks_read = Some(cx.background_executor().now());
     }
 
     /// Takes the marks read for the work tree at `root` by [`Self::refresh_marks`]. They are
@@ -788,6 +862,8 @@ impl Workspace {
             return;
         }
         if again {
+            // Not taken: the next read is not to be skipped for them.
+            self.tree.marks_of = None;
             return self.refresh_marks(cx);
         }
         self.tree.marks_read = Some(cx.background_executor().now());
@@ -938,15 +1014,16 @@ impl Workspace {
     /// Shows the file `path` of the tree, from the repository root, in the focused pane. A
     /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tree_file(path, None, None, window, cx);
+        self.open_tree_file(path, None, None, None, window, cx);
     }
 
     /// [`Self::open_from_tree`], in a new pane `beside` the focused one when that says on which
-    /// side, at line and column `at`. Git reads it off the UI thread; something asked for
-    /// meanwhile replaces it.
+    /// side, at line and column `at`, or the file of the repository and revision it is said to be
+    /// `of`. Git reads it off the UI thread; something asked for meanwhile replaces it.
     pub(crate) fn open_tree_file(
         &mut self,
         path: PathBuf,
+        of: Option<(PathBuf, Option<String>)>,
         beside: Option<Direction>,
         at: Option<(usize, usize)>,
         window: &mut Window,
@@ -954,16 +1031,27 @@ impl Workspace {
     ) {
         // The rows are of the repository and revision listed, which another view shown may not
         // be until its list arrives.
-        let listed = self.tree.shown.clone();
-        let Some((root, rev)) =
-            listed.or_else(|| self.tree_subject(cx).map(|(root, rev, _)| (root, rev)))
-        else {
+        let listed = (self.tree.shown.clone())
+            .or_else(|| self.tree_subject(cx).map(|(root, rev, _)| (root, rev)));
+        let of_tree = of.is_none() || of == listed;
+        let typed = of.is_some();
+        let Some((root, rev)) = of.or(listed) else {
             self.tell("no repository is shown", cx);
             return;
         };
-        self.tree.cursor = Some(path.clone());
-        let deleted = rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
+        if of_tree {
+            self.tree.cursor = Some(path.clone());
+        }
+        let deleted = !typed && rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
         let asked = self.next_show();
+        // A file of the work tree is there before the next key, which is typed for it: a large one
+        // too when its name was typed.
+        if !deleted && rev.is_none() && (typed || small(&root.join(&path))) {
+            let repo = Repo::at(root);
+            let read = Opened::File(repo.read(None, &path).ok());
+            let read = Ok((repo, None, read));
+            return self.show_tree_file(path, read, beside, at, window, cx);
+        }
         let file = path.clone();
         let reading = cx.background_spawn(async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
@@ -982,57 +1070,63 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.shows_asked != asked {
-                    return;
-                }
-                let opened = read.and_then(|(repo, rev, read)| {
-                    let open = |this: &mut Self, pane, cx: &mut Context<Self>| match read {
-                        Opened::Deleted(read) => this
-                            .open_diff_read(
-                                repo,
-                                Some(path),
-                                "HEAD".into(),
-                                None,
-                                Some(*read),
-                                pane,
-                                window,
-                                cx,
-                            )
-                            .map(|_| ()),
-                        Opened::File(text) => match at {
-                            Some((line, column)) => {
-                                let at = Location { path, line, column };
-                                this.show_text(repo, rev, at, text, pane, window, cx)
-                                    .map(|_| ())
-                            }
-                            // One that is open stays where it was left.
-                            None if pane.is_none()
-                                && this.show_open_file(
-                                    &repo,
-                                    rev.as_deref(),
-                                    &path,
-                                    window,
-                                    cx,
-                                ) =>
-                            {
-                                Ok(())
-                            }
-                            None => this
-                                .open_text(repo, rev, path, text, None, pane, window, cx)
-                                .map(|_| ()),
-                        },
-                    };
-                    match beside {
-                        Some(side) => this.in_new_pane(side, cx, open),
-                        None => open(this, None, cx),
-                    }
-                });
-                if let Err(error) = opened {
-                    this.tell(error, cx);
+                if this.shows_asked == asked {
+                    this.show_tree_file(path, read, beside, at, window, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Shows the tree's file `path` once it is `read`, as [`Self::open_tree_file`] says.
+    fn show_tree_file(
+        &mut self,
+        path: PathBuf,
+        read: Result<(Repo, Option<String>, Opened), String>,
+        beside: Option<Direction>,
+        at: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = read.and_then(|(repo, rev, read)| {
+            let open = |this: &mut Self, pane, cx: &mut Context<Self>| match read {
+                Opened::Deleted(read) => this
+                    .open_diff_read(
+                        repo,
+                        Some(path),
+                        "HEAD".into(),
+                        None,
+                        Some(*read),
+                        pane,
+                        window,
+                        cx,
+                    )
+                    .map(|_| ()),
+                Opened::File(text) => match at {
+                    Some((line, column)) => {
+                        let at = Location { path, line, column };
+                        this.show_text(repo, rev, at, text, pane, window, cx)
+                            .map(|_| ())
+                    }
+                    // One that is open stays where it was left.
+                    None if pane.is_none()
+                        && this.show_open_file(&repo, rev.as_deref(), &path, window, cx) =>
+                    {
+                        Ok(())
+                    }
+                    None => this
+                        .open_text(repo, rev, path, text, None, pane, window, cx)
+                        .map(|_| ()),
+                },
+            };
+            match beside {
+                Some(side) => self.in_new_pane(side, cx, open),
+                None => open(self, None, cx),
+            }
+        });
+        if let Err(error) = opened {
+            self.tell(error, cx);
+        }
     }
 
     /// The tree, `width` wide, or the strip it is collapsed to: always there, so the tree can be shown (before
@@ -1184,6 +1278,18 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::vim::FileEnd, _, cx| {
                 this.tree_move(isize::MAX / 2, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::PageDown, _, cx| {
+                this.tree_move(
+                    crate::chrome::half_page(&this.tree.scroll, this.tree.rows.len()),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &crate::PageUp, _, cx| {
+                this.tree_move(
+                    -crate::chrome::half_page(&this.tree.scroll, this.tree.rows.len()),
+                    cx,
+                )
             }))
             .on_action(cx.listener(|this, _: &crate::SelectNext, _, cx| this.tree_move(1, cx)))
             .on_action(cx.listener(|this, _: &crate::SelectPrevious, _, cx| this.tree_move(-1, cx)))
@@ -1513,6 +1619,7 @@ pub fn tree_menu(
             Box::new(crate::OpenFromTree {
                 down: false,
                 at: None,
+                of: None,
                 path: path.to_path_buf(),
                 beside,
             })

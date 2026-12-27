@@ -234,9 +234,13 @@ impl DiffView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let committed = self.pr.committed.get(id);
+        let thread = (self.pull.as_ref()).and_then(|pull| pull.threads.get(i));
+        let comment = thread.and_then(|thread| thread.comments.get(j));
+        let several = comment.is_some_and(|c| github::suggestions_in(&c.body) > 1);
         let (label, done) = match committed {
             Some(Some(_)) => ("Committed", true),
             Some(None) => ("Committing...", true),
+            None if several => ("Commit first suggestion", false),
             None => ("Commit suggestion", false),
         };
         let chosen = self.pr.chosen.iter().any(|chosen| chosen == id);
@@ -246,10 +250,10 @@ impl DiffView {
                 .debug_selector(move || format!("choose-suggestion-{i}-{j}"))
                 .ghost()
                 .small()
-                .label(if chosen {
-                    "Take out of batch"
-                } else {
-                    "Add to batch"
+                .label(match (chosen, several) {
+                    (true, _) => "Take out of batch",
+                    (false, true) => "Add first to batch",
+                    (false, false) => "Add to batch",
                 })
                 .tooltip("Suggestions added to the batch are committed together")
                 .on_click(cx.listener(move |this, _, _, cx| {

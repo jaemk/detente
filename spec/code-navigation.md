@@ -137,7 +137,9 @@ only. It searches the view's revision, or the work tree's tracked and untracked 
 (`Repo::grep_in`), with 500 results of each kind at most (`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
 a search another replaced is dropped. Up and down choose, enter goes there and closes the
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
-the key first shows the cursor's line in a code view of the focused pane. Elsewhere (the file
+the key first shows the cursor's line (of a removed one, the next line of the new version) in a code view of the
+focused pane, and escape goes back to the diff, closing the tab if it was opened for the search
+(`CodeView::search_from`, `Workspace::leave_search`). Elsewhere (the file
 tree, the conflict view, an empty pane) it opens a code view on the shown repository's
 `README.md`, else the tree's cursor file, else its first text file, and searches from there;
 with no repository shown it says so. `GoToSymbol` (NAVIGA-6) is reached the same way.
@@ -328,7 +330,13 @@ was read is not written over, and the window or tab stays. A work tree file chan
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
 it is reloaded with the cursor kept, as an edit that undo takes back (`CodeView::put_text`); with them
 the edits stay, and the status says so once
-(`CodeView::check_disk`). A file deleted on disk keeps its text: the status says so once, the
+(`CodeView::check_disk`). While they do, and after a refused save, a bar under the header says that
+the file changed on disk (`crates/detente-gui/src/code/on_disk.rs`), with Merge (what changed on disk is
+put into the edited text by a three-way merge whose base is the text the edits were made to, as one edit
+still to save; when both changed the same lines nothing is done, and the bar says so in place of the
+button), Compare (a diff of the text on disk and the edited one, of two trees written for it), Reload
+(drops the edits, after asking), and Keep Mine (saves over the file). Undoing the edits shows the text on
+disk. A file deleted on disk keeps its text: the status says so once, the
 header shows "deleted", the tab's label is struck through, and saving writes it again, with its
 directory (`CodeView::gone`). Its text is nowhere else, so it is kept as unsaved edits are when another
 file is shown, until it is on disk again, and closing asks. Unsaved edits survive a crash (ARCH-5). `:wa` and a run of tests leave it deleted. A file that is not shown as text (WORKSP-3) cannot be edited or

@@ -26,6 +26,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     view: 1,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 }),
                 Cmd::Highlight { .. } => Ok(Outcome::Highlighted {
                     highlight: 8,

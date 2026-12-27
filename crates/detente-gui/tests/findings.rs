@@ -90,26 +90,27 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
             findings: vec![finding(d, Severity::High, "b.rs", 1, true)],
         },
     );
-    let why = "finding 0: b.rs did not change from HEAD to the work tree: give base";
+    let why = "finding 1 (about b.rs): b.rs did not change from HEAD to the work tree: give base";
     assert!(refused.unwrap_err().starts_with(why));
-    // A base alone is of a diff, and lines are to be there.
+    // A base alone is of a diff, and lines are to be there. All are checked.
     let mut of_base = finding(d, Severity::High, "b.rs", 1, false);
     of_base.place.base = Some("HEAD".into());
-    for (finding, why) in [
-        (of_base, "b.rs did not change from HEAD to the work tree"),
-        (
-            finding(d, Severity::High, "b.rs", 3, false),
-            "line 3 is not in b.rs, which has 2 lines",
-        ),
-        (
-            finding(d, Severity::High, "a.rs", 9, true),
-            "line 9 is not in the new version of a.rs, which has 2 lines",
-        ),
-    ] {
-        let findings = vec![finding];
-        let refused = run(cx, Command::AddFindings { findings });
-        assert_eq!(refused, Err(format!("finding 0: {why}")));
-    }
+    let findings = vec![
+        of_base,
+        finding(d, Severity::High, "a.rs", 1, true),
+        finding(d, Severity::High, "b.rs", 3, false),
+        finding(d, Severity::High, "a.rs", 9, true),
+    ];
+    assert_eq!(
+        run(cx, Command::AddFindings { findings }),
+        Err(
+            "finding 1 (about b.rs): b.rs did not change from HEAD to the work tree\n\
+             finding 3 (about b.rs): line 3 is not in b.rs, which has 2 lines\n\
+             finding 4 (about a.rs): line 9 is not in the new version of a.rs, which has 2 lines\n\
+             nothing was added"
+                .into()
+        )
+    );
     assert_eq!(
         run(
             cx,
@@ -220,6 +221,8 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
             title: Some("renamed".into()),
             body: None,
             lines: None,
+            fixed: false,
+            note: None,
         },
     );
     let Ok(Outcome::Findings { findings, .. }) = updated else {
@@ -242,7 +245,9 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
                 severity: None,
                 title: None,
                 body: None,
-                lines: None
+                lines: None,
+                fixed: false,
+                note: None,
             }
         ),
         Err("no finding 9".into())
@@ -291,6 +296,8 @@ fn findings_stay_on_their_lines_as_their_file_is_edited(cx: &mut TestAppContext)
         title: None,
         body: None,
         lines: Some(Lines { start, end }),
+        fixed: false,
+        note: None,
     };
     assert_eq!(
         run(cx, update(5, 6)),
@@ -355,7 +362,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     assert_eq!(messages[0].selection, None);
     let note = &messages[0].note;
     assert!(
-        note.starts_with("Fix these findings (list_findings has them in full):\n- finding 2: "),
+        note.starts_with("Fix these findings (list_findings has them in full; mark each with update_finding once fixed):\n- finding 2: "),
         "{note}"
     );
     assert!(
@@ -403,7 +410,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     };
     let ids =
         |vcx: &mut VisualTestContext| -> Vec<u64> { listed(vcx).iter().map(|s| s.id).collect() };
-    click(vcx, "remove-dismissed-findings");
+    click(vcx, "remove-settled-findings");
     assert_eq!(ids(vcx), [1, 2, 3], "asked first");
     click(vcx, "confirm-remove-finding");
     assert_eq!(ids(vcx), [1]);
@@ -436,6 +443,105 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(triage(vcx), [Triage::Open]);
+}
+
+#[gpui::test]
+fn a_fixed_finding_stays_in_the_list(cx: &mut TestAppContext) {
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::High, "b.rs", 1, false),
+        finding(d, Severity::Low, "b.rs", 2, false),
+        finding(d, Severity::Low, "a.rs", 1, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let update = |finding, fixed, note: Option<&str>| Command::UpdateFinding {
+        finding,
+        severity: None,
+        title: None,
+        body: None,
+        lines: None,
+        fixed,
+        note: note.map(str::to_owned),
+    };
+    let state = |vcx: &mut VisualTestContext| -> Vec<(Triage, Option<String>, bool)> {
+        let listed = listed(vcx).into_iter();
+        listed.map(|s| (s.status, s.note, s.sent)).collect()
+    };
+
+    // The message has the note on the dismissed one too, once.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.select_finding(2, window, cx).unwrap();
+            let comment = ws.finding_comment.clone().unwrap();
+            comment.update(cx, |c, cx| c.set_value("on purpose", window, cx));
+            ws.triage(2, Triage::Dismissed, cx).unwrap();
+            ws.triage(3, Triage::Dismissed, cx).unwrap();
+            ws.triage(1, Triage::Accepted, cx).unwrap();
+            assert_eq!(ws.ask_to_fix(cx), Ok(1));
+            ws.triage(1, Triage::Accepted, cx).unwrap();
+            assert_eq!(ws.ask_to_fix(cx), Ok(1));
+        })
+    });
+    let messages = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    let fix = "Fix these findings (list_findings has them in full; mark each with update_finding once fixed):\n- finding 1: about b.rs (b.rs:1)";
+    let dismissed =
+        "\nThese are not issues:\n- finding 2: about b.rs (b.rs:2)\n  my note: on purpose";
+    let notes: Vec<&str> = messages.iter().map(|m| m.note.as_str()).collect();
+    assert_eq!(notes, [&format!("{fix}{dismissed}"), fix]);
+
+    let noted = run(vcx, update(1, false, Some("so")));
+    assert_eq!(noted, Err("note goes with status fixed".into()));
+    run(vcx, update(1, true, Some("in `b1`"))).unwrap();
+    let first = (Triage::Fixed, Some("in `b1`".into()), true);
+    assert_eq!(state(vcx)[0], first);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("fixed-findings").is_some());
+    assert_eq!(vcx.debug_bounds("choose-high"), None, "none of it is left");
+
+    // All leaves it, and the user can choose it again.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, None, cx)));
+    assert_eq!(state(vcx)[0], first);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(1, Triage::Accepted, cx)))
+        .unwrap();
+    assert_eq!(state(vcx)[0], (Triage::Accepted, None, false));
+
+    // The activity has what was done with them, and leads to those left.
+    run(vcx, Command::RemoveFindings { ids: vec![2, 3] }).unwrap();
+    let listed = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let entries = ws.activity.iter();
+        entries
+            .map(|e| (e.summary(), ws.activity_live(e, cx)))
+            .collect::<Vec<_>>()
+    });
+    let sent = "finding about b.rs: sent to the agent";
+    let expected = [
+        ("3 findings: added", true),
+        (sent, true),
+        (sent, true),
+        ("finding about b.rs: fixed", true),
+        ("2 findings: removed", false),
+    ];
+    assert_eq!(listed, expected.map(|(said, live)| (said.into(), live)));
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.show_side_tab(SideTab::Activity, cx);
+            ws.show_activity(0, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let (front, selected) = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        (ws.side_front(), ws.selected_finding)
+    });
+    assert_eq!((front, selected), (Some(SideTab::Findings), Some(1)));
 }
 
 #[gpui::test]
@@ -589,6 +695,53 @@ fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn keys_judge_the_step_of_the_tour_shown(cx: &mut TestAppContext) {
+    use detente_core::command::TourStatus;
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::High, "b.rs", 1, false),
+        finding(d, Severity::Medium, "b.rs", 2, false),
+        finding(d, Severity::Low, "a.rs", 1, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let triage = |vcx: &mut VisualTestContext| -> Vec<Triage> {
+        listed(vcx).iter().map(|s| s.status).collect()
+    };
+    let accept = format!("{}-alt-a", detente_gui::SECONDARY);
+    let dismiss = format!("{}-alt-d", detente_gui::SECONDARY);
+
+    // The last is selected in the list, which the tour hides.
+    vcx.simulate_keystrokes("shift-f10");
+    run(vcx, Command::TourFindings).unwrap();
+    vcx.simulate_keystrokes(&accept);
+    let first = [Triage::Accepted, Triage::Open, Triage::Open];
+    assert_eq!(triage(vcx), first);
+    vcx.simulate_keystrokes("f9");
+    vcx.simulate_keystrokes(&dismiss);
+    let second = [Triage::Accepted, Triage::Dismissed, Triage::Open];
+    assert_eq!(triage(vcx), second);
+
+    // The list back in front has them.
+    vcx.simulate_keystrokes("shift-f10");
+    let front = vcx.update(|_, cx| ws.read(cx).side_front());
+    assert_eq!(front, Some(SideTab::Findings));
+    vcx.simulate_keystrokes(&accept);
+    assert_eq!(triage(vcx)[1], Triage::Accepted);
+
+    // One past the last step ends the tour.
+    vcx.simulate_keystrokes("f9 f9");
+    let status = vcx.update(|_, cx| ws.read(cx).tours[0].status);
+    assert_eq!(status, TourStatus::Done);
+}
+
+#[gpui::test]
 fn triage_in_the_list_during_a_tour_stays(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -694,6 +847,13 @@ fn open_findings_are_toured_and_triaged_by_the_tour(cx: &mut TestAppContext) {
         ]
     );
 
+    // The agent reads which finding each reaction is about.
+    let Ok(Outcome::Tour { reactions, .. }) = run(vcx, Command::GetTour { tour: 1 }) else {
+        panic!("no tour");
+    };
+    let of: Vec<_> = reactions.iter().map(|r| (r.finding, r.seen)).collect();
+    assert_eq!(of, [(Some(2), true), (Some(1), true)]);
+
     // Only the one still open is toured next; with none open there is no tour.
     run(vcx, Command::TourFindings).unwrap();
     assert_eq!(
@@ -749,4 +909,83 @@ fn a_severity_is_chosen_at_once_and_the_actions_stay_in_view(cx: &mut TestAppCon
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.step_finding(-1, window, cx)));
     vcx.run_until_parked();
     assert!(top(vcx) < gpui::px(0.));
+}
+
+#[gpui::test]
+fn an_id_names_nothing_else_once_its_window_closed(cx: &mut TestAppContext) {
+    use detente_core::command::{Question, Step, Style};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let patch = "--- a/b.rs\n+++ b/b.rs\n@@ -1,2 +1,2 @@\n-b1\n+B1\n b2\n";
+    let add = |cx: &mut TestAppContext| -> Vec<u64> {
+        let finding = finding(d, Severity::High, "b.rs", 1, false);
+        let steps = vec![Step {
+            note: "n".into(),
+            place: finding.place.clone(),
+            highlights: Vec::new(),
+        }];
+        let question = Question {
+            text: "?".into(),
+            options: Vec::new(),
+            multiple: false,
+            free_text: true,
+        };
+        let open = Command::Open {
+            repo: d.to_path_buf(),
+            path: "b.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        };
+        let Ok(Outcome::Opened { view, .. }) = run(cx, open) else {
+            panic!("not opened");
+        };
+        let lines = Lines { start: 1, end: 1 };
+        let commands = [
+            Command::Highlight {
+                view,
+                path: None,
+                lines,
+                columns: None,
+                style: Style::Info,
+            },
+            Command::AddFindings {
+                findings: vec![finding],
+            },
+            Command::Ask { question },
+            Command::Tour { steps },
+            Command::ProposePatch {
+                repo: d.to_path_buf(),
+                patch: patch.into(),
+                title: None,
+            },
+        ];
+        let id = |command| match run(cx, command).unwrap() {
+            Outcome::Highlighted { highlight, .. } => highlight,
+            Outcome::Findings { findings, .. } => findings[0].id,
+            Outcome::Asked { question, .. } => question,
+            Outcome::TourStarted { tour, .. } => tour,
+            Outcome::Proposed { proposal, .. } => proposal,
+            other => panic!("{other:?}"),
+        };
+        commands.map(id).to_vec()
+    };
+    let first = add(cx);
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    (handle.update(cx, |_, window, _| window.remove_window())).unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| cx.global::<Instance>().windows.is_empty()));
+
+    let second = add(cx);
+    for (first, second) in first.iter().zip(&second) {
+        assert!(second > first, "{second} after {first}");
+    }
+    let old = Command::RemoveFindings {
+        ids: vec![first[1]],
+    };
+    assert_eq!(run(cx, old), Err(format!("no finding {}", first[1])));
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let front = cx.update(|cx| w.workspace.read(cx).side_front());
+    assert_eq!(front, Some(SideTab::Patch), "what the agent added last");
 }

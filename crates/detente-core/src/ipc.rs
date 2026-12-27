@@ -141,14 +141,15 @@ impl Server {
     where
         F: Fn(Request) -> Result<Outcome, String> + Send + Sync + 'static,
     {
-        self.serve_connections(move |_, request| handler(request), |_| {})
+        self.serve_connections(move |_, request, _| handler(request), |_| {})
     }
 
     /// Like [`Server::serve`], numbering connections from 1: `handler` gets the number of the
-    /// connection a request came on, and `closed` runs once with it when the connection ends.
+    /// connection a request came on, and its other end, and `closed` runs once with the number
+    /// when the connection ends.
     pub fn serve_connections<F, C>(&self, handler: F, closed: C) -> io::Result<()>
     where
-        F: Fn(u64, Request) -> Result<Outcome, String> + Send + Sync + 'static,
+        F: Fn(u64, Request, &Peer) -> Result<Outcome, String> + Send + Sync + 'static,
         C: Fn(u64) + Send + Sync + 'static,
     {
         let handler = Arc::new(handler);
@@ -159,12 +160,29 @@ impl Server {
             let handler = Arc::clone(&handler);
             let closed = Arc::clone(&closed);
             thread::spawn(move || {
-                if let Err(err) = connection(stream, &|request| handler(number, request)) {
+                let handler = |request, peer: &Peer| handler(number, request, peer);
+                if let Err(err) = connection(stream, &handler) {
                     log_error(&err);
                 }
                 closed(number);
             });
         })
+    }
+}
+
+/// The other end of a connection.
+pub struct Peer<'a>(&'a UnixStream);
+
+impl Peer<'_> {
+    /// Whether it closed the connection, as when its process was killed.
+    pub fn gone(&self) -> bool {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let mut looked = [PollFd::new(self.0, PollFlags::IN)];
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        poll(&mut looked, Some(&now)).is_ok() && looked[0].revents().contains(PollFlags::HUP)
     }
 }
 
@@ -207,7 +225,7 @@ fn log_error(err: &io::Error) {
 
 fn connection(
     stream: UnixStream,
-    handler: &dyn Fn(Request) -> Result<Outcome, String>,
+    handler: &dyn Fn(Request, &Peer) -> Result<Outcome, String>,
 ) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     // Lines of bytes: one that is not UTF-8 is answered, not taken for a broken connection.
@@ -219,7 +237,7 @@ fn connection(
         let response = match serde_json::from_slice::<Request>(&line) {
             Ok(request) => Response {
                 id: request.id,
-                result: handler(request),
+                result: handler(request, &Peer(&writer)),
             },
             // Answered as the request it names, when it names one: e.g. a command this
             // version does not know.
@@ -445,6 +463,7 @@ mod tests {
                         view: 1,
                         highlight: None,
                         held: false,
+                        edits: Default::default(),
                     }),
                     _ => Err(format!("no window for {}", path.display())),
                 },
@@ -481,6 +500,7 @@ mod tests {
                 view: 1,
                 highlight: None,
                 held: false,
+                edits: Default::default(),
             })
         );
         assert_eq!(
@@ -508,7 +528,7 @@ mod tests {
         let closed = Mutex::new(closed);
         thread::spawn(move || {
             server.serve_connections(
-                move |number, request| {
+                move |number, request, _| {
                     record.lock().unwrap().push((number, request.session));
                     Ok(Outcome::Pong {
                         version: "test".into(),
@@ -536,6 +556,42 @@ mod tests {
         assert_eq!(closes.recv_timeout(timeout), Ok(1));
         drop(cli);
         assert_eq!(closes.recv_timeout(timeout), Ok(2));
+    }
+
+    #[test]
+    fn a_request_held_sees_that_its_client_is_gone() {
+        use std::sync::Mutex;
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("detente.sock");
+        let Ok(Bound::Server(server)) = bind(&path) else {
+            panic!("expected to bind");
+        };
+        let (seen, sees) = mpsc::channel();
+        let seen = Mutex::new(seen);
+        thread::spawn(move || {
+            server.serve_connections(
+                move |_, _, peer| {
+                    let seen = seen.lock().unwrap();
+                    seen.send(peer.gone()).unwrap();
+                    while !peer.gone() {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    seen.send(true).unwrap();
+                    Err("nobody hears this".into())
+                },
+                |_| {},
+            )
+        });
+
+        let mut client = Client::connect(&path).unwrap();
+        client.request(Target::Focused, Command::Ping).unwrap();
+        let timeout = Duration::from_secs(5);
+        assert_eq!(sees.recv_timeout(timeout), Ok(false), "it waits");
+        // As when its process ends; a child another test forked may hold a copy.
+        client.writer.shutdown(std::net::Shutdown::Both).unwrap();
+        assert_eq!(sees.recv_timeout(timeout), Ok(true));
     }
 
     /// A stand-in app that takes one request per connection, answers it when `answer`, and

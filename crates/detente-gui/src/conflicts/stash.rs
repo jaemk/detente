@@ -35,7 +35,7 @@ impl ConflictView {
             let (done, now) = taking.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                if this.take_in(now).is_some() {
+                if this.take_in(now, cx).is_some() {
                     this.status = done.unwrap_or_else(|error| error);
                 }
                 cx.notify();

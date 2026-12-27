@@ -1,7 +1,7 @@
 //! Questions an agent asks in a workspace window (AGENT-4): a side panel showing the oldest
 //! open question, its options, and a text box when it takes a text answer.
 
-use detente_core::command::{Answer, Question};
+use detente_core::command::{Answer, AskedKind, Choice, Owner, Question, check_each, first_said};
 use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -10,12 +10,14 @@ use gpui::component::radio::Radio;
 use gpui::component::{ActiveTheme, Disableable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
-use crate::chrome::PathText;
+use crate::activity::Did;
+use crate::chrome::{PathText, focused, written};
+use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
 /// A question asked in a window, and where it stands.
 pub struct Asked {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub question: Question,
     pub answer: Answer,
@@ -25,6 +27,16 @@ pub struct Asked {
     pub text: Option<Entity<TextareaState>>,
     /// The diff views showing options' patches, by option index; closed with the question.
     pub patch_views: Vec<(usize, u64)>,
+    /// Whether the agent cancelled it while the user wrote an answer: it stays in the panel, with
+    /// what they wrote, until they leave it, as their next letters would go to a file otherwise.
+    pub kept: bool,
+}
+
+impl Asked {
+    /// Whether the panel has it.
+    pub(crate) fn listed(&self) -> bool {
+        self.answer == Answer::Pending || self.kept
+    }
 }
 
 impl Workspace {
@@ -38,14 +50,20 @@ impl Workspace {
         if let Some(problem) = question.problem() {
             return Err(problem.into());
         }
-        for (i, option) in question.options.iter().enumerate() {
-            if let Some(anchor) = &option.anchor {
-                self.check_shown(anchor, cx)
-                    .map_err(|e| format!("option {i}: {e}"))?;
-            }
+        let shown = |option: &Choice| match &option.anchor {
+            Some(anchor) => self.check_shown(anchor, cx),
+            None => Ok(()),
+        };
+        check_each("option", &question.options, |option| &option.label, shown)?;
+        let id = ids::next(Counted::Question, cx);
+        // One the agent withdrew gives way unless the user is at it.
+        let at_open = self.open_question().is_some_and(|open| {
+            let at = |text: &Entity<TextareaState>| focused(text, window, cx);
+            !open.kept || open.text.as_ref().is_some_and(at)
+        });
+        if !at_open {
+            self.question_shown = None;
         }
-        let id = self.next_question;
-        self.next_question += 1;
         let text = question.free_text.then(|| {
             cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -59,23 +77,24 @@ impl Workspace {
             cx.subscribe_in(
                 text,
                 window,
-                move |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter {
+                move |this, text, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter {
                         secondary: true, ..
-                    } = event
-                        && this.pending(id).is_ok()
+                    } if this.pending(id).is_ok() => match this.submit(id, cx) {
+                        Ok(_) => this.focus_after_question(window, cx),
+                        Err(error) => this.tell(error, cx),
+                    },
+                    InputEvent::Blur
+                        if !focused(text, window, cx) && written(text, cx).is_none() =>
                     {
-                        match this.submit(id, cx) {
-                            Ok(_) => this.focus_after_question(window, cx),
-                            Err(error) => this.tell(error, cx),
-                        }
+                        this.leave_question(id, cx);
                     }
+                    _ => {}
                 },
             )
             .detach();
             // What the user is typing elsewhere is not the answer.
-            let typing = self.busy() && crate::chrome::in_text(window);
-            if self.open_question().is_none() && !typing {
+            if !at_open && !self.writing(window) {
                 window.focus(&text.focus_handle(cx), cx);
             }
         }
@@ -86,7 +105,9 @@ impl Workspace {
             chosen: Vec::new(),
             text,
             patch_views: Vec::new(),
+            kept: false,
         });
+        self.watch_lines(cx);
         cx.notify();
         Ok(id)
     }
@@ -148,6 +169,11 @@ impl Workspace {
     /// Focuses the focused pane's view, else the window, so its keys keep working once a box
     /// that had the focus is gone.
     pub(crate) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at_view =
+            (self.active_view()).is_some_and(|view| view.focus_handle(cx).is_focused(window));
+        if !at_view {
+            self.left_box();
+        }
         let shown = self
             .panes()
             .into_iter()
@@ -229,7 +255,7 @@ impl Workspace {
                     this.keep_option_view(id, index, label, view, cx)
                 });
                 if let Err(error) = shown {
-                    this.tell(format!("could not show option {index}: {error}"), cx);
+                    this.tell(format!("could not show option {}: {error}", index + 1), cx);
                 }
             });
         })
@@ -283,10 +309,15 @@ impl Workspace {
         }))
     }
 
-    /// Dismisses question `id` for the user, who goes on with the next one or the view.
+    /// Dismisses question `id` for the user, or closes it when the agent withdrew it. They go on
+    /// with the next one or the view.
     fn dismiss_and_refocus(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        match self.dismiss(id, cx) {
-            Ok(_) => self.focus_after_question(window, cx),
+        let closed = match self.leave_question(id, cx) {
+            true => Ok(()),
+            false => self.dismiss(id, cx).map(drop),
+        };
+        match closed {
+            Ok(()) => self.focus_after_question(window, cx),
             Err(error) => self.tell(error, cx),
         }
     }
@@ -301,20 +332,22 @@ impl Workspace {
     }
 
     /// The question shown, of those not yet answered, dismissed, or cancelled: the one stepped
-    /// to while it is open, else the oldest.
+    /// to while it is open, else the oldest, else one kept.
     pub fn open_question(&self) -> Option<&Asked> {
-        let open = |q: &&Asked| q.answer == Answer::Pending;
         let chosen = (self.question_shown)
             .and_then(|id| self.questions.iter().find(|q| q.id == id))
-            .filter(open);
-        chosen.or_else(|| self.questions.iter().find(open))
+            .filter(|q| q.listed());
+        let pending = |q: &&Asked| q.answer == Answer::Pending;
+        chosen
+            .or_else(|| self.questions.iter().find(pending))
+            .or_else(|| self.questions.iter().find(|q| q.kept))
     }
 
     /// Shows the open question `by` after the shown one, around the ends, and gives its box the
     /// focus.
     pub fn step_question(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let open: Vec<u64> = (self.questions.iter())
-            .filter(|q| q.answer == Answer::Pending)
+            .filter(|q| q.listed())
             .map(|q| q.id)
             .collect();
         let shown = self.open_question().map(|q| q.id);
@@ -340,17 +373,47 @@ impl Workspace {
             .ok_or(format!("no question {id}"))?;
         match asked.answer {
             Answer::Pending => Ok(asked),
+            Answer::Cancelled { .. } => Err("the agent withdrew the question".into()),
             _ => Err(format!("question {id} is closed")),
         }
     }
 
-    /// Cancels question `id` if it is still open. Returns where it stands.
-    pub fn cancel_question(&mut self, id: u64, cx: &mut Context<Self>) -> Result<Answer, String> {
+    /// Cancels question `id` for the agent if it is still open, keeping it in the panel while the
+    /// user is at its box or wrote there ([`Asked::kept`]). The views of its patches close, held
+    /// as other moves of the agent's are (`by_agent`). Returns where it stands.
+    pub fn cancel_question(
+        &mut self,
+        id: u64,
+        by_agent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Answer, String> {
+        let shown = self.open_question().is_some_and(|q| q.id == id);
         if let Ok(asked) = self.pending(id) {
-            asked.answer = Answer::Cancelled;
-            cx.notify();
+            let text = asked.text.as_ref().and_then(|text| written(text, cx));
+            let at = |text: &Entity<TextareaState>| focused(text, window, cx);
+            let kept = text.is_some() || asked.text.as_ref().is_some_and(at);
+            asked.kept = kept;
+            self.settle_question(id, Answer::Cancelled { text }, Owner::Agent, cx)?;
+            if kept && shown {
+                self.question_shown = Some(id);
+            }
+            self.moving(by_agent, window, cx, |this, window, cx| {
+                this.keep_box(false, window, cx, Self::close_option_views)
+            });
         }
         self.answer(id)
+    }
+
+    /// Takes question `id` out of the panel when it is kept there. Returns whether it was.
+    fn leave_question(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let kept = self.questions.iter_mut().find(|q| q.id == id && q.kept);
+        let Some(asked) = kept else {
+            return false;
+        };
+        asked.kept = false;
+        cx.notify();
+        true
     }
 
     /// Chooses option `index` of question `id` (toggles it, for a question of several), and
@@ -379,14 +442,14 @@ impl Workspace {
         }
         let patch = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if let Err(error) = this.show_option_patch(id, index, window, cx) {
-                this.tell(format!("could not show option {index}: {error}"), cx);
+                this.tell(format!("could not show option {}: {error}", index + 1), cx);
             }
         };
         match anchor {
             // The patch goes on top once the anchor shows.
             Some(anchor) => self.show_place(anchor, window, cx, move |this, shown, window, cx| {
                 if let Err(error) = shown {
-                    this.tell(format!("could not show option {index}: {error}"), cx);
+                    this.tell(format!("could not show option {}: {error}", index + 1), cx);
                 }
                 patch(this, window, cx);
             }),
@@ -399,11 +462,7 @@ impl Workspace {
     /// Answers question `id` with the options chosen and the text written.
     pub fn submit(&mut self, id: u64, cx: &mut Context<Self>) -> Result<Answer, String> {
         let asked = self.pending(id)?;
-        let text = asked
-            .text
-            .as_ref()
-            .map(|t| t.read(cx).value().trim().to_owned())
-            .filter(|t| !t.is_empty());
+        let text = asked.text.as_ref().and_then(|text| written(text, cx));
         if asked.chosen.is_empty() && text.is_none() {
             return Err("choose an option or write an answer".into());
         }
@@ -413,20 +472,54 @@ impl Workspace {
             .iter()
             .map(|&i| asked.question.options[i].label.clone())
             .collect();
-        asked.answer = Answer::Answered {
+        let answer = Answer::Answered {
             chosen,
             labels,
             text,
         };
-        cx.notify();
-        self.answer(id)
+        self.settle_question(id, answer, Owner::User, cx)
+    }
+
+    /// Closes question `id` with `answer`, which the activity list has then.
+    fn settle_question(
+        &mut self,
+        id: u64,
+        answer: Answer,
+        owner: Owner,
+        cx: &mut Context<Self>,
+    ) -> Result<Answer, String> {
+        let asked = self.pending(id)?;
+        let said = match &answer {
+            Answer::Answered { labels, text, .. } => {
+                let text = text.as_deref().and_then(|text| text.lines().next());
+                let said: Vec<&str> = labels.iter().map(String::as_str).chain(text).collect();
+                said.join(", ")
+            }
+            Answer::Cancelled { .. } => "withdrawn".into(),
+            _ => "dismissed".into(),
+        };
+        // The place of the option chosen, else that of the first with one.
+        let options = &asked.question.options;
+        let chosen = asked.chosen.iter().min().map(|&i| &options[i]);
+        let place = chosen
+            .into_iter()
+            .chain(options)
+            .find_map(|option| option.anchor.clone());
+        let settled = Did::Settled {
+            kind: AskedKind::Question,
+            id,
+            title: first_said(&asked.question.text).unwrap_or_default(),
+            said,
+            place,
+        };
+        asked.answer = answer.clone();
+        self.record_apart(settled, owner, cx);
+        Ok(answer)
     }
 
     /// Closes question `id` without an answer.
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) -> Result<Answer, String> {
-        self.pending(id)?.answer = Answer::Dismissed;
-        cx.notify();
-        self.answer(id)
+        self.settle_question(id, Answer::Dismissed, Owner::User, cx)
     }
 
     /// The panel showing the open question shown, if any.
@@ -439,13 +532,9 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
         let id = asked.id;
-        let pending = || {
-            self.questions
-                .iter()
-                .filter(|q| q.answer == Answer::Pending)
-        };
-        let open = pending().count();
-        let at = pending().position(|q| q.id == id).unwrap_or_default();
+        let listed = || self.questions.iter().filter(|q| q.listed());
+        let open = listed().count();
+        let at = listed().position(|q| q.id == id).unwrap_or_default();
         let previous = cx.listener(|this, _, window, cx| this.step_question(-1, window, cx));
         let next = cx.listener(|this, _, window, cx| this.step_question(1, window, cx));
         let keys = option_keys(window, cx);
@@ -515,10 +604,13 @@ impl Workspace {
                     }))
             });
         let ready = !asked.chosen.is_empty()
-            || asked
-                .text
-                .as_ref()
-                .is_some_and(|t| !t.read(cx).value().trim().is_empty());
+            || (asked.text.as_ref()).is_some_and(|text| written(text, cx).is_some());
+        let withdrawn = asked.text.as_ref().filter(|_| asked.kept).map(|text| {
+            let close = cx.listener(move |this, _, window, cx| {
+                this.dismiss_and_refocus(id, window, cx);
+            });
+            crate::chrome::withdrawn("The agent withdrew this question", text, close, cx)
+        });
         Some(
             v_flex()
                 .id("question")
@@ -542,9 +634,11 @@ impl Workspace {
                             ("question-text", id),
                             &asked.question.text,
                         ))
-                        .child(v_flex().gap_1().children(options)),
+                        .when(!asked.kept, |body| {
+                            body.child(v_flex().gap_1().children(options))
+                        }),
                 )
-                .child(
+                .child(withdrawn.unwrap_or_else(|| {
                     crate::chrome::section_foot(cx)
                         .children(asked.text.as_ref().map(Textarea::new))
                         .child(
@@ -569,8 +663,8 @@ impl Workspace {
                                     }),
                                 ))
                                 .child(crate::chrome::send_hint(cx)),
-                        ),
-                )
+                        )
+                }))
                 .into_any_element(),
         )
     }

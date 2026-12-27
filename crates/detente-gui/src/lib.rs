@@ -28,6 +28,7 @@ pub mod conflicts;
 pub mod diff;
 mod excerpt;
 pub mod files;
+pub mod find_bar;
 pub mod findings;
 pub mod first_run;
 pub mod follow;
@@ -36,6 +37,7 @@ pub mod guard;
 mod happened;
 pub mod hidden;
 pub mod highlights;
+mod ids;
 mod in_view;
 pub mod instance;
 pub mod issue;
@@ -43,6 +45,7 @@ pub mod keys;
 pub mod layout;
 pub mod links;
 mod logger;
+pub mod looks;
 pub mod lsp;
 pub mod markdown;
 pub mod menu_bar;
@@ -53,6 +56,7 @@ pub mod news;
 mod notify;
 pub mod outbox;
 pub mod palette;
+pub mod panes;
 pub mod peek;
 pub mod picker;
 pub mod picture;
@@ -141,6 +145,8 @@ actions!(
         ToggleBase,
         /// Reopen the current conflict.
         Reopen,
+        /// Show the conflicts of the repository shown (CONFLI-7).
+        ShowConflicts,
         /// Write and stage the shown file when it has no open conflicts.
         MarkResolved,
         /// Edit the current conflict's result.
@@ -272,6 +278,8 @@ actions!(
         Confirm,
         /// Close a picker, or leave a list.
         Cancel,
+        /// Dismiss what the bar at the window's foot says.
+        DismissNotice,
         /// Close the focused pane's shown tab (WORKSP-2).
         CloseTab,
         /// Open the tab closed last again, where it was (WORKSP-2).
@@ -279,6 +287,8 @@ actions!(
         /// List what this window showed, last first, to go to one; again, choose the next
         /// (WORKSP-2).
         GoToRecent,
+        /// Show what was shown before what is shown now, and with the same key again go back.
+        ShowPrevious,
         /// Show the focused pane's next tab, wrapping.
         NextTab,
         /// Show the focused pane's previous tab, wrapping.
@@ -306,10 +316,23 @@ actions!(
         SplitRight,
         /// Move the focused pane's shown tab into a new pane below, or show its only file in both.
         SplitDown,
+        /// Show the focused pane's file in a new pane to the right as well. Without a file, as
+        /// `SplitRight`.
+        SplitFileRight,
+        /// Show the focused pane's file in a new pane below as well. Without a file, as `SplitDown`.
+        SplitFileDown,
         /// Focus the next pane.
         NextPane,
         /// Focus the previous pane.
         PreviousPane,
+        /// Focus the pane to the left, or from the leftmost the file tree.
+        FocusPaneLeft,
+        /// Focus the pane to the right, or from the file tree the pane focused last.
+        FocusPaneRight,
+        /// Focus the pane above.
+        FocusPaneAbove,
+        /// Focus the pane below.
+        FocusPaneBelow,
         /// Move the focused pane's shown tab to the next pane.
         MoveTabToNextPane,
         /// Move the focused pane's shown tab to the previous pane.
@@ -541,11 +564,13 @@ actions!(
         FindInConflicts,
         /// Search the commit graph's commits (GITOPS-8).
         SearchCommits,
+        /// Open the menu of the commit chosen in the commit graph.
+        OpenCommitMenu,
         /// Go to the next match of what was found last in the shown file or diff, wrapping.
         FindNext,
         /// Go to the previous match of what was found last in the shown file or diff, wrapping.
         FindPrevious,
-        /// Go to the next step of the tour under way (AGENT-5).
+        /// Go to the next step of the tour under way, or end it at the last (AGENT-5).
         NextStep,
         /// Go to the previous step of the tour under way.
         PreviousStep,
@@ -553,9 +578,11 @@ actions!(
         NextFinding,
         /// Select the previous finding.
         PreviousFinding,
-        /// Accept the selected finding, or reopen it when accepted.
+        /// Accept the selected finding, or reopen it when accepted; in a tour, agree with its
+        /// step.
         AcceptFinding,
-        /// Dismiss the selected finding, or reopen it when dismissed.
+        /// Dismiss the selected finding, or reopen it when dismissed; in a tour, dismiss its
+        /// step.
         DismissFinding,
         /// Hide the side panel, or show it again (WORKSP-10).
         ToggleSidePanel,
@@ -725,7 +752,8 @@ pub struct PathInGitHub {
 
 /// Open file `path` (from the repository root) as the file tree does, in a new pane when
 /// `beside`, to the right of the focused one or below it when `down`, at line and column `at`
-/// (from 0): a tree row's right-click menu, and vim's `:e`, `:sp`, and `:vs`.
+/// (from 0): a tree row's right-click menu, and vim's `:e`, `:sp`, and `:vs`, which say the
+/// repository's root and the revision the file is `of`.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct OpenFromTree {
@@ -733,6 +761,7 @@ pub struct OpenFromTree {
     pub beside: bool,
     pub down: bool,
     pub at: Option<(usize, usize)>,
+    pub of: Option<(std::path::PathBuf, Option<String>)>,
 }
 
 /// Limit the shown pull request's diff to commit `oid`, or show all its changes with `None`: the
@@ -936,6 +965,10 @@ pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// release.
 pub const UPDATE_CONTEXT: &str = "Update";
 
+/// Where escape dismisses the notice when nothing else takes it. In a file with vim's keys, vim's
+/// own escape does, once there is no mode to leave.
+const NOTICE_CONTEXT: &str = "Workspace && !VimFile";
+
 /// Key context of the file tree.
 pub const TREE_CONTEXT: &str = "FileTree";
 
@@ -982,6 +1015,9 @@ const DIFF_FIND_INPUT_CONTEXT: &str = "DiffFind > Input";
 
 /// Key context of the conflict view, outside the result editor.
 pub const CONFLICTS_CONTEXT: &str = "Conflicts";
+
+/// Key context of a conflict view once the operation it was for is over.
+pub const CONFLICTS_ENDED_CONTEXT: &str = "ConflictsEnded";
 /// Key context of the result editor panel.
 pub const RESULT_EDITOR_CONTEXT: &str = "ResultEditor";
 
@@ -1000,6 +1036,27 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
     let d = Some(DIFF_CONTEXT);
     // Alt with a letter types one on macOS, so in a diff only while no box has the focus.
     let rows = Some(DIFF_ROWS_CONTEXT);
+    // What counts as a match, in the find bars and the finder.
+    let matching = [
+        code::find::FIND_CONTEXT,
+        find_bar::FIND_CONTEXT,
+        PICKER_CONTEXT,
+    ]
+    .map(|context| {
+        [
+            KeyBinding::new(secondary("cmd-alt-c", "alt-c"), MatchCase, Some(context)),
+            KeyBinding::new(
+                secondary("cmd-alt-w", "alt-w"),
+                MatchWholeWord,
+                Some(context),
+            ),
+            KeyBinding::new(
+                secondary("cmd-alt-r", "alt-r"),
+                MatchExpression,
+                Some(context),
+            ),
+        ]
+    });
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
@@ -1026,6 +1083,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, c),
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, c),
         KeyBinding::new("enter", EditResult, c),
+        KeyBinding::new("enter", Confirm, Some(CONFLICTS_ENDED_CONTEXT)),
         KeyBinding::new("shift-enter", EditWholeResult, c),
         KeyBinding::new("down", LineDown, c),
         KeyBinding::new("up", LineUp, c),
@@ -1160,40 +1218,10 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("f3", FindNext, Some(CODE_CONTEXT)),
         KeyBinding::new("shift-f3", FindPrevious, Some(CODE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(code::find::FIND_CONTEXT)),
-        KeyBinding::new(
-            secondary("cmd-alt-c", "alt-c"),
-            MatchCase,
-            Some(code::find::FIND_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-w", "alt-w"),
-            MatchWholeWord,
-            Some(code::find::FIND_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-r", "alt-r"),
-            MatchExpression,
-            Some(code::find::FIND_CONTEXT),
-        ),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
-        KeyBinding::new(
-            secondary("cmd-alt-c", "alt-c"),
-            MatchCase,
-            Some(PICKER_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-w", "alt-w"),
-            MatchWholeWord,
-            Some(PICKER_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-r", "alt-r"),
-            MatchExpression,
-            Some(PICKER_CONTEXT),
-        ),
         KeyBinding::new("left", SelectPrevious, Some(QUESTION_CONTEXT)),
         KeyBinding::new("right", SelectNext, Some(QUESTION_CONTEXT)),
         KeyBinding::new("shift-tab", SelectPrevious, Some(QUESTION_CONTEXT)),
@@ -1205,6 +1233,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(GRAPH_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("shift-f10", OpenCommitMenu, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("menu", OpenCommitMenu, Some(GRAPH_CONTEXT)),
         KeyBinding::new(
             secondary("cmd-f", "ctrl-f"),
             SearchCommits,
@@ -1307,9 +1337,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInDiff, d),
         KeyBinding::new("f3", FindNext, d),
         KeyBinding::new("shift-f3", FindPrevious, d),
-        KeyBinding::new("escape", Cancel, Some(diff::FIND_CONTEXT)),
-        KeyBinding::new("f3", FindNext, Some(diff::FIND_CONTEXT)),
-        KeyBinding::new("shift-f3", FindPrevious, Some(diff::FIND_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(find_bar::FIND_CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(find_bar::FIND_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(find_bar::FIND_CONTEXT)),
         // Over the box's own enter.
         KeyBinding::new("shift-enter", FindPrevious, Some(DIFF_FIND_INPUT_CONTEXT)),
         // In a diff f4 goes to the next commit.
@@ -1396,6 +1426,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-7", "ctrl-7"), ShowTab7, w),
         KeyBinding::new(secondary("cmd-8", "ctrl-8"), ShowTab8, w),
         KeyBinding::new(secondary("cmd-9", "ctrl-9"), ShowLastTab, w),
+        // Where nothing else takes escape.
+        KeyBinding::new("escape", DismissNotice, Some(NOTICE_CONTEXT)),
         KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
         KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),
         KeyBinding::new(
@@ -1430,6 +1462,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-enter", "ctrl-enter"), AnswerQuestion, w),
     ]
     .into_iter()
+    .chain(matching.into_iter().flatten())
     .chain(vim::bindings())
     .collect()
 }
@@ -1848,6 +1881,8 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
         menu(
             "Conflicts",
             vec![
+                MenuItem::action("Show Conflicts", ShowConflicts),
+                MenuItem::separator(),
                 MenuItem::action("Magic Wand", MagicWand),
                 MenuItem::action("Next Conflict", NextConflict),
                 MenuItem::action("Previous Conflict", PreviousConflict),
@@ -1913,6 +1948,7 @@ pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";
 pub fn init(cx: &mut App) {
     gpui::init(cx);
     busy::init(cx);
+    cx.set_global(vim::Shared::default());
     // Notifications are sent under this name.
     cx.set_app_identity("detente", "detente");
     cx.bind_keys(key_bindings());

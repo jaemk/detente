@@ -2,7 +2,7 @@
 //! aside in stashes (GITOPS-7).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::git::{Error, Repo};
 use crate::stash_out::Laid;
@@ -61,6 +61,9 @@ pub enum Deleted {
 /// What moving a branch to another commit leaves behind ([`Repo::left_by`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Left {
+    /// The branch, unless none was checked out, and the commit it was at.
+    pub branch: Option<String>,
+    pub at: String,
     /// How many of its commits the other does not have.
     pub commits: usize,
     /// How many of those no other branch, tag, or remote's branch has.
@@ -83,6 +86,15 @@ pub enum Applied {
     Done(String),
     /// Files conflict, and the stash is kept.
     Conflicts,
+}
+
+/// What putting changes back that were set aside came to, with what follows that in words when not
+/// all is as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Back {
+    Done(String),
+    /// Files conflict, and the stash is kept.
+    Conflicts(String),
 }
 
 fn text(out: Vec<u8>) -> String {
@@ -297,8 +309,9 @@ impl Repo {
     }
 
     /// Deletes local branch `name`. One with commits no other branch has, a remote's included,
-    /// is deleted only with `force`, and one with a folder of its own only once that is gone.
-    pub fn delete_branch(&self, name: &str, force: bool) -> Result<Deleted, String> {
+    /// is deleted only when they are the `known` ones, a count, and one with a folder of its own
+    /// only once that is gone.
+    pub fn delete_branch(&self, name: &str, known: usize) -> Result<Deleted, String> {
         let failed = |e: Error| format!("could not delete {name}: {}", plain(e));
         let full = format!("refs/heads/{name}");
         let alone = || {
@@ -331,11 +344,9 @@ impl Repo {
             ])
             .map_err(failed)?,
         );
-        if !force {
-            let alone = alone()?;
-            if alone > 0 {
-                return Ok(Deleted::Unmerged(alone));
-            }
+        let alone = alone()?;
+        if alone > known {
+            return Ok(Deleted::Unmerged(alone));
         }
         // git's own check is against the upstream and `HEAD` alone.
         self.git(&["branch", "--delete", "--force", "--quiet", "--", name])
@@ -346,35 +357,70 @@ impl Repo {
         )))
     }
 
+    /// [`Self::delete_branch`] with `folder`, the work tree it is checked out in, removed first.
+    /// Nothing is removed when it is checked out elsewhere by now, or has more than `known`
+    /// commits that no other branch has.
+    pub fn delete_with_folder(
+        &self,
+        name: &str,
+        folder: &Path,
+        known: usize,
+    ) -> Result<Deleted, String> {
+        match self.delete_branch(name, known)? {
+            Deleted::InFolder(now, alone) if now == folder && alone <= known => {
+                self.remove_folder(folder)?;
+                self.delete_branch(name, known)
+            }
+            other => Ok(other),
+        }
+    }
+
     /// What the branch checked out leaves behind when moved to commit `rev`.
     pub fn left_by(&self, rev: &str) -> Result<Left, String> {
         let failed = |e: Error| format!("could not read the commits: {}", plain(e));
         let rev = self.revision("rev-list", rev).map_err(failed)?;
+        let branch = self.checked_out().ok();
+        let at = text(self.git(&["rev-parse", "HEAD"]).map_err(failed)?);
         let count = |others: &[&str]| {
-            let args = [&["rev-list", "--count", "HEAD", "--not", rev], others].concat();
+            let args = [&["rev-list", "--count", &at, "--not", rev], others].concat();
             let out = text(self.git(&args).map_err(failed)?);
             Ok::<usize, String>(out.parse().unwrap_or(0))
         };
-        let head = self.git(&["symbolic-ref", "--short", "-q", "HEAD"]);
-        let exclude = format!("--exclude={}", head.map(text).unwrap_or_default());
+        let exclude = format!("--exclude={}", branch.as_deref().unwrap_or_default());
         Ok(Left {
+            branch: branch.clone(),
+            at: at.clone(),
             commits: count(&[])?,
             alone: count(&[&exclude, "--branches", "--remotes", "--tags"])?,
         })
     }
 
-    /// Moves the branch checked out to commit `rev`. With `keep`, what the commits left behind
-    /// changed stays in the work tree, staged. Without, it goes, and changes that are not
-    /// committed stay: it is refused when that would lose some.
-    pub fn reset_to(&self, rev: &str, keep: bool) -> Result<String, String> {
+    /// Refuses what was asked about `branch`, or about a commit with none checked out when `None`,
+    /// once something else is.
+    pub fn still_on(&self, branch: Option<&str>) -> Result<(), String> {
+        let now = self.checked_out().ok();
+        match (branch, now) {
+            (branch, now) if now.as_deref() == branch => Ok(()),
+            (Some(branch), _) => Err(format!("{branch} is not checked out any more")),
+            (None, now) => Err(format!("{} is checked out now", now.unwrap_or_default())),
+        }
+    }
+
+    /// Moves the branch checked out to commit `rev`, when it is as it was with that `left` behind.
+    /// With `keep`, what those commits changed stays in the work tree, staged. Without, it goes, and
+    /// changes that are not committed stay: it is refused when that would lose some.
+    pub fn reset_to(&self, rev: &str, keep: bool, left: &Left) -> Result<String, String> {
         let short = rev.get(..8).unwrap_or(rev);
         let failed = |why: String| format!("could not reset to {short}: {why}");
         if let Some(op) = self.operation() {
             return Err(failed(format!("a {op} is in progress")));
         }
         let rev = self.revision("reset", rev).map_err(|e| failed(plain(e)))?;
-        let was = self.git(&["rev-parse", "--short=8", "HEAD"]);
-        let was = was.map(text).map_err(|e| failed(plain(e)))?;
+        self.still_on(left.branch.as_deref()).map_err(failed)?;
+        let was = left.at.get(..8).unwrap_or(&left.at);
+        if self.head_id().as_ref() != Some(&left.at) {
+            return Err(failed(format!("it is not at {was} any more")));
+        }
         let how = if keep { "--soft" } else { "--keep" };
         self.git(&["reset", "--quiet", how, rev, "--"])
             .map_err(|e| {
@@ -561,19 +607,25 @@ impl Repo {
     }
 
     fn lay(&self, oid: &str) -> Result<Laid, String> {
+        self.lay_of(oid, oid)
+    }
+
+    /// Applies `oid`, all or the tracked files alone of stash `of`.
+    fn lay_of(&self, oid: &str, of: &str) -> Result<Laid, String> {
         let failed = |why: &str| Err(format!("could not apply the stash: {why}"));
         if self.has_unmerged() {
             return failed("there are conflicts to resolve first");
         }
         if let [first, rest @ ..] = &*self.there_again(oid)? {
-            let (these, them) = match rest.len() {
-                0 => (first.clone(), "it"),
-                n => (format!("{first} and {n} more"), "them"),
+            let why = match rest.len() {
+                0 => format!("something is where its untracked {first} goes: move or delete it"),
+                n => format!(
+                    "something is where its untracked {first} and {n} more go: move or delete it"
+                ),
             };
-            let why = format!("its untracked {these} would be written over: move or delete {them}");
             return failed(&why);
         }
-        match self.apply_keeping(&[], oid) {
+        match self.apply_keeping(&[], oid, of) {
             Err(error) if error.of_changes_in_the_way() => failed(&format!(
                 "your changes{} are in its way: commit, stash, or discard them first",
                 in_files(&error.message)
@@ -585,42 +637,45 @@ impl Repo {
 
     /// Makes the changes of stash `oid` again where they were made, those staged staged, and
     /// drops it. Where only that conflicts, they come back as [`Self::apply_stash`] has them.
-    /// What was done is said as what follows `and`. Untracked files that are there again, as when
-    /// a pull brought them, are left as they are, and the stash is kept for them.
-    pub(crate) fn put_back(&self, oid: &str) -> Result<Applied, String> {
+    /// Untracked files whose place is taken, as when a pull brought them, are left as they are, and
+    /// the stash is kept for them.
+    pub(crate) fn put_back(&self, oid: &str) -> Result<Back, String> {
         let there = self.there_again(oid)?;
         let tracked = match there.is_empty() {
             true => oid.to_owned(),
             false => self.without_untracked(oid)?,
         };
-        let laid = match self.apply_keeping(&["--index"], &tracked) {
+        let laid = match self.apply_keeping(&["--index"], &tracked, oid) {
             Ok(laid) => laid,
-            Err(_) => self.lay(&tracked)?,
+            Err(_) => self.lay_of(&tracked, oid)?,
         };
-        if laid != Laid::Conflicts && !there.is_empty() {
+        if !there.is_empty() {
             self.untracked_back(oid, &there)?;
         }
-        let back = "put your changes back";
         let other = self.other_than_in(oid, there);
-        Ok(match (laid, &*other) {
-            (Laid::Conflicts, _) => Applied::Conflicts,
-            (Laid::Clean, []) => {
-                self.drop_stash(oid)?;
-                Applied::Done(back.into())
+        let these = match &*other {
+            [] => None,
+            [one] => Some((one.clone(), "its", "is")),
+            [first, rest @ ..] => {
+                Some((format!("{first} and {} more", rest.len()), "their", "are"))
             }
-            (Laid::Resolved, []) => Applied::Done(format!(
-                "{back}, their conflicts resolved as before: they are in the stash too"
+        };
+        Ok(match (laid, these) {
+            (Laid::Conflicts, None) => Back::Conflicts(String::new()),
+            (Laid::Conflicts, Some((these, its, are))) => Back::Conflicts(format!(
+                ". {these} {are} only there: something else is in {its} place"
             )),
-            (_, [first, rest @ ..]) => {
-                let (these, are) = match rest.len() {
-                    0 => (first.clone(), "is"),
-                    n => (format!("{first} and {n} more"), "are"),
-                };
-                Applied::Done(format!(
-                    "{back}, but for {these}, which {are} there already: yours {are} in the \
-                     stash (Git > Stashes...)"
-                ))
+            (Laid::Clean, None) => {
+                self.drop_stash(oid)?;
+                Back::Done(String::new())
             }
+            (Laid::Resolved, None) => Back::Done(
+                ", their conflicts resolved as before: they are in the stash too".to_owned(),
+            ),
+            (_, Some((these, its, are))) => Back::Done(format!(
+                ", but for {these}: something else is in {its} place, and yours {are} in the \
+                 stash (Git > Stashes...)"
+            )),
         })
     }
 
@@ -659,10 +714,16 @@ impl Repo {
         Ok(out.split_terminator('\0').map(str::to_owned).collect())
     }
 
-    /// The untracked files stash `oid` has that are in the work tree again.
+    /// The untracked files stash `oid` has whose place in the work tree is taken: by a file, or by
+    /// one where a folder they are in was.
     fn there_again(&self, oid: &str) -> Result<Vec<String>, String> {
         let mut files = self.untracked_of(oid)?;
-        files.retain(|path| self.root().join(path).symlink_metadata().is_ok());
+        let is = |at: &Path| at.symlink_metadata();
+        files.retain(|path| {
+            let at = self.root().join(path);
+            let mut above = at.ancestors().skip(1).take_while(|dir| *dir != self.root());
+            is(&at).is_ok() || above.any(|dir| is(dir).is_ok_and(|is| !is.is_dir()))
+        });
         Ok(files)
     }
 
@@ -683,7 +744,6 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -908,20 +968,25 @@ mod tests {
             "renamed fix to f/2"
         );
         commit(d, "two\n");
-        assert!(repo.delete_branch("f/2", true).is_err(), "checked out");
+        assert!(repo.delete_branch("f/2", 1).is_err(), "checked out");
         git(d, &["switch", "-q", "main"]);
-        assert_eq!(repo.delete_branch("f/2", false), Ok(Deleted::Unmerged(1)));
+        assert_eq!(repo.delete_branch("f/2", 0), Ok(Deleted::Unmerged(1)));
         // On a remote too, nothing is lost.
         git(d, &["update-ref", "refs/remotes/up/f/2", "f/2"]);
         let at = git(d, &["rev-parse", "--short", "f/2"]);
         let said = format!("deleted branch f/2, which was at {at}");
-        assert_eq!(repo.delete_branch("f/2", false), Ok(Deleted::Done(said)));
+        assert_eq!(repo.delete_branch("f/2", 0), Ok(Deleted::Done(said)));
 
         git(d, &["branch", "gone", "up/f/2"]);
         git(d, &["update-ref", "-d", "refs/remotes/up/f/2"]);
-        assert_eq!(repo.delete_branch("gone", false), Ok(Deleted::Unmerged(1)));
+        assert_eq!(repo.delete_branch("gone", 0), Ok(Deleted::Unmerged(1)));
+        // One made since it was asked about is asked about too.
+        git(d, &["switch", "-q", "gone"]);
+        commit(d, "three\n");
+        git(d, &["switch", "-q", "main"]);
+        assert_eq!(repo.delete_branch("gone", 1), Ok(Deleted::Unmerged(2)));
         assert!(matches!(
-            repo.delete_branch("gone", true),
+            repo.delete_branch("gone", 2),
             Ok(Deleted::Done(_))
         ));
     }
@@ -1086,9 +1151,9 @@ mod tests {
         let read = |file: &str| std::fs::read_to_string(d.join(file)).unwrap();
         let oid = changed();
         write("new", "theirs\n");
-        let said = "put your changes back, but for new, which is there already: yours is in the \
-                    stash (Git > Stashes...)";
-        assert_eq!(repo.put_back(&oid), Ok(Applied::Done(said.into())));
+        let said = ", but for new: something else is in its place, and yours is in the stash \
+                    (Git > Stashes...)";
+        assert_eq!(repo.put_back(&oid), Ok(Back::Done(said.into())));
         let files = || ["a", "new", "other"].map(read);
         assert_eq!(files(), ["mine\n", "theirs\n", "o\n"]);
         assert_eq!(repo.stashes().unwrap().remove(0).oid, oid);
@@ -1097,10 +1162,48 @@ mod tests {
         // The same text is not lost.
         let oid = changed();
         write("new", "mine\n");
-        let said = "put your changes back";
-        assert_eq!(repo.put_back(&oid), Ok(Applied::Done(said.into())));
+        assert_eq!(repo.put_back(&oid), Ok(Back::Done(String::new())));
         assert_eq!(files(), ["mine\n", "mine\n", "o\n"]);
         assert_eq!(repo.stashes().unwrap(), []);
+
+        // So it is where a folder was, and when a file conflicts.
+        std::fs::create_dir(d.join("in")).unwrap();
+        for file in ["in/one", "in/two"] {
+            write(file, "mine\n");
+        }
+        let oid = changed();
+        write("in", "theirs\n");
+        commit(d, "theirs\n");
+        let said = ". in/one and 1 more are only there: something else is in their place";
+        assert_eq!(repo.put_back(&oid), Ok(Back::Conflicts(said.into())));
+        assert_eq!(repo.unmerged().unwrap(), [Path::new("a")]);
+        assert_eq!(
+            ["in", "new", "other"].map(read),
+            ["theirs\n", "mine\n", "o\n"]
+        );
+
+        // Taking it out leaves what was there.
+        let applied = repo.stash_applied().unwrap();
+        assert_eq!(applied.oid, oid);
+        repo.take_stash_out(&applied).unwrap();
+        assert_eq!(["a", "in"].map(read), ["theirs\n", "theirs\n"]);
+        assert_eq!(git(d, &["status", "--porcelain"]), "");
+        assert_eq!(repo.stashes().unwrap().remove(0).oid, oid);
+    }
+
+    #[test]
+    fn a_stash_that_deletes_what_was_changed_since_is_taken_out_again() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        std::fs::remove_file(d.join("a")).unwrap();
+        repo.stash("").unwrap();
+        let oid = repo.stashes().unwrap().remove(0).oid;
+        commit(d, "two\n");
+        assert_eq!(repo.apply_stash(&oid, true), Ok(Applied::Conflicts));
+        let applied = repo.stash_applied().unwrap();
+        repo.take_stash_out(&applied).unwrap();
+        assert_eq!(git(d, &["status", "--porcelain"]), "");
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "two\n");
     }
 
     #[test]
@@ -1120,18 +1223,14 @@ mod tests {
         for back in [false, true] {
             git(d, &["reset", "-q", "--hard"]);
             let _ = std::fs::remove_file(d.join("new"));
-            let (done, said) = match back {
-                true => (
-                    repo.put_back(&oid),
-                    "put your changes back, their conflicts resolved as before: they are in the \
-                     stash too",
-                ),
-                false => (
-                    repo.apply_stash(&oid, true),
-                    "applied the stash, its conflicts resolved as before, and kept it",
-                ),
-            };
-            assert_eq!(done, Ok(Applied::Done(said.into())));
+            if back {
+                let said = ", their conflicts resolved as before: they are in the stash too";
+                assert_eq!(repo.put_back(&oid), Ok(Back::Done(said.into())));
+            } else {
+                let said = "applied the stash, its conflicts resolved as before, and kept it";
+                let done = repo.apply_stash(&oid, true);
+                assert_eq!(done, Ok(Applied::Done(said.into())));
+            }
             assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "both\n");
             assert!(d.join("new").exists());
             assert_eq!(repo.stashes().unwrap().len(), 1);
@@ -1183,10 +1282,10 @@ mod tests {
         let stash = repo.stashes().unwrap().remove(0).oid;
         let refused = || repo.apply_stash(&stash, true).unwrap_err();
         std::fs::write(d.join("other"), "again\n").unwrap();
-        let one = "its untracked other would be written over: move or delete it";
+        let one = "something is where its untracked other goes: move or delete it";
         assert!(refused().ends_with(one), "{}", refused());
         std::fs::write(d.join("new"), "again\n").unwrap();
-        assert!(refused().contains("untracked new and 1 more would"));
+        assert!(refused().contains("untracked new and 1 more go: "));
         assert_eq!(git(d, &["status", "--porcelain"]), "?? new\n?? other");
         for name in ["new", "other"] {
             std::fs::remove_file(d.join(name)).unwrap();
@@ -1242,14 +1341,22 @@ mod tests {
         commit(d, "three\n");
         let at = |rev: &str| git(d, &["rev-parse", rev]);
         let (first, second, third) = (at("HEAD~2"), at("HEAD~1"), at("HEAD"));
-        let left = |commits, alone| Ok(Left { commits, alone });
+        let left = |commits, alone| {
+            Ok(Left {
+                branch: Some("main".into()),
+                at: at("HEAD"),
+                commits,
+                alone,
+            })
+        };
+        let reset = |rev: &str, keep| repo.reset_to(rev, keep, &repo.left_by(rev).unwrap());
         // The second is on `kept` too.
         assert_eq!(repo.left_by(&first), left(2, 1));
         assert_eq!(repo.left_by(&second), left(1, 1));
         assert_eq!(repo.left_by(&third), left(0, 0));
         assert!(repo.left_by("--all").is_err());
 
-        let said = repo.reset_to(&second, true).unwrap();
+        let said = reset(&second, true).unwrap();
         assert_eq!(
             said,
             format!("reset to {}, was at {}", &second[..8], &third[..8])
@@ -1258,21 +1365,40 @@ mod tests {
         assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "a");
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "three\n");
         // What is not committed is not lost.
-        let refused = repo.reset_to(&first, false).unwrap_err();
+        let refused = reset(&first, false).unwrap_err();
         assert!(refused.contains("would be lost"), "{refused}");
         assert_eq!(at("main"), second);
         git(d, &["checkout", "-q", "HEAD", "--", "a"]);
         std::fs::write(d.join("b"), "mine\n").unwrap();
-        repo.reset_to(&first, false).unwrap();
+        reset(&first, false).unwrap();
         assert_eq!(at("main"), first);
         assert_eq!(git(d, &["status", "--porcelain"]), "?? b");
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "one\n");
         // Forward too.
-        repo.reset_to(&third, false).unwrap();
+        reset(&third, false).unwrap();
         assert_eq!(at("main"), third);
 
+        // Only the branch that was asked about, as it was then.
+        let asked = repo.left_by(&first).unwrap();
+        git(d, &["switch", "-q", "kept"]);
+        let refused = repo.reset_to(&first, false, &asked).unwrap_err();
+        assert!(
+            refused.ends_with("main is not checked out any more"),
+            "{refused}"
+        );
+        git(d, &["switch", "-q", "--detach"]);
+        let detached = repo.left_by(&first).unwrap();
+        assert_eq!(detached.branch, None);
+        git(d, &["switch", "-q", "main"]);
+        let refused = repo.reset_to(&first, false, &detached).unwrap_err();
+        assert!(refused.ends_with("main is checked out now"), "{refused}");
+        commit(d, "four\n");
+        let refused = repo.reset_to(&first, false, &asked).unwrap_err();
+        let said = format!("it is not at {} any more", &third[..8]);
+        assert!(refused.ends_with(&said), "{refused}");
+
         std::fs::write(d.join(".git/MERGE_HEAD"), &first).unwrap();
-        let refused = repo.reset_to(&first, true).unwrap_err();
+        let refused = reset(&first, true).unwrap_err();
         assert!(refused.ends_with("a merge is in progress"), "{refused}");
     }
 

@@ -10,8 +10,8 @@ The conflict view, a workspace tab (WORKSP-3), lists the unmerged files with eac
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
 actions (GITOPS-6). A file's row has its whole path in its tooltip. The list's right edge is
 dragged to resize it, between 120 pixels and what leaves the columns 320 (`conflicts_width` in
-the layout, WORKSP-1). A narrow view leaves the code the room of the chip naming what settled a
-result. The list is read again after Continue, Skip, and Abort, and when the index
+the layout, WORKSP-1). In a narrow view the chip naming what settled a conflict is under its result, and
+a region that was none has no chip. The list is read again after Continue, Skip, and Abort, and when the index
 changes on disk (checked each second, and before an agent command for the view): a file no
 longer unmerged that the view did not stage was added with git and leaves the list; a file whose
 versions changed is read again and loses its choices; other files keep theirs, also when a branch
@@ -21,8 +21,9 @@ else is staged for it. When the operation, or a side's commit, changed, the file
 the status says the operation ended or moved on outside the view, or, when there was none
 before, names what was started (`merge of price-rework: 9 conflicts left`). An operation that
 ended (continued, skipped, aborted, or outside the view) with no file left to resolve replaces
-the columns, list, and toolbar with a page saying how, with Close tab and Commit Graph
-(`ConflictView::ended`). A file whose result is being
+the columns, list, and toolbar with a page saying how, with Close tab, which enter does too, and Commit Graph
+(`ConflictView::ended`). ShowConflicts (Conflicts menu) shows the tab, or opens it, for the repository shown, and
+says so when nothing is in conflict; ReopenTab (WORKSP-2) opens it again too. A file whose result is being
 edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-2 Three-way view
@@ -58,7 +59,9 @@ parent of the commit replayed).
 `Merge::lines(base, ours, theirs)` merges the three index stages by lines. A region only one
 side changed takes that side; a region both sides changed identically takes the change; a
 region both changed differently is a conflict. Changes from different sides that touch (no
-unchanged line between them) are one region, as in git.
+unchanged line between them) are one region, as in git. A run of deleted or added lines that could
+as well be some lines higher or lower is where git has it, and runs that meet that way are one (test
+`random_texts_merge_as_git_merges_them` compares with `git merge-file`).
 
 Text both sides added in one place, such as a whole file, has nothing in the base to compare with.
 It is split as `git merge-file` splits it: lines both have are taken, and each place they differ is
@@ -78,7 +81,9 @@ In the GUI one action (MagicWand) applies the wand to every unmerged file and re
 conflicts it settled and how many remain. Each settled region stays marked as automatically
 resolved and can be reverted to a conflict (Reopen). Beside a settled region's result is
 what settled it, in a word, and in full on hover (`conflicts::settled_by`): the merge's rule (`How`: only ours changed, only
-theirs changed, same on both sides), the magic wand, or the choice taken or edit made
+theirs changed, same on both sides), the magic wand, or the choice taken or edit made. What an agent
+settled is named so (`agent: ours`, `ConflictView::settled_label`) until the user settles it, also with
+the same, with the agent's note under the result, and the file's row says that it has some
 (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-4 Stepping through conflicts
@@ -136,10 +141,10 @@ The last three rows scroll the shown file's regions; the current conflict stays 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
 never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
 `] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
-AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
+AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (UndoChoice), `i`
 (EditResult), `shift-i` (EditWholeResult), `g d` (GoToDefinition), `/` and `n` (FindInConflicts, FindNext),
-`j k`, `ctrl-d ctrl-u`, and `gg G` (a line, a page, and the ends, as the keys above), and
-`ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
+`j k`, `ctrl-d ctrl-u`, and `gg G` (a line, a page, and the ends, as the keys above)
+(`crates/detente-gui/tests/conflicts.rs`, `crates/detente-gui/tests/vim.rs`). Enter in the find bar gives the view the keys.
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit
@@ -198,7 +203,8 @@ identifier's line over the rows. A right-click on a cell's text opens a menu wit
 identifier, the conflict's choices, and find (test `the_identifier_clicked_is_navigated_from`).
 
 FindInConflicts (secondary-f, or Find in File) opens a bar that finds text in the shown file
-across the columns, the base's too when it shows (`crates/detente-gui/src/conflicts/find.rs`).
+across the columns, the base's too when it shows (`crates/detente-gui/src/conflicts/find.rs`), with the
+choices of what counts as a match that a diff's has (WORKSP-8).
 Matches are gone through by region, and in each a column at a time; unchanged text, which every
 column has, counts once. A match in a line that collapsed text leaves out shows it with the
 lines around it, and one in a conflict makes that the current one (test

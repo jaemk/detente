@@ -3,11 +3,14 @@
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 
 use crate::branches::Switched;
 use crate::remotes::commits;
-use crate::wait::{CANCELLED, Wait, is_progress, transferred};
+use crate::wait::{CANCELLED, Wait, is_progress, sends, transferred};
 
 /// A failed `git` command, or a file that was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +22,11 @@ pub struct Error {
 }
 
 impl Error {
+    /// Whether the command was ended by its [`Wait`]. What was said by then follows in the message.
+    pub(crate) fn cancelled(&self) -> bool {
+        self.message.lines().next() == Some(CANCELLED)
+    }
+
     /// The error for `file`, which was not read.
     pub(crate) fn unread(file: impl fmt::Display, message: impl Into<String>) -> Error {
         Error {
@@ -540,7 +548,7 @@ impl Repo {
         let out = git_command()
             .args(args)
             .current_dir(&self.root)
-            .stdin(std::process::Stdio::null())
+            .stdin(Stdio::null())
             .output()
             .map_err(|e| not_run(&self.root, "merge-tree", &e))?;
         // 1 is a merge with conflicts: the tree it made, then the files.
@@ -754,6 +762,12 @@ impl Repo {
             .collect())
     }
 
+    /// Whether `path`, relative to the root, is unmerged.
+    pub fn is_unmerged(&self, path: &Path) -> bool {
+        (self.entries(&path.to_string_lossy()))
+            .is_ok_and(|entries| entries.iter().any(|(_, _, stage)| *stage > 0))
+    }
+
     /// The index entries of `path`: mode, object, and stage of each.
     fn entries(&self, path: &str) -> Result<Vec<(String, String, u8)>, Error> {
         let args = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", path];
@@ -824,6 +838,36 @@ impl Repo {
             ours: stage(2, true)?,
             theirs: stage(3, true)?,
         })
+    }
+
+    /// What git itself has in the work tree for unmerged `path`, a text file with all three
+    /// versions, as each of its ways to compare lines gives it. One it is told not to merge
+    /// (`-merge`, `binary`, or `merge=binary` in `.gitattributes`) is left as ours. None from a
+    /// git before 2.44, whose `merge-file` takes no objects.
+    pub(crate) fn merged_by_git(&self, path: &Path) -> Result<Vec<String>, Error> {
+        let shown = path.to_string_lossy();
+        let stage = |n: u8| format!(":{n}:{shown}");
+        let (base, ours, theirs) = (stage(1), stage(2), stage(3));
+        let out = self.git(&["check-attr", "-z", "merge", "--", &shown])?;
+        // `PATH NUL merge NUL VALUE NUL`
+        let value = out.split(|b| *b == 0).nth(2).unwrap_or_default();
+        if matches!(value, b"unset" | b"binary") {
+            let ours = self.git(&["show", &ours])?;
+            return Ok(String::from_utf8(ours).into_iter().collect());
+        }
+        // A merge takes `histogram`, or what `diff.algorithm` says.
+        let merges = ["histogram", "myers", "patience"].map(|algorithm| {
+            let algorithm = format!("--diff-algorithm={algorithm}");
+            let merge = ["merge-file", "-p", "--object-id", &algorithm];
+            let args: Vec<&str> = (merge.into_iter())
+                .chain([&*ours, &base, &theirs])
+                .collect();
+            let out = quiet(&self.root, &args, None).ok()?;
+            // It exits with the number of conflicts, up to 127.
+            let merged = out.status.code().is_some_and(|code| code < 128);
+            String::from_utf8(out.stdout).ok().filter(|_| merged)
+        });
+        Ok(merges.into_iter().flatten().collect())
     }
 
     /// Resolves unmerged `path` with one side's version as it is (CONFLI-7): its file, link,
@@ -1086,9 +1130,17 @@ impl Repo {
     /// it fetched: ended then, it could leave files half changed. With an error, says whether it
     /// did.
     pub(crate) fn git_pull(&self, args: &[&str]) -> Result<(), (Error, bool)> {
-        let steps = self.git_path("detente/pull-steps").ok().filter(|path| {
-            let _ = std::fs::remove_file(path);
-            (path.parent()).is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+        // One for each: another window may pull too.
+        static PULLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let name = format!(
+            "{}-{}",
+            std::process::id(),
+            PULLS.fetch_add(1, Ordering::Relaxed)
+        );
+        let steps = self.git_path("detente/pulls").ok().and_then(|dir| {
+            std::fs::create_dir_all(&dir).ok()?;
+            forget_old(&dir);
+            Some(dir.join(name))
         });
         let done = transfer(&self.root, args, steps.as_deref())
             .map_err(|error| (error, steps.as_deref().is_some_and(joins)));
@@ -1106,30 +1158,9 @@ impl Repo {
         input: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let command = args.join(" ");
-        let failed = |e: std::io::Error| Error {
-            command: command.clone(),
-            message: e.to_string(),
-        };
-        let mut child = git_command()
-            .args(args)
-            .current_dir(&self.root)
-            .envs(env.iter().copied())
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(failed)?;
-        let stdin = child.stdin.take();
-        // Written while the output is read: git may write before it has read it all.
-        let out = std::thread::scope(|scope| {
-            if let Some(mut stdin) = stdin {
-                use std::io::Write;
-                // git may exit before reading it all, e.g. on a bad option; its status says why.
-                scope.spawn(move || stdin.write_all(input));
-            }
-            child.wait_with_output()
-        });
-        let out = out.map_err(failed)?;
+        let mut git = git_command();
+        let git = (git.args(args).current_dir(&self.root)).envs(env.iter().copied());
+        let out = output(git, Some(input)).map_err(|e| not_run(&self.root, &command, &e))?;
         finish(command, out)
     }
 
@@ -1246,34 +1277,38 @@ fn transfer(dir: &Path, args: &[&str], steps: Option<&Path>) -> Result<(), Error
     });
     let mut git = git_in_group(dir);
     git.envs(steps.map(|steps| (STEPS, steps)));
-    let mut child = (git.args(args).stdin(std::process::Stdio::null()))
+    let mut child = (git.args(args).stdin(Stdio::null()))
         .spawn()
         .map_err(|e| failed(e.to_string()))?;
-    // Read on threads of their own: a git that is stuck says nothing, and has to be killed.
-    let printed = reader(child.stdout.take());
-    let stderr = child.stderr.take();
     let said = wait.clone();
-    let progress = std::thread::spawn(move || match stderr {
-        Some(stderr) => read_progress(stderr, &said),
-        None => String::new(),
+    let printed = Printed::of(&mut child, move |errors| {
+        read_progress(errors, &said).into()
     });
-    // They end once what git started has, which is not waited for when it is ended.
     let status = ended(&mut child, &wait, || {
         steps.is_none_or(|steps| !joins(steps))
     });
-    let status = status.map_err(&failed)?;
-    let (printed, message) = (printed.join(), progress.join());
-    if status.success() {
-        return Ok(());
+    let (printed, errors) = printed.once_ended();
+    let said = said_in_all(&printed, &String::from_utf8_lossy(&errors));
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err(failed(said)),
+        Err(why) => Err(failed(said_after(why, &said))),
     }
-    Err(failed(said_in_all(
-        &printed.unwrap_or_default(),
-        &message.unwrap_or_default(),
-    )))
 }
 
 /// Where git writes its steps.
 const STEPS: &str = "GIT_TRACE2_EVENT";
+
+/// Removes the steps in `dir` of pulls the app did not live to see the end of, a day old.
+fn forget_old(dir: &Path) {
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let written = entry.metadata().and_then(|meta| meta.modified());
+        if written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > day)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
 
 /// Whether a `git pull` that writes its `steps` there ([`STEPS`]) merges or rebases what it
 /// fetched, or did.
@@ -1292,6 +1327,11 @@ fn said_in_all(printed: &[u8], errors: &str) -> String {
     let printed = String::from_utf8_lossy(printed);
     let all = format!("{}\n{}", printed.trim_end(), errors.trim());
     all.trim().to_owned()
+}
+
+/// `why` a command was ended, with what it `said` by then on the lines after it.
+fn said_after(why: String, said: &str) -> String {
+    format!("{why}\n{said}").trim_end().to_owned()
 }
 
 /// Clones the repository at `url` to `to`, whose parent is there, as a blobless partial clone.
@@ -1323,7 +1363,7 @@ pub(crate) fn no_lazy_fetch() -> (&'static str, &'static Path) {
 
 /// Says in `wait` how far the transfer `stderr` reports is, until it ends. Returns the rest of
 /// what it said: the errors.
-fn read_progress(stderr: impl std::io::Read, wait: &Wait) -> String {
+fn read_progress(stderr: impl Read, wait: &Wait) -> String {
     let (mut rest, mut line) = (String::new(), Vec::new());
     let mut said = |line: &mut Vec<u8>| {
         let text = String::from_utf8_lossy(line);
@@ -1331,13 +1371,19 @@ fn read_progress(stderr: impl std::io::Read, wait: &Wait) -> String {
         if let Some(progress) = transferred(text) {
             wait.say(progress);
         }
+        if sends(text) {
+            wait.sending();
+        }
         if !text.is_empty() && !is_progress(text) {
             rest.push_str(text);
             rest.push('\n');
         }
         line.clear();
     };
-    for byte in std::io::Read::bytes(std::io::BufReader::new(stderr)).map_while(Result::ok) {
+    for byte in std::io::BufReader::new(stderr)
+        .bytes()
+        .map_while(Result::ok)
+    {
         match byte {
             // A line of progress is written over with `\r`.
             b'\r' | b'\n' => said(&mut line),
@@ -1357,24 +1403,144 @@ fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
 }
 
 /// What `git args` in `dir` came to, which writes its `steps` there ([`STEPS`]).
-fn quiet(dir: &Path, args: &[&str], steps: Option<&Path>) -> std::io::Result<std::process::Output> {
-    git_command()
-        .envs(steps.map(|steps| (STEPS, steps)))
-        .args(args)
-        .current_dir(dir)
-        .stdin(std::process::Stdio::null())
-        .output()
+fn quiet(dir: &Path, args: &[&str], steps: Option<&Path>) -> std::io::Result<Output> {
+    let mut git = git_command();
+    let git = (git.args(args).current_dir(dir)).envs(steps.map(|steps| (STEPS, steps)));
+    output(git, None)
 }
 
-/// All of `from`, read on its own thread, so that git never waits for it to be.
-fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        if let Some(mut from) = from {
-            let _ = from.read_to_end(&mut out);
-        }
-        out
+/// What `git` came to, with `input` on its standard input, up to when it has ended itself.
+fn output(git: &mut Command, input: Option<&[u8]>) -> std::io::Result<Output> {
+    let mut child = git
+        .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    write_to(&mut child, input.unwrap_or_default());
+    let printed = Printed::of(&mut child, read_all);
+    let status = child.wait()?;
+    let (stdout, stderr) = printed.once_ended();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
     })
+}
+
+/// Writes `input` on the standard input of `child`, when that is a pipe, while its output is read: it
+/// may write before it has read it all, or exit then, and its status says why.
+fn write_to(child: &mut Child, input: &[u8]) {
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = input.to_vec();
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
+    }
+}
+
+fn read_all(from: &mut dyn Read) -> Vec<u8> {
+    let mut all = Vec::new();
+    let _ = from.read_to_end(&mut all);
+    all
+}
+
+/// What a command prints, read as it comes on threads of their own, so that it never waits for it
+/// to be, and one that is stuck can be ended.
+struct Printed {
+    out: Receiver<Vec<u8>>,
+    errors: Receiver<Vec<u8>>,
+    ended: Arc<AtomicBool>,
+}
+
+impl Printed {
+    /// Of `child`, whose output and errors are pipes. `read` makes of its errors what is kept.
+    fn of(
+        child: &mut Child,
+        read: impl FnOnce(&mut dyn Read) -> Vec<u8> + Send + 'static,
+    ) -> Printed {
+        let ended = Arc::<AtomicBool>::default();
+        Printed {
+            out: UntilEnded::kept(child.stdout.take(), &ended, read_all),
+            errors: UntilEnded::kept(child.stderr.take(), &ended, read),
+            ended,
+        }
+    }
+
+    /// Its output and its errors, once it has ended.
+    fn once_ended(self) -> (Vec<u8>, Vec<u8>) {
+        self.ended.store(true, Ordering::Release);
+        let all = |of: Receiver<_>| of.recv().unwrap_or_default();
+        (all(self.out), all(self.errors))
+    }
+}
+
+/// A pipe a command prints to, read up to what is in it once the command `ended`: what that
+/// started, as a hook does in the background, can keep it open for as long as it runs.
+struct UntilEnded<R> {
+    from: R,
+    ended: Arc<AtomicBool>,
+    /// How much is still read then: more than a pipe holds, should what is left go on printing.
+    rest: usize,
+}
+
+impl<R: Send + 'static> UntilEnded<R>
+where
+    Self: Read,
+    R: Read,
+{
+    /// What `read` makes of `from`, on a thread of its own.
+    fn kept(
+        from: Option<R>,
+        ended: &Arc<AtomicBool>,
+        read: impl FnOnce(&mut dyn Read) -> Vec<u8> + Send + 'static,
+    ) -> Receiver<Vec<u8>> {
+        let (send, kept) = std::sync::mpsc::channel();
+        let from = from.map(|from| UntilEnded {
+            from,
+            ended: ended.clone(),
+            rest: 1 << 20,
+        });
+        std::thread::spawn(move || {
+            if let Some(mut from) = from {
+                let _ = send.send(read(&mut from));
+                // What is left would be killed for printing to a pipe nothing reads.
+                let _ = std::io::copy(&mut from.from, &mut std::io::sink());
+            }
+        });
+        kept
+    }
+}
+
+#[cfg(unix)]
+impl<R: Read + std::os::fd::AsFd> Read for UntilEnded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        loop {
+            // Looked at first: what it printed is in the pipe by the time it has.
+            let ended = self.ended.load(Ordering::Acquire);
+            let wait = Timespec {
+                tv_sec: 0,
+                tv_nsec: if ended { 0 } else { 20_000_000 },
+            };
+            match poll(&mut [PollFd::new(&self.from, PollFlags::IN)], Some(&wait)) {
+                Ok(0) if ended => return Ok(0),
+                Ok(0) | Err(rustix::io::Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+                Ok(_) if !ended => return self.from.read(buf),
+                Ok(_) => {
+                    let most = buf.len().min(self.rest);
+                    let read = self.from.read(&mut buf[..most])?;
+                    self.rest -= read;
+                    return Ok(read);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+impl<R: Read> Read for UntilEnded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.from.read(buf)
+    }
 }
 
 /// A `git` command in `dir` with a process group of its own, for [`end`] to end what it starts
@@ -1382,8 +1548,8 @@ fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<V
 fn git_in_group(dir: &Path) -> Command {
     let mut command = git_command();
     (command.current_dir(dir))
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     // ssh would ask for a passphrase on the terminal the app was started in, if any, which stops
@@ -1397,8 +1563,8 @@ fn git_in_group(dir: &Path) -> Command {
 
 /// Ends `child`, a [`git_in_group`], and what it started. All of it is told to as by ctrl-c first:
 /// git removes its locks and what it received in part, and a hook puts back the changes it set
-/// aside.
-fn end(child: &mut std::process::Child) {
+/// aside. How it ended, when it had done what it was to by then.
+fn end(child: &mut Child) -> Option<ExitStatus> {
     #[cfg(unix)]
     if let Some(group) = (i32::try_from(child.id()).ok()).and_then(rustix::process::Pid::from_raw) {
         use rustix::process::{Signal, kill_process_group, test_kill_process_group};
@@ -1410,9 +1576,14 @@ fn end(child: &mut std::process::Child) {
             let told = Instant::now();
             while told.elapsed() < Duration::from_secs(given) {
                 // git ends before a hook does.
-                let ended = !matches!(child.try_wait(), Ok(None));
-                if ended && test_kill_process_group(group).is_err() {
-                    return;
+                let ended = child.try_wait();
+                if let Ok(Some(status)) = &ended
+                    && status.success()
+                {
+                    return Some(*status);
+                }
+                if !matches!(ended, Ok(None)) && test_kill_process_group(group).is_err() {
+                    return None;
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -1421,68 +1592,48 @@ fn end(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+    None
 }
 
 /// How `child` ended, or that it was made to as `wait` was cancelled when it `can_end`.
-fn ended(
-    child: &mut std::process::Child,
-    wait: &Wait,
-    can_end: impl Fn() -> bool,
-) -> Result<ExitStatus, String> {
+fn ended(child: &mut Child, wait: &Wait, can_end: impl Fn() -> bool) -> Result<ExitStatus, String> {
     let mut asked = false;
     loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(status);
+        }
         if wait.is_cancelled() && !asked {
             asked = true;
             if can_end() {
-                end(child);
-                return Err(CANCELLED.into());
+                return end(child).ok_or_else(|| CANCELLED.into());
             }
         }
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => return Ok(status),
-            None => std::thread::sleep(std::time::Duration::from_millis(5)),
-        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
 /// [`run`] for a command that may take long, with `input` on its standard input: it is ended when
-/// `wait` is cancelled, and its error then has what it said after the line [`CANCELLED`].
+/// `wait` is cancelled ([`Error::cancelled`]).
 fn run_long(dir: &Path, args: &[&str], input: &[u8], wait: &Wait) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
     let mut child = (git_in_group(dir).args(args))
-        .stdin(std::process::Stdio::piped())
+        .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| not_run(dir, &command, &e))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = input.to_vec();
-        // git may exit before reading it all; its status says why.
-        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
-    }
-    let (stdout, stderr) = (reader(child.stdout.take()), reader(child.stderr.take()));
-    let status = match ended(&mut child, wait, || true) {
-        Ok(status) => status,
-        Err(why) => {
-            // Not waited for long: something it started and that was not ended may keep it open.
-            let ended = std::time::Instant::now();
-            while !stderr.is_finished() && ended.elapsed().as_millis() < 200 {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            let said = (stderr.is_finished()).then(|| stderr.join().unwrap_or_default());
-            let said = String::from_utf8_lossy(&said.unwrap_or_default()).into_owned();
-            let message = format!("{why}\n{said}").trim_end().to_owned();
-            return Err(Error { command, message });
-        }
+    write_to(&mut child, input);
+    let printed = Printed::of(&mut child, read_all);
+    let status = ended(&mut child, wait, || true);
+    let (stdout, stderr) = printed.once_ended();
+    let status = status.map_err(|why| Error {
+        command: command.clone(),
+        message: said_after(why, &String::from_utf8_lossy(&stderr)),
+    })?;
+    let out = Output {
+        status,
+        stdout,
+        stderr,
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
-    finish(
-        command,
-        std::process::Output {
-            status,
-            stdout,
-            stderr,
-        },
-    )
+    finish(command, out)
 }
 
 /// The error for `git command`, which could not be started in `dir`: the folder may be gone, or
@@ -1505,7 +1656,7 @@ fn not_run(dir: &Path, command: &str, error: &std::io::Error) -> Error {
 }
 
 /// The output of `git command`, or its error when it failed.
-fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> {
+fn finish(command: String, out: Output) -> Result<Vec<u8>, Error> {
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -1573,6 +1724,40 @@ mod tests {
         let error = wait.during(|| repo.git_long(&slow)).unwrap_err();
         canceller.join().unwrap();
         assert_eq!(error.message, "cancelled");
+        assert!(started.elapsed().as_secs() < 30);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_ends_before_what_it_leaves_running() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), &["init", "-q"]).unwrap();
+        let repo = Repo::discover(dir.path()).unwrap();
+        let started = std::time::Instant::now();
+        // More than a pipe holds, and then something that goes on printing.
+        let after = dir.path().join("after");
+        let print = format!(
+            "alias.print=!yes all | head -c 300000; \
+             (sleep 1; echo more; touch '{0}'; sleep 60) & (yes & sleep 1; kill $!) &",
+            after.display()
+        );
+        let args = ["-c", &print, "print"];
+        let long = || Wait::default().during(|| repo.git_long(&args));
+        // More than a pipe holds on its input too, which it does not read.
+        let with = || repo.git_with(&args, &[], &[b'x'; 300_000]);
+        let ways: [&dyn Fn() -> Result<Vec<u8>, Error>; 3] = [&|| repo.git(&args), &long, &with];
+        for way in ways {
+            let _ = std::fs::remove_file(&after);
+            let out = way();
+            let out = out.unwrap();
+            let all = "all\n".repeat(75_000);
+            assert!(out.starts_with(all.as_bytes()), "{}", out.len());
+            // What it left is not killed for printing to no one.
+            while !after.exists() && started.elapsed().as_secs() < 30 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(after.exists());
+        }
         assert!(started.elapsed().as_secs() < 30);
     }
 

@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use detente_core::command::{Lines, Owner, Style};
+use detente_core::command::{AskedKind, Lines, Owner, Place, Style};
 use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::Icon;
@@ -17,7 +17,7 @@ use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
 
 use crate::code::style_color;
 use crate::reopen::Reopen;
-use crate::workspace::Workspace;
+use crate::workspace::{SideTab, Workspace};
 use crate::{NextActivity, PreviousActivity};
 
 /// The most entries the activity list keeps.
@@ -94,6 +94,23 @@ pub enum Did {
     ResolvedOutdated { number: u64, count: usize },
     /// Discarded the pending review of pull request `number`.
     Discarded { number: u64 },
+    /// Settled the agent's question, tour, or patch `id` named `title`, as `said`: answered it,
+    /// say, or withdrew it (AGENT-4, AGENT-5, AGENT-7).
+    Settled {
+        kind: AskedKind,
+        id: u64,
+        title: String,
+        said: String,
+        /// The code it was about.
+        place: Option<Place>,
+    },
+    /// Added findings `ids` to the list, or sent, fixed, or removed them, as `said` (AGENT-6).
+    /// `what` names them.
+    Findings {
+        ids: Vec<u64>,
+        what: String,
+        said: &'static str,
+    },
 }
 
 /// What the user did in a view, to list in the activity list (WORKSP-10).
@@ -253,6 +270,20 @@ impl Activity {
                 format!("resolve #{number} {}", counted(*count, "outdated thread"))
             }
             Did::Discarded { number } => format!("discard review #{number}"),
+            Did::Settled {
+                kind, title, said, ..
+            } => {
+                let kind = match kind {
+                    AskedKind::Question => "question",
+                    AskedKind::Tour => "tour",
+                    AskedKind::Patch => "patch",
+                };
+                format!("{kind} {title}: {said}")
+            }
+            Did::Findings { ids, what, said } => match ids.len() {
+                1 => format!("finding {what}: {said}"),
+                _ => format!("{what}: {said}"),
+            },
         }
     }
 }
@@ -392,6 +423,19 @@ impl Activity {
                 format!("#{number}"),
                 "discarded the review".into(),
             ),
+            Did::Settled {
+                kind, title, said, ..
+            } => {
+                let icon = match kind {
+                    AskedKind::Question => IconName::MessagesSquare,
+                    AskedKind::Tour => IconName::Play,
+                    AskedKind::Patch => IconName::Pencil,
+                };
+                (icon, said.clone(), title.clone())
+            }
+            Did::Findings { what, said, .. } => {
+                (IconName::TriangleAlert, what.clone(), (*said).into())
+            }
         };
         Shown { icon, what, detail }
     }
@@ -467,6 +511,16 @@ impl Workspace {
         let view = self.take_view_id();
         self.add_entry(view, None, did, owner, Some(reopen), cx);
         self.read_marks_now(cx);
+    }
+
+    /// Lists `did`, which was done in no view, in the activity list.
+    pub(crate) fn record_apart(&mut self, did: Did, owner: Owner, cx: &mut Context<Self>) {
+        self.add_entry(0, None, did, owner, None, cx);
+    }
+
+    /// Whether the agent has yet to read how `entry` was settled.
+    fn unread(&self, entry: &Activity) -> bool {
+        matches!(entry.did, Did::Settled { kind, id, .. } if !self.told.contains(&(kind, id)))
     }
 
     fn add_entry(
@@ -574,11 +628,14 @@ impl Workspace {
     fn live_check(&self, cx: &App) -> impl Fn(&Activity) -> bool + use<> {
         let views: HashSet<u64> = self.tabs().map(|t| t.id).collect();
         let highlights: HashSet<u64> = self.listed_highlights(cx).iter().map(|h| h.id).collect();
-        move |entry| match entry.did {
+        let findings: HashSet<u64> = self.findings.iter().map(|f| f.id).collect();
+        move |entry| match &entry.did {
             // One goes with its view, so a closed view has none to show.
             Did::Highlighted { highlight, .. } => {
-                views.contains(&entry.view) && highlights.contains(&highlight)
+                views.contains(&entry.view) && highlights.contains(highlight)
             }
+            Did::Settled { place, .. } => place.is_some(),
+            Did::Findings { ids, .. } => ids.iter().any(|id| findings.contains(id)),
             _ => views.contains(&entry.view) || entry.reopen.is_some(),
         }
     }
@@ -601,8 +658,31 @@ impl Workspace {
         }
         self.activity_at = Some(index);
         (self.activity_scroll).scroll_to_item(index, gpui::ScrollStrategy::Nearest);
-        if let Did::Highlighted { highlight, .. } = entry.did {
-            return self.show_highlight(highlight, window, cx);
+        match entry.did {
+            Did::Highlighted { highlight, .. } => {
+                return self.show_highlight(highlight, window, cx);
+            }
+            Did::Settled {
+                place: Some(place), ..
+            } => {
+                self.show_place(place, window, cx, |this, shown, _, cx| {
+                    if let Err(error) = shown {
+                        this.tell(error, cx);
+                    }
+                });
+                cx.notify();
+                return Ok(());
+            }
+            Did::Findings { ids, .. } => {
+                let listed = |id: &u64| self.findings.iter().any(|f| f.id == *id);
+                let first = ids.into_iter().find(listed);
+                self.show_side_tab(SideTab::Findings, cx);
+                return match first.filter(|id| self.selected_finding != Some(*id)) {
+                    Some(id) => self.select_finding(id, window, cx),
+                    None => Ok(()),
+                };
+            }
+            _ => {}
         }
         if !self.tabs().any(|tab| tab.id == entry.view) {
             let what = entry.reopen.ok_or("the view is gone")?;
@@ -718,6 +798,7 @@ impl Workspace {
                             };
                             let Shown { icon, what, detail } = entry.shown();
                             let whole = entry.summary();
+                            let unread = this.unread(entry);
                             h_flex()
                                 .id(("activity", i))
                                 .debug_selector(move || format!("activity-{i}"))
@@ -750,6 +831,16 @@ impl Workspace {
                                         .text_color(muted)
                                         .child(detail),
                                 )
+                                .when(unread, |d| {
+                                    d.child(
+                                        div()
+                                            .debug_selector(move || format!("activity-unread-{i}"))
+                                            .flex_none()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child("not read yet"),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .flex_none()
@@ -1048,6 +1139,30 @@ mod tests {
             (
                 entry(None, Did::Discarded { number: 12 }),
                 "discard review #12",
+            ),
+            (
+                entry(
+                    None,
+                    Did::Settled {
+                        kind: AskedKind::Question,
+                        id: 1,
+                        title: "Which name?".into(),
+                        said: "visibility_timeout".into(),
+                        place: None,
+                    },
+                ),
+                "question Which name?: visibility_timeout",
+            ),
+            (
+                entry(
+                    None,
+                    Did::Findings {
+                        ids: vec![1, 2],
+                        what: "2 findings".into(),
+                        said: "added",
+                    },
+                ),
+                "2 findings: added",
             ),
         ];
         for (entry, summary) in cases {

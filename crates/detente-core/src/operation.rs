@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::branches::Applied;
+use crate::branches::Back;
 use crate::git::{Error, Repo};
 
 /// An operation in progress.
@@ -65,6 +65,9 @@ impl fmt::Display for Operation {
 pub enum Started {
     /// It went through; said in a line.
     Done(String),
+    /// It did, but not all of the changes set aside for it ([`Repo::with_changes_aside`]) are back:
+    /// the rest is in the stash; said in a line.
+    StashKept(String),
     /// It stopped for conflicts, to be resolved and continued. git resolved and staged them all
     /// when they are as before and `rerere.autoupdate` is set.
     Conflicts,
@@ -182,6 +185,10 @@ impl Repo {
         what: &str,
         work: impl FnOnce(&Repo) -> Result<Started, String>,
     ) -> Result<Started, String> {
+        // A stash would end it, or keep it from going on.
+        if let Some(op) = self.operation() {
+            return Err(format!("could not {what}: a {op} is in progress"));
+        }
         let stash = self.set_aside(&format!("before the {what}"))?;
         let kept = "your changes are in the stash (Git > Stashes...)";
         let done = work(self);
@@ -194,19 +201,26 @@ impl Repo {
             };
         }
         let back = self.put_back(&stash);
-        if let Ok(Applied::Done(back)) = back {
-            return done.map(|done| match done {
-                Started::Done(said) => Started::Done(format!("{said}, and {back}")),
-                other => other,
-            });
+        if let Ok(Back::Done(but)) = &back {
+            return match done {
+                Ok(Started::Done(said)) => {
+                    let said = format!("{said}, and put your changes back{but}");
+                    Ok(match but.is_empty() {
+                        true => Started::Done(said),
+                        false => Started::StashKept(said),
+                    })
+                }
+                Err(why) if !but.is_empty() => Err(format!("{why}. Your changes are back{but}")),
+                done => done,
+            };
         }
         let said = match done {
             Ok(Started::Done(said)) | Err(said) => said,
             Ok(_) => format!("the {what} was not begun"),
         };
         match back {
-            Ok(_) => Ok(Started::StashConflicts(format!(
-                "{said}, {STASH_CONFLICTS}"
+            Ok(Back::Done(but) | Back::Conflicts(but)) => Ok(Started::StashConflicts(format!(
+                "{said}, {STASH_CONFLICTS}{but}"
             ))),
             Err(why) => Err(format!("{said}, but {kept}: {why}")),
         }
@@ -532,6 +546,7 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branches::Applied;
     use std::process::Command;
 
     fn try_git(dir: &Path, args: &[&str]) -> bool {
@@ -647,10 +662,31 @@ mod tests {
         let failed = repo.with_changes_aside("cherry-pick", picks("no-such"));
         assert!(failed.unwrap_err().starts_with("could not cherry-pick"));
         assert_eq!(status(&repo), "MM f\n");
+        std::fs::write(d.join("new"), "mine\n").unwrap();
+        let taken = repo.with_changes_aside("cherry-pick", |repo| {
+            std::fs::write(repo.root().join("new"), "of a hook\n").unwrap();
+            Err("it failed".into())
+        });
+        let said = "it failed. Your changes are back, but for new: something else is in its place, \
+                    and yours is in the stash (Git > Stashes...)";
+        assert_eq!(taken, Err(said.into()));
+        assert_eq!(status(&repo), "MM f\n?? new\n");
+        std::fs::remove_file(d.join("new")).unwrap();
+        let kept = repo.stashes().unwrap().remove(0).oid;
+        repo.drop_stash(&kept).unwrap();
         let stopped = repo.with_changes_aside("cherry-pick", picks("topic~1"));
         let said = "the cherry-pick stopped for conflicts: your changes are in the stash \
                     (Git > Stashes...)";
         assert_eq!(stopped, Ok(Started::StashConflicts(said.into())));
+        assert_eq!(repo.stashes().unwrap().len(), 1);
+
+        // None are set aside while it goes on: the stash would end it.
+        std::fs::write(d.join("f"), "both\n").unwrap();
+        git(d, &["add", "f"]);
+        let refused = repo.with_changes_aside("merge", |_| panic!("it was begun"));
+        let said = "could not merge: a cherry-pick is in progress";
+        assert_eq!(refused, Err(said.into()));
+        assert_eq!(repo.operation(), Some(Operation::CherryPick));
         assert_eq!(repo.stashes().unwrap().len(), 1);
     }
 

@@ -39,11 +39,20 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                         window: named.get(&name).copied(),
                     });
                 }
+                Cmd::SessionsIn { .. } => {
+                    let mut names: Vec<_> = named.keys().cloned().collect();
+                    names.sort();
+                    return Ok(Outcome::Sessions { names });
+                }
                 Cmd::Open { .. } => Outcome::Opened {
                     window,
                     view: 1,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
+                },
+                Cmd::DescribeSession { .. } => Outcome::Session {
+                    window: Some(window),
                 },
                 Cmd::Highlight { view: 9, .. } => return Err("no view 9".into()),
                 Cmd::Highlight { .. } => Outcome::Highlighted {
@@ -137,6 +146,7 @@ fn calls_share_the_named_sessions_window() {
             let command = match r.command {
                 Cmd::SessionWindow { .. } => "session_window",
                 Cmd::Open { .. } => "open",
+                Cmd::DescribeSession { .. } => "describe_session",
                 Cmd::Highlight { .. } => "highlight",
                 Cmd::EndSession { .. } => "end_session",
                 _ => "other",
@@ -149,11 +159,20 @@ fn calls_share_the_named_sessions_window() {
         [
             (Target::Focused, "session_window"),
             (Target::New, "open"),
+            (Target::Window(5), "describe_session"),
             (Target::Focused, "session_window"),
             (Target::Window(5), "highlight"),
             (Target::Focused, "end_session"),
         ],
         "each call finds the session's window first, and the second uses it"
+    );
+    let describes = Cmd::DescribeSession {
+        label: None,
+        dir: std::fs::canonicalize(dir).unwrap(),
+    };
+    assert_eq!(
+        seen[2].command, describes,
+        "the window made is told where the agent works"
     );
     assert!(
         seen.iter()
@@ -187,6 +206,7 @@ fn the_session_is_named_by_the_environment_else_the_repository() {
         .lock()
         .unwrap()
         .iter()
+        .filter(|r| !matches!(r.command, Cmd::DescribeSession { .. }))
         .map(|r| r.session.clone())
         .collect();
     assert_eq!(
@@ -198,6 +218,18 @@ fn the_session_is_named_by_the_environment_else_the_repository() {
             Some(label),
         ]
     );
+}
+
+#[test]
+fn the_help_names_the_skill_and_the_wait_command() {
+    let help = Command::cargo_bin("detente")
+        .unwrap()
+        .args(["agent", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("skills/detente"), "{help}");
+    assert!(help.contains("`detente wait`"), "{help}");
 }
 
 #[test]
@@ -217,6 +249,15 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
     agent(&socket, dir, &["open", r#"{"path":"a.rs"}"#])
         .assert()
         .success();
+    // An agent that lost its session's name is told those there are.
+    let elsewhere = ["--session", "other", "list_findings"];
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    agent(&socket, dir, &elsewhere)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::ends_with(format!(
+            ". Sessions with a window here: {name}. If one is yours, pass its name with --session\n"
+        )));
     agent(&socket, dir, &["highlight", r#"{"view":9,"start_line":1}"#])
         .assert()
         .code(1)
@@ -224,7 +265,7 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
     agent(&socket, dir, &["highlight", r#"{"start_line":1}"#])
         .assert()
         .code(1)
-        .stderr("error: highlight needs a view\n");
+        .stderr("error: highlight needs a view, or the path of a file one shows\n");
     agent(&socket, dir, &["nope"])
         .assert()
         .code(2)
@@ -238,7 +279,12 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|r| !matches!(r.command, Cmd::SessionWindow { .. }))
+        .filter(|r| {
+            !matches!(
+                r.command,
+                Cmd::SessionWindow { .. } | Cmd::SessionsIn { .. } | Cmd::DescribeSession { .. }
+            )
+        })
         .map(|r| format!("{:?}", r.target))
         .collect();
     assert_eq!(

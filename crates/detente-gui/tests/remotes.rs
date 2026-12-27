@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::git::Repo;
+use detente_core::remotes::Push;
 use detente_core::resolution::Session;
 use detente_gui::instance::Instance;
+use detente_gui::remotes::Sync;
 use detente_gui::workspace::Workspace;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Std::new("git")
@@ -61,9 +63,17 @@ fn open<'a>(
     d: &Path,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(detente_gui::init);
+    open_in(cx, d, Target::Focused)
+}
+
+fn open_in<'a>(
+    cx: &'a mut TestAppContext,
+    d: &Path,
+    target: Target,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let request = Request {
         id: 1,
-        target: Target::Focused,
+        target,
         session: None,
         named: false,
         command: Command::Open {
@@ -79,7 +89,7 @@ fn open<'a>(
     let opened = cx.foreground_executor().block_test(running);
     assert!(matches!(opened, Ok(Outcome::Opened { .. })), "{opened:?}");
     cx.run_until_parked();
-    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let w = cx.update(|cx| cx.global::<Instance>().windows.last().unwrap().clone());
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
     (w.workspace.clone(), vcx)
@@ -426,7 +436,10 @@ fn quitting_waits_for_changes_set_aside_to_come_back(cx: &mut TestAppContext) {
         vcx.run_until_parked();
     };
     let done = vcx.executor().timer(Duration::from_secs(5));
-    let pulling = vcx.update(|_, cx| detente_gui::busy::steps("Pulling...", cx, done));
+    let steps = |vcx: &mut VisualTestContext, done, went: fn(&()) -> bool| {
+        vcx.update(|_, cx| detente_gui::busy::steps("Pulling...", true, cx, done, went))
+    };
+    let pulling = steps(vcx, done, |_| true);
     for (answer, quit_now) in [("Cancel", 0), ("Quit Now", 1)] {
         quit(vcx);
         let (title, detail) = vcx.pending_prompt().expect("a question");
@@ -453,7 +466,139 @@ fn quitting_waits_for_changes_set_aside_to_come_back(cx: &mut TestAppContext) {
     quit(vcx);
     assert!(vcx.pending_prompt().is_none());
     assert_eq!(quits.get(), 3);
-    assert!(vcx.simulate_close());
+
+    // It does not when the changes are not back, to say so.
+    let done = vcx.executor().timer(Duration::from_secs(5));
+    let pulling = steps(vcx, done, |_| false);
+    quit(vcx);
+    vcx.simulate_prompt_answer("Quit When Done");
+    vcx.executor().advance_clock(Duration::from_secs(6));
+    vcx.run_until_parked();
+    assert!(vcx.pending_prompt().is_none());
+    assert_eq!(quits.get(), 3);
+    drop(pulling);
+    // Nor when that was so before the answer.
+    let done = vcx.executor().timer(Duration::from_secs(5));
+    let pulling = steps(vcx, done, |_| false);
+    quit(vcx);
+    vcx.executor().advance_clock(Duration::from_secs(6));
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Quit When Done");
+    vcx.run_until_parked();
+    assert_eq!(quits.get(), 3);
+    drop(pulling);
+
+    // What was written meanwhile is asked about then.
+    let done = vcx.executor().timer(Duration::from_secs(5));
+    let pulling = steps(vcx, done, |_| true);
+    assert!(!vcx.simulate_close());
+    vcx.simulate_prompt_answer("Quit When Done");
+    vcx.run_until_parked();
+    vcx.simulate_input("x");
+    vcx.executor().advance_clock(Duration::from_secs(6));
+    vcx.run_until_parked();
+    let (title, _) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Save unsaved edits?");
+    vcx.simulate_prompt_answer("Discard");
+    vcx.run_until_parked();
+    assert_eq!(vcx.cx.update(|cx| cx.windows().len()), 0);
+    drop(pulling);
+}
+
+#[gpui::test]
+fn what_a_pull_left_is_said_in_another_window_once_its_own_is_closed(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    std::fs::write(ours.join("a.rs"), "mine\n").unwrap();
+    let (_ws, vcx) = open(cx, &ours);
+    let (other, _) = open_in(&mut vcx.cx, &theirs, Target::New);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Stash and Pull");
+    // The pull has begun, and is not done.
+    while vcx.update(|_, cx| detente_gui::busy::unfinished(cx).is_none()) {
+        assert!(vcx.executor().tick(), "it was not begun");
+    }
+    let closes = vcx.update(|window, _| window.window_handle());
+    let _ = vcx
+        .cx
+        .update_window(closes, |_, window, _| window.remove_window());
+    vcx.cx.run_until_parked();
+    let said = other.read_with(&vcx.cx, |ws, _| ws.notice.clone()).unwrap();
+    assert!(
+        said.starts_with("ours: pulled 1 commit from origin/main into main, but"),
+        "{said}"
+    );
+}
+
+#[gpui::test]
+fn an_answer_is_of_the_branch_it_was_asked_about(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    commit(&ours, "ours\n");
+    git(&ours, &["branch", "side"]);
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    let (title, _) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Pull from origin/main first?");
+    git(&ours, &["switch", "-q", "side"]);
+    vcx.simulate_prompt_answer("Pull");
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "main is not checked out any more");
+
+    // Or of where that was pushed to.
+    git(&ours, &["switch", "-q", "main"]);
+    vcx.dispatch_action(detente_gui::ForcePush);
+    vcx.run_until_parked();
+    git(&ours, &["config", "branch.main.pushRemote", "../theirs"]);
+    vcx.simulate_prompt_answer("Push with Force");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert_eq!(said, "main is not pushed to origin/main any more");
+}
+
+#[gpui::test]
+fn a_pull_is_from_where_was_asked_about(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    git(&theirs, &["push", "-q", "origin", "main:other"]);
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    git(&ours, &["fetch", "-q"]);
+    commit(&ours, "ours\n");
+    git(&ours, &["config", "--unset", "pull.rebase"]);
+    let at = git(&ours, &["rev-parse", "main"]);
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    let (title, _) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Merge or rebase main?");
+    git(&ours, &["branch", "-q", "-u", "origin/other"]);
+    vcx.simulate_prompt_answer("Merge");
+    vcx.run_until_parked();
+    let said = "origin/main is not the upstream of main any more";
+    assert_eq!(notice(vcx, &ws), said);
+    assert_eq!(git(&ours, &["rev-parse", "main"]), at);
+}
+
+#[gpui::test]
+fn a_push_that_was_refused_is_said_in_another_window(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    commit(&ours, "ours\n");
+    let (ws, vcx) = open(cx, &ours);
+    let (other, _) = open_in(&mut vcx.cx, &theirs, Target::New);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.sync(Sync::Push(Push::Plain), window, cx));
+        window.remove_window();
+    });
+    vcx.cx.run_until_parked();
+    let said = other.read_with(&vcx.cx, |ws, _| ws.notice.clone());
+    let refused = "ours: main was not pushed: origin/main has commits it does not";
+    assert_eq!(said.as_deref(), Some(refused));
 }
 
 #[gpui::test]

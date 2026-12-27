@@ -17,7 +17,7 @@ The [diff](views.md#diff-view) of the uncommitted changes (Review > Show Changes
 
 A staged line has a tick beside its number, and a file staged in part a dashed box. Git > Discard File... discards the whole file. What you discard is also kept as a patch in `.git/detente/discarded/` for 30 days.
 
-Amend replaces the last commit, starting from its message. Git > Undo Last Commit takes the commit back: its changes stay staged, and its message is in the box again. When a hook refuses, what it says shows over the message, with a box to skip the hooks. During a merge, cherry-pick, or revert the message starts as the one git prepared, and the files that conflict lead to the [conflicts](conflicts.md).
+Amend replaces the last commit, starting from its message. It is for the commit that was the last when you ticked it: once another one is, it is off again. Git > Undo Last Commit takes the commit back: its changes stay staged, and its message is in the box again. When a hook refuses, what it says shows over the message, with a box to skip the hooks. During a merge, cherry-pick, or revert the message starts as the one git prepared, and the files that conflict lead to the [conflicts](conflicts.md).
 
 A submodule at another commit than the one recorded for it has Update in the place of Discard, which checks that commit out.
 
@@ -30,7 +30,7 @@ The file tree's header counts the commits the branch is ahead of its upstream an
 - **One arrow in place of both** follows amending or rebasing commits that are pushed. It pushes with force, once asked. Git > Push with Force... does the same: it names the commits of others it would replace, and is refused when the remote has some you have not fetched.
 - **A pull** merges or rebases as git is configured (`pull.rebase`). When it is not, and the branch has commits of its own, detente asks which. It opens the [conflicts](conflicts.md) when it stops for some.
 - **A push the remote refuses** offers what it needs: the pull, the push with force, or the fetch.
-- **Uncommitted changes in the way** of a pull, merge, rebase, cherry-pick, or revert: detente offers to stash them and to put them back after it. What can not be put back stays in the stash, and the notice names it.
+- **Uncommitted changes in the way** of a pull, merge, rebase, cherry-pick, or revert: detente offers to stash them and to put them back after it. What can not be put back stays in the stash, and the notice names it. Quitting meanwhile offers to wait for that.
 - **Cancel**, at the foot of the window once a fetch, pull, or push takes 5 s, ends git and its hooks as ctrl-c does.
 
 git and ssh can not ask for a password or a passphrase in detente, only in a window of their own (`SSH_ASKPASS`, a credential helper). Without one, load the key with `ssh-add`.
@@ -49,7 +49,7 @@ Git > Stash Changes... sets the uncommitted changes aside, with untracked files.
 
 `secondary-alt-g` (Git > Commit Graph) opens a tab with the commits, newest first, joined to their parents by lines, and the branches and tags at each. A cloud beside a branch says that its remote is at the same commit, and `+N` stands for N more labels. Uncommitted changes are listed over the commits. Without All branches, it has only the commits of what is checked out.
 
-`enter` or a click shows what a commit changed. `secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. `escape` goes back to the graph.
+`enter` or a click shows what a commit changed. `secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. `escape` goes back to the graph. `shift-f10` opens the menu of the commit chosen.
 
 Right-click a commit to:
 
@@ -58,7 +58,7 @@ Right-click a commit to:
 - merge it, rebase onto it, cherry-pick it, or revert it
 - open its pull request
 - start an [interactive rebase](#interactive-rebase) from it
-- move the checked out branch to it (Reset to Here...). It says how many commits the branch leaves behind, and how many are on no other branch. Keep Changes leaves what they changed staged, and Drop Changes does not. A reset that would lose uncommitted changes is refused.
+- move the checked out branch to it (Reset BRANCH to Here...). It says how many commits the branch leaves behind, and how many are on no other branch. Keep Changes leaves what they changed staged, and Drop Changes does not. A reset that would lose uncommitted changes is refused.
 
 ## Who changed a line
 

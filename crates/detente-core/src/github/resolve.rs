@@ -151,9 +151,13 @@ impl Repo {
         }
         args.extend(["--", to, spec]);
         self.git_transfer(&args).map_err(|e| {
+            let late = crate::remotes::cancelled_late(&e, "GitHub");
             let why = e.message.lines().find(|l| l.contains("[rejected]"));
             let why = why.map_or(e.message.as_str(), str::trim);
-            format!("could not push {branch}: {why}")
+            format!(
+                "could not push {branch}: {}",
+                late.as_deref().unwrap_or(why)
+            )
         })
     }
 
@@ -319,6 +323,22 @@ pub(super) mod tests {
         let error = repo.push_pull("them/fix", &pull).unwrap_err();
         assert!(error.contains("[rejected]"), "{error}");
         assert_eq!(at("them/n.git"), here);
+
+        // Cancelled once it was sent, it says that it may be there.
+        #[cfg(unix)]
+        {
+            use crate::remotes::tests::{cancelled, script};
+            git(repo.root(), &["reset", "-q", "--hard", &here]);
+            write(repo.root(), "last\n", "last");
+            let begun = dir.path().join("begun");
+            let hook = dir.path().join("them/n.git/hooks/post-receive");
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            script(&hook, &format!("touch '{}'\nsleep 5", begun.display()));
+            let (pushed, _) = cancelled(&begun, || repo.push_pull("them/fix", &pull));
+            let error = pushed.unwrap_err();
+            let said = "could not push them/fix: cancelled, but GitHub may have it";
+            assert!(error.starts_with(said), "{error}");
+        }
 
         pull.head_repository = None;
         assert!(repo.push_pull("them/fix", &pull).is_err(), "a deleted fork");

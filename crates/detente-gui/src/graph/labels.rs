@@ -85,7 +85,7 @@ pub(super) fn drawn(at: usize, labels: &[Label], narrow: bool, cx: &App) -> Vec<
             };
             chip(n, said(label, remotes))
                 .max_w(width)
-                .bg(color.opacity(if bold { 0.3 } else { 0.12 }))
+                .bg(crate::chrome::tint(color, if bold { 0.3 } else { 0.12 }))
                 .when(bold, |d| d.font_weight(gpui::FontWeight::BOLD))
                 .child(Icon::new(icon).xsmall().text_color(color))
                 .child(div().min_w_0().truncate().child(name.to_owned()))

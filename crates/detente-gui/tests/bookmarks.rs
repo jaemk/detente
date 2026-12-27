@@ -211,6 +211,7 @@ fn highlights_and_their_notes_last_between_runs(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     run(w.vcx, diff);
     let moved = ("a.rs".to_owned(), lines(3, 4), noted.2.clone());

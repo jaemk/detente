@@ -30,8 +30,8 @@ impl LineDecorationProvider for Marked {
             .map(|(row, mark)| {
                 LineDecoration::new(*row).with_background(match mark {
                     Mark::Title => theme.muted,
-                    Mark::Error => theme.danger.opacity(0.15),
-                    Mark::Warning => theme.warning.opacity(0.12),
+                    Mark::Error => crate::chrome::tint(theme.danger, 0.15),
+                    Mark::Warning => crate::chrome::tint(theme.warning, 0.12),
                 })
             })
             .collect()

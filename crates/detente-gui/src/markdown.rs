@@ -198,7 +198,7 @@ fn alert(title: &'static str, icon: &'static str, color: Hsla) -> gpui::Div {
         .py_1()
         .border_l_2()
         .border_color(color)
-        .bg(color.opacity(0.06))
+        .bg(crate::chrome::tint(color, 0.06))
         .child(
             h_flex()
                 .gap_1()

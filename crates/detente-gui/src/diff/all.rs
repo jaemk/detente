@@ -4,6 +4,7 @@
 //! computed as it comes near the view, with a placeholder of about its height until then.
 
 use super::*;
+use crate::find_bar::Sought;
 
 /// The other files' diffs kept; past it, those furthest from the view are dropped.
 const KEPT: usize = 100;
@@ -65,7 +66,7 @@ struct FileState {
     read_rows: Vec<Range<usize>>,
     moved: super::moved::MovedRows,
     found: Vec<(usize, Range<usize>)>,
-    found_of: String,
+    sought: Sought,
 }
 
 impl FileState {
@@ -95,7 +96,7 @@ impl FileState {
             read_rows: Vec::new(),
             moved: Default::default(),
             found: Vec::new(),
-            found_of: String::new(),
+            sought: Sought::default(),
         }
     }
 
@@ -121,7 +122,7 @@ impl FileState {
         swap(&mut self.read_rows, &mut view.read_rows);
         swap(&mut self.moved, &mut view.moved);
         swap(&mut self.found, &mut view.find.found);
-        swap(&mut self.found_of, &mut view.find.found_of);
+        swap(&mut self.sought, &mut view.find.sought);
     }
 }
 
@@ -325,6 +326,7 @@ impl DiffView {
             self.lay_out();
         }
         (self.anchor, self.columns, self.caret, self.press) = (None, None, None, None);
+        self.typed.lines = false;
         // Read again when its diff was about to be.
         let old = self.loading == Some(self.selected);
         let length = self.length();
@@ -501,10 +503,12 @@ impl DiffView {
         self.tell_length(index, length);
     }
 
-    /// The kept work tree files and their stamps when they were read.
+    /// The kept work tree files and their stamps when they were read, but for those to be read
+    /// again.
     pub(super) fn other_stamps(&self) -> Vec<(PathBuf, Stamp)> {
         let kept = self.all.iter().flat_map(|all| &all.kept);
-        kept.map(|(path, state)| (path.clone(), state.stamp))
+        kept.filter(|(_, state)| !state.old)
+            .map(|(path, state)| (path.clone(), state.stamp))
             .collect()
     }
 
@@ -784,10 +788,10 @@ impl DiffView {
             if !self.kept_fresh(index) {
                 self.compute_later(index, cx);
             }
+            let sought = (self.find.open).then(|| self.find.sought.clone());
             let kept = self.with_kept(index, |this| {
-                let query = this.find_query(cx);
-                if this.find.open && this.find.found_of != query {
-                    this.find_here(query);
+                if let Some(sought) = sought.filter(|sought| *sought != this.find.sought) {
+                    this.find_here(sought);
                 }
                 this.file_part(local - 1, window, cx)
             });

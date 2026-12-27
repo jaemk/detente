@@ -76,16 +76,18 @@ opens in the focused pane (`crates/detente-gui/tests/workspace.rs`).
 Tabs close by their `x`, a key, or the command `close`; a view with unsaved edits is not closed.
 Closing the shown tab shows the pane's tab used last, else its neighbor. Closing a pane's last
 tab closes the pane, unless it is the only one, and a split left with one child gives way to
-it. Splitting moves the focused pane's shown tab into a new pane beside it,
+it; the pane focused last before it is focused. Splitting moves the focused pane's shown tab into a new pane beside it,
 or into the parent split when that runs the same way. The file of a pane's only tab shows in both, the
 new view at the cursor, or at the first line in view when the cursor is not; one with unsaved edits is to
-be saved first, and another view alone does not split, and says so (`Workspace::split`). Neither is a file
+be saved first, and another view alone does not split, and says so (`Workspace::split`). `SplitFileRight` and
+`SplitFileDown` show the file in both whatever tabs the pane has (`Workspace::split_same`). Neither is a file
 with unsaved edits opened in a second tab: what goes to it shows the tab that has them, and `open` with a
 `pane` is refused (`Workspace::tab_of`, `CodeView::kept_beside`).
 
 What the window has to say, its notice and where the agent went, and what the diff in front has (why the last
 thing asked for failed, what was done, a discard asked about or done) is over the foot of the panes, with a
-button that takes it away (`Workspace::said_bars`, `chrome::over_foot`). The panes keep their size and place
+button that takes it away (`Workspace::said_bars`, `chrome::over_foot`); escape does too, when nothing else takes
+it (`DismissNotice`, in a file with vim's keys from normal mode). The panes keep their size and place
 as it comes and goes, so a click lands on what was under the pointer. Keys,
 in the `Workspace` key context:
 
@@ -101,12 +103,18 @@ in the `Workspace` key context:
 | NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
 | MoveTabToNextPane / MoveTabToPreviousPane | secondary-k shift-right / secondary-k shift-left |
 
+Without keys but in vim mode: `FocusPaneLeft`, `FocusPaneRight`, `FocusPaneAbove`, and `FocusPaneBelow` go by where
+the panes are (`crates/detente-gui/src/panes.rs`): of those that touch on that side, to the one focused last, and
+nowhere from the edge. From the leftmost pane left goes to the file tree when that shows, and right from the tree
+goes back. `ShowPrevious` shows what was shown before what is shown (`used::Used`), and then that again. Tests in
+`crates/detente-gui/tests/vim.rs`.
+
 A tab's label is as wide as its text, up to 72 characters. When the tabs do not fit their pane, those with
 more than 30 are cut down to 250 px, and then the strip scrolls.
 
 The last 20 closed tabs can be opened again, the latest first, each in its pane and place when
-the pane is still there: a file at its revision and line, a diff, or a pull request. Conflict
-views and diffs of patches are not kept.
+the pane is still there: a file at its revision and line, a diff, or a pull request. So can the conflicts of a
+repository, in the focused pane, while it has some. Diffs of patches are not kept.
 
 `GoToRecent` (Go > Go to Recent...) lists in the palette's place the last 50 files, diffs, pull
 requests, issues, and runs the window showed (`used::Used`), the latest first, without the one
@@ -216,6 +224,18 @@ most of its lines; its language's usual one when nothing is indented). Tab stops
 columns apart (4) in files, diffs, conflicts, and search results; what is drawn as text shows a tab
 as the spaces to the next stop (`detente_gui::tab_stops`).
 
+A character that is not drawn (a zero width space, a joiner between ASCII letters) or that has the
+text around it drawn in another order (a bidirectional control) makes code read as other code than it
+is. What is drawn as text has a filled box in its place, as many bytes as it has
+(`detente_core::invisible`, `tab_stops::expand`). The editor draws a file's text as it is, so a bar over the
+file says how many lines have such characters, as last read or saved, with Go to for the next one and
+Dismiss, which lasts until the file is shown anew (`code/invisible.rs`, `crates/detente-gui/tests/code.rs`). Joiners between
+letters of other scripts and in emoji, and a byte order mark at the start of a file, are not among them.
+
+Typing an opening bracket or a quote adds the closing one, unless `close_brackets` is off. A closing bracket typed
+first on its line, on or off, takes the indentation of the line that opens it, and the closing one that was added for
+that further down goes (`detente_core::brackets::typed`, `crates/detente-gui/tests/vim.rs`).
+
 ## WORKSP-4 Highlights and annotations
 
 A view shows highlights (line or character ranges with a style: focus, info, warning, error,
@@ -225,7 +245,7 @@ view, or id.
 
 Built: line highlights in code views (commands `highlight` and `clear`), drawn as a fill over
 the lines, a bar in the gutter, and a mark on the scrollbar, in the theme's primary, info,
-warning, danger, success, or red. Ids are unique within the window. A highlight belongs to
+warning, danger, success, or red. Ids are unique within the app. A highlight belongs to
 the file it was made on and is drawn while the view shows that file. `open` at lines places a
 focus highlight, replacing the one the last `open` placed in that view; going to a line from a diff
 places none. Each highlight is an
@@ -305,13 +325,14 @@ the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, 
 The `follow_agent` setting (on by default; WORKSP-12). With it off, and a key or button pressed
 in the window within the last 5 seconds, the moves of `open`, `open_diff`, `open_pr`, `focus`,
 `scroll`, `ask`, `tour`, `tour_findings`, and `propose_patch` are held: views open, reload, and get their highlights, but the focus, each pane's
-shown tab, and where views are stay. A bar at the top says where the agent moved (the last such
+shown tab, and where views are stay. A bar at the bottom says where the agent moved (the last such
 move), with Go there (`GoToAgent`, alt-g or cmd-ctrl-g on macOS, and in the Agent menu) and Dismiss; the agent's next move
 that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
 question's text box does not take the focus, and the tour's first step waits behind the bar
 (`crates/detente-gui/tests/tours.rs`). Nor does it with the setting on, while the user is typing: a text
-box or an editor has the focus, and a key or button was pressed within those 5 seconds
+box or an editor has the focus, and a key wrote a character within those 5 seconds. What was typed in
+a box that is gone, as the answer before, does not count
 (`crates/detente-gui/tests/questions.rs`).
 
 What the user writes is not interrupted, whatever the setting. Moves of an agent's session are held as
@@ -364,7 +385,8 @@ WORKSP-12) overrides this, and is read when the app starts.
 ## WORKSP-10 Activity
 
 A collapsible side panel lists what the agent did in the window, newest last: each open,
-highlight, and annotation, with its file, lines, style, and the time. Selecting an entry goes to
+highlight, and annotation, with its file, lines, style, and the time, and what became of what it asked,
+proposed, or found, so that both can look up what was decided. Selecting an entry goes to
 its view and lines. Next and previous buttons (and key bindings, default `]a` and `[a` in vim
 mode, alt-`]` and alt-`[` otherwise; WORKSP-12) step through the entries in order, so the user
 can walk through several highlights the agent made. Selecting or stepping to an entry whose
@@ -384,7 +406,15 @@ latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
 "you": a highlight made with ToggleHighlight, marking the work tree reviewed, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
-(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). A question (AGENT-4), a
+tour (AGENT-5), or a patch (AGENT-7) is listed once it is settled (`Did::Settled`): the answer or
+"dismissed"; "done" or the step it was ended at; "accepted" with how many of its files when not all, or
+"rejected" with the note, and "undone" when it is taken back; or "withdrawn", as the agent's. Until the agent has
+read the result the row says "not read yet". An entry leads to the place of the option chosen (else
+of the first option with one), the step the tour ended at, or the patch's first file. Findings (AGENT-6)
+are listed as they are added, sent to the agent, fixed, or removed (`Did::Findings`), and lead to the
+first of them still in the list
+(`crates/detente-gui/tests/questions.rs`, `crates/detente-gui/tests/findings.rs`). An entry on a
 review thread goes to the thread, or to its file once the thread is gone, and one on a viewed
 mark goes to the file (`DiffView::go_to_place`). Over the entries,
 the shown repository's kept highlights (WORKSP-4) are listed by file name and lines, each with its
@@ -451,7 +481,7 @@ and the operation in progress (`tree::Checkout`), or the commit when detached. T
 marks are listed off the UI thread, the tree keeping its rows until they
 arrive, when another repository or revision is shown and on Refresh; the marks are also read
 again, off the UI thread, when the window draws and they are older than 3 seconds
-(`MARKS_EVERY`), or once they are when it drew before that, so saves and staging show, and at once
+(`MARKS_EVERY`) and the work tree is another (ARCH-5), or once they are when it drew before that, so saves and staging show, and at once
 after a commit, a pull or another branch checked out, and a step of an operation continued, skipped, or
 aborted; a revision has none. Marks that name a file not
 listed, or no longer name one that was untracked or deleted, list the files again, the open
@@ -528,8 +558,8 @@ empty there; one that is not text shows why. A submodule diffs as the commit it 
 one it is at (`Repo::submodule_change`), an empty file says so, and one that became another kind
 of file (executable or not, a symbolic link, a submodule) has that beside its path
 (`Changed::mode`), and in the list when no line changed. Opening the same diff again reloads its tab. A
-work tree diff follows the work tree: every 2 seconds it lists the changed files again off the UI
-thread, and when the list or the shown file's size or time changed it shows the new list and
+work tree diff follows the work tree: every 2 seconds it looks whether that is another (ARCH-5),
+and then lists the changed files again off the UI thread, and when the list or the shown file's size or time changed it shows the new list and
 diffs the shown file again (`DiffView::check_work_tree`), with the reader where they were
 (`DiffView::stay`): the same line at the top of the view, the cursor on its line, the folds opened,
 what is selected while its lines are as they were, and an open comment box on its lines with the keys
@@ -594,7 +624,8 @@ shown as the new version has them, keeping the cursor's line; a file whose only 
 whitespace says so in place of rows (`crates/detente-gui/tests/diff.rs`).
 
 FindInDiff (also the Edit menu's Find in File) shows a bar over the rows whose text is found in the shown file's lines as it is
-typed, ignoring case unless it has an uppercase letter: each match is filled, the one gone to
+typed, ignoring case unless it has an uppercase letter, or as MatchCase, MatchWholeWord, and MatchExpression (NAVIGA-5)
+have it, whose buttons and keys the bars of a file, a diff, and the conflict view share (`find_bar.rs`): each match is filled, the one gone to
 more, and the cursor goes to the first at or after it, with the bar saying which of how many.
 FindNext and FindPrevious step from the cursor. Escape (in the bar, or in the rows with nothing
 selected) closes the bar and its fills; FindNext and FindPrevious still step through what it had.
@@ -716,7 +747,9 @@ the `theme` setting, following each window's appearance when it is `system`
 (`crates/detente-gui/src/settings.rs`), and color overrides per theme (`[colors.light]`,
 `[colors.dark]`; WORKSP-12) laid over gpui-component's theme files. In the dark theme menus, hovers, and
 pickers are a little lighter than the background, which a shadow does not set them off from. In the light theme
-comments are gray (`LIGHT_COMMENT`), unless the settings color them. The highlight styles share
+comments are gray (`LIGHT_COMMENT`), unless the settings color them, and the colors for what is added, a warning,
+an error, and other information are dark enough to read text in (`LIGHT_STATUS`); fills of them are
+lighter (`chrome::tint`). The highlight styles share
 their colors with the rest of the window: `focus` is the primary color, `error` the danger
 color, `added` the success color, and `removed` the red.
 `syntax_scheme` names one of `detente_core::settings::schemes::SCHEMES` (`default`: the theme's
@@ -850,6 +883,7 @@ notify = { agent = true, checks = true, reviews = true }  # desktop notification
 vim = false       # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
 wrap_lines = true # false: code views scroll long lines sideways (WORKSP-3)
+close_brackets = true # false: typing an opening bracket or a quote adds no closing one (WORKSP-3)
 tab_width = 4     # columns between the tab stops of code, 1 to 16 (WORKSP-3)
 restore_tabs = true  # false: opening a repository does not bring back its tabs (WORKSP-1)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
@@ -918,7 +952,8 @@ the finder's box, the find bar, and the other boxes is text (`vim::PICKER_CONTEX
 the line left showing, and `zM zR` close and open every fold; a motion, search, or jump landing
 in a closed fold opens it. The result editor has no folds.
 `gd` and `ctrl-]` go to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, `( )`, and `%` are jumps, which `ctrl-o` goes back to and
-`ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
+`ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). `gf` opens the file named at the cursor, from the
+repository's root or the shown file's directory, at the line after its name (`vim::file_at`). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
 Text objects include `ip ap` (whole lines) and `it at` (`vim::Object::{Paragraph, Tag}`). `:`
@@ -933,14 +968,20 @@ the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or 
 refuses all three), and
 `[range]s/pattern/replacement/[gic]` (`vim::substitutions`; ranges `%`, `.`, `$`, numbers, marks
 (`'a`), and `'<,'>`, which `:` in a visual mode starts with, each with offsets (`.+3`, `'a-1`) that must
-stay in the file; one alone goes to its line; with `c` it asks at each match, selected and in
-view, and stops once something else changed the text: `CodeView::vim_answer`). On such ranges too are `d`, `m` and `t` (`vim::put_lines`),
-`sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `ctrl-o` in insert mode runs one normal mode
+stay in the file; one alone goes to its line; `s` alone, `&&`, `&`, and `g&` do the last one again; with `c` it asks at each match, selected and in
+view, and stops once something else changed the text: `CodeView::vim_answer`). On such ranges too are `d` and `y` (with a register), `>` and `<`, `j`, `m` and `t` (`vim::put_lines`),
+`sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `u` and `red`, `bn` and `bp`, and `bd` and `clo` do what
+`u`, `ctrl-r`, `gt`, `gT`, and `:q` do. A command's name may be cut short as vim takes it (`vim::names`).
+In the box of a command or a search up and down go through what was entered before, tab completes a command's
+file, and `ctrl-r` puts in a register or, with `ctrl-w` after it, the word at the cursor
+(`crates/detente-gui/src/vim/typed.rs`). `ctrl-o` in insert mode runs one normal mode
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
 line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in
-the view and its search box until `q`; `@` plays them, `@@` the last played: each key once what the
-one before did is done, until a command fails (`Vim::played`). `ctrl-v` enters
+files and their search boxes until `q`; `@` plays them, `@@` the last played: each key once what the
+one before did is done, in the file shown by then, until a command fails or another view has the
+focus (`vim::Shared`). What was entered, the registers, macros, the last change
+and search, and marks of uppercase letters are kept for all files and windows (`vim::Shared`). `ctrl-v` enters
 block visual mode: the editor shows the cursor alone and the block's columns on each line are
 filled (`vim::block_ranges`); operators work per line, `I` and `A` repeat what is typed in the
 first line on the others.
@@ -948,9 +989,10 @@ first line on the others.
 Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` scroll a page (the
 lines in view less two, or the count's pages, leaving the cursor on the first line in view, or on the
 last on the way up, and at the file's end on its last line; in a diff view, a page of rows), and `ctrl-w`
-waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, `v` and `s`
-split right and down, `c` and `q` close the tab) and alone does nothing, in normal mode and a
-diff view's vim keys. `ctrl-[` does what escape does, in every mode of a code view and in its boxes
+waits for a window command (`h j k l` and the arrows the pane on that side, WORKSP-2, `W` and `w ctrl-w` the previous
+and next pane, `v` and `s` SplitFileRight and SplitFileDown, `c` and `q` close the tab) and alone does nothing. These,
+`ctrl-^` (ShowPrevious), `ctrl-o` and `ctrl-i`, and `gt gT` work in normal mode and wherever no text is typed
+(`Vim && !Input`). `ZZ` and `ZQ` are `:x` and `:q!`. `ctrl-[` does what escape does, in every mode of a code view and in its boxes
 (`VimSearch`). In insert mode `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before
 it, and `ctrl-h` a character, `ctrl-t` and `ctrl-d` indent the line a level more and less
 (`vim::shift_line`), and `ctrl-r` and a register types its text, in replace mode over the
@@ -987,8 +1029,8 @@ the mode began. The view scrolls with the end that moves. The same key or escape
 so does a click or a move elsewhere. These modes have the `VimVisual` key context beside `VimNormal`.
 
 `m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
-first character that is not blank. Marks belong to the view, name a file and place (so one in
-another file shows that file), and going to one is a jump. `'` and `` ` `` in place of the letter go to
+first character that is not blank. A lowercase letter's is in its file and view, an uppercase one's in the repository, from
+any of its views (one in another file shows that file), and going to one is a jump. They follow the edits made around them. `'` and `` ` `` in place of the letter go to
 where the last jump in the file was made from. `]a` and `[a` step through the
 agent's activity (WORKSP-10), and `]d` and `[d` through the problems (NAVIGA-10).
 
@@ -1035,9 +1077,17 @@ else put it there since; `"` and a letter pick another for the next command: `a`
 
 Diff views take vim's keys too, while the view itself has the focus (not its filter or a
 comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` a
-page, `gg G` to the first and last row, `]c [c` to the next and previous change, `]f [f` to the
-next and previous file, `]d [d` through the problems, `]a [a` through the activity, `gd` to the definition, and `y` copies the
-selected rows. Their key context is `VimDiff` beside `Diff`.
+page, `gg G` to the first and last row, or `G` with a count to that line of the new version, `]c [c` to the next and
+previous change, `]f [f` to the next and previous file, `]d [d` through the problems, `]a [a` through the activity, `gd` to the
+definition, and `y` copies the selected rows, or the cursor's. `w b 0 ^ $` move the caret, over the rows' ends too for the first two,
+`{ }` go to the empty rows, `* #` find the caret's word as a whole one, until something else is typed in the bar, `V` selects rows as the cursor moves until it, escape, or `y`, and
+`ctrl-e ctrl-y`, `zz zt zb`, and `H M L` are as in a file. Counts go with those that move, select, and scroll by rows
+(`crates/detente-gui/src/diff/motions.rs`). `v` still marks a file viewed. Enter in the find bar gives the rows the keys, for
+`n` and `N`. Their key context is `VimDiff` beside `Diff`.
+
+The commit graph and a rebase's page (GITOPS-8) have the `VimList` context while the list has the keys: `j k`, `gg G`, and
+`ctrl-d ctrl-u` move, `/` searches the commits, and `J K` move a commit of the rebase. In the file tree (WORKSP-13)
+`ctrl-d` and `ctrl-u` move half a page and `/` opens the search everywhere. Tests in `crates/detente-gui/tests/vim.rs`.
 
 Searches and marks are motions for an operator too: `d/text` deletes up to what the search
 finds, and `d'a` the lines to mark `a` (`crates/detente-gui/tests/code.rs`). The conflict view
@@ -1057,7 +1107,7 @@ A fetch or push adds how far it is, from git's progress (`45%, 12 MiB`), also in
 the diff of a pull request that opens. After 5 s a wait adds for how long it has lasted, and has
 a Cancel when it can be ended: a read, which then fails with "cancelled" (a pull request offers
 Try again), or the git command of a push or of merging the base, which says "stopping" until it has. Cancel ends
-the wait it is beside, and no other. Nothing that was sent to GitHub
+the wait it is beside, and no other (`busy::Id`). Nothing that was sent to GitHub
 is given up on, as it may have been done. After 30 s without a sign of progress it says that the
 connection may be down.
 

@@ -2,17 +2,23 @@
 //! unfinished tour's current step, its Markdown note, the user's verdict and comment on it,
 //! the list of its steps, and buttons to move between them or end it. Each step shows its file or diff in the window.
 
-use detente_core::command::{Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
+use detente_core::command::{
+    AskedKind, Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict, check_each,
+    first_said,
+};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
+use crate::activity::{Did, counted};
+use crate::chrome::{focused, written};
+use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
 /// A tour given in a window, and where it stands.
 pub struct Touring {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub steps: Vec<Step>,
     /// The index of the step shown.
@@ -31,6 +37,11 @@ pub struct Touring {
     /// The reaction each step's finding was last given, or started from: a step not changed
     /// since leaves its finding as the findings list has it.
     synced: Vec<Reaction>,
+    /// Whether each step was shown.
+    seen: Vec<bool>,
+    /// Whether the agent cancelled it while the user wrote a comment: it stays in the panel until
+    /// they leave it, as [`crate::questions::Asked::kept`] does.
+    pub(crate) kept: bool,
 }
 
 impl Workspace {
@@ -45,22 +56,34 @@ impl Workspace {
         if steps.is_empty() {
             return Err("a tour needs steps".into());
         }
-        for (i, step) in steps.iter().enumerate() {
-            self.check_shown(&step.place, cx)
-                .map_err(|e| format!("step {i}: {e}"))?;
-        }
-        let id = self.next_tour;
-        self.next_tour += 1;
+        let shown = |step: &Step| self.check_shown(&step.place, cx);
+        check_each("step", &steps, |step| &step.note, shown)?;
+        let id = ids::next(Counted::Tour, cx);
         let comment = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 6)
                 .placeholder("Comment on this step")
         });
         cx.observe(&comment, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(
+            &comment,
+            window,
+            move |this, comment, event: &InputEvent, window, cx| {
+                let left = matches!(event, InputEvent::Blur) && !focused(comment, window, cx);
+                if left && written(comment, cx).is_none() {
+                    this.leave_tour(id, window, cx);
+                }
+            },
+        )
+        .detach();
+        for tour in &mut self.tours {
+            tour.kept &= focused(&tour.comment, window, cx);
+        }
         let first = self.open_tour().is_none();
         self.tours.push(Touring {
             id,
             reactions: vec![Reaction::default(); steps.len()],
+            seen: vec![false; steps.len()],
             steps,
             current: 0,
             listed: false,
@@ -69,7 +92,9 @@ impl Workspace {
             marks: Vec::new(),
             findings: Vec::new(),
             synced: Vec::new(),
+            kept: false,
         });
+        self.watch_lines(cx);
         if first {
             self.show_step(id, window, cx);
         }
@@ -177,12 +202,16 @@ impl Workspace {
         if tour.status == TourStatus::Pending {
             reactions[tour.current].comment = written(&tour.comment, cx);
         }
+        for (i, reaction) in reactions.iter_mut().enumerate() {
+            reaction.finding = tour.findings.get(i).copied();
+            reaction.seen = tour.seen[i];
+        }
         Ok((tour.status, tour.current, reactions))
     }
 
-    /// The oldest tour not finished or cancelled.
+    /// The tour the panel shows: the oldest not finished or cancelled, or kept.
     pub fn open_tour(&self) -> Option<&Touring> {
-        self.tours.iter().find(|t| t.status == TourStatus::Pending)
+        (self.tours.iter()).find(|t| t.status == TourStatus::Pending || t.kept)
     }
 
     fn pending_tour(&mut self, id: u64) -> Result<&mut Touring, String> {
@@ -221,16 +250,20 @@ impl Workspace {
         Ok(())
     }
 
-    /// Moves the open tour `by` steps, when that stays within it.
+    /// Moves the open tour `by` steps, when that stays within it. One past the last ends it, as
+    /// Done does.
     pub fn step_tour(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tour) = self.open_tour() else {
             return;
         };
-        let to = tour.current as isize + by;
-        if to >= 0 && (to as usize) < tour.steps.len() {
-            let id = tour.id;
-            let _ = self.go_to_step(id, to as usize, window, cx);
-        }
+        let (id, count) = (tour.id, tour.steps.len());
+        let Some(to) = tour.current.checked_add_signed(by) else {
+            return;
+        };
+        let _ = match to < count {
+            true => self.go_to_step(id, to, window, cx),
+            false => self.close_tour(id, true, window, cx),
+        };
     }
 
     /// Sets (or, when already set, clears) the user's verdict on tour `id`'s step shown.
@@ -251,9 +284,13 @@ impl Workspace {
         Ok(())
     }
 
-    /// Ends tour `id` as the user finishing it.
+    /// Ends tour `id` for the user: finished when they saw its last step, else ended early.
     pub fn finish_tour(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
-        self.end_tour(id, TourStatus::Done, cx)
+        let status = match self.pending_tour(id)?.seen.last() {
+            Some(true) => TourStatus::Done,
+            _ => TourStatus::Ended,
+        };
+        self.end_tour(id, status, cx)
     }
 
     /// Cancels tour `id` if it is still under way.
@@ -266,7 +303,7 @@ impl Workspace {
 
     /// Ends tour `id`, finished by the user when `done`, else cancelled if still under way.
     /// When it was the tour shown, the next one's step shows, and the focus moves on from its
-    /// comment box when that had it.
+    /// comment box when that had it. One cancelled while the user writes there is kept.
     pub(crate) fn close_tour(
         &mut self,
         id: u64,
@@ -279,18 +316,36 @@ impl Workspace {
             true => self.finish_tour(id, cx)?,
             false => self.cancel_tour(id, cx)?,
         }
-        if !shown {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id && shown) else {
             return Ok(());
+        };
+        let typing = focused(&tour.comment, window, cx);
+        tour.kept = typing && !done;
+        if !tour.kept {
+            self.go_on_from_tour(typing, window, cx);
         }
-        let typing = (self.tours.iter().find(|t| t.id == id))
-            .is_some_and(|t| t.comment.focus_handle(cx).is_focused(window));
+        Ok(())
+    }
+
+    /// Takes tour `id` out of the panel when it is kept there.
+    fn leave_tour(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id && t.kept) else {
+            return;
+        };
+        tour.kept = false;
+        let typing = focused(&tour.comment, window, cx);
+        self.go_on_from_tour(typing, window, cx);
+        cx.notify();
+    }
+
+    /// Shows the next tour's step, and moves the focus on when the box of the one gone had it.
+    fn go_on_from_tour(&mut self, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.open_tour().map(|t| t.id) {
             self.show_step(next, window, cx);
         }
         if typing {
             self.focus_shown(window, cx);
         }
-        Ok(())
     }
 
     fn end_tour(
@@ -303,6 +358,27 @@ impl Workspace {
         let at = tour.current;
         tour.reactions[at].comment = written(&tour.comment, cx);
         tour.status = status;
+        let (said, owner) = match status {
+            TourStatus::Cancelled => ("withdrawn".into(), Owner::Agent),
+            TourStatus::Ended => {
+                let said = format!("ended at step {} of {}", at + 1, tour.steps.len());
+                (said, Owner::User)
+            }
+            _ => ("done".into(), Owner::User),
+        };
+        let first = &tour.steps[0];
+        let title = match tour.findings.len() {
+            0 => first_said(&first.note).unwrap_or_else(|| first.place.describe()),
+            findings => counted(findings, "finding"),
+        };
+        let settled = Did::Settled {
+            kind: AskedKind::Tour,
+            id,
+            title,
+            said,
+            place: Some(tour.steps[at].place.clone()),
+        };
+        self.record_apart(settled, owner, cx);
         self.sync_finding(id, at, cx);
         self.clear_step_marks(id, cx);
         cx.notify();
@@ -313,14 +389,12 @@ impl Workspace {
     /// step's.
     fn show_step(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_step_marks(id, cx);
-        let Some((at, step)) = self
-            .tours
-            .iter()
-            .find(|t| t.id == id)
-            .and_then(|t| Some((t.current, t.steps.get(t.current).cloned()?)))
-        else {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        let at = tour.current;
+        tour.seen[at] = true;
+        let step = tour.steps[at].clone();
         let place = step.place.clone();
         self.show_place(place, window, cx, move |this, shown, _, cx| match shown {
             Ok(view) => this.mark_step(id, at, view, step, cx),
@@ -501,8 +575,17 @@ impl Workspace {
                 button.outline()
             }
         };
-        let agree = judge("agree", "Agree", Verdict::Agree);
-        let dismiss = judge("dismiss-step", "Dismiss", Verdict::Dismiss);
+        let context = Some(crate::WORKSPACE_CONTEXT);
+        let agree = judge("agree", "Agree", Verdict::Agree).tooltip_with_action(
+            "Agree with this step",
+            &crate::AcceptFinding,
+            context,
+        );
+        let dismiss = judge("dismiss-step", "Dismiss", Verdict::Dismiss).tooltip_with_action(
+            "Dismiss this step",
+            &crate::DismissFinding,
+            context,
+        );
         let line = self.step_line(tour, cx);
         let list = tour.listed.then(|| self.step_list(tour, cx));
         // Done and End tour both finish it with what was judged so far.
@@ -516,9 +599,16 @@ impl Workspace {
                     }
                 }))
         };
-        let context = Some(crate::WORKSPACE_CONTEXT);
-        let done = finishes("done", "Done").primary();
-        let end = finishes("end-tour", "End tour").ghost();
+        let withdrawn = tour.kept.then(|| {
+            let leave = cx.listener(move |this, _, window, cx| this.leave_tour(id, window, cx));
+            crate::chrome::withdrawn("The agent ended this tour", &tour.comment, leave, cx)
+        });
+        let done = (finishes("done", "Done").primary()).tooltip_with_action(
+            "End the tour",
+            &crate::NextStep,
+            context,
+        );
+        let end = (finishes("end-tour", "End tour").ghost()).tooltip("End the tour at this step");
         Some(
             v_flex()
                 .id("tour")
@@ -557,7 +647,7 @@ impl Workspace {
                                 .child(crate::markdown::text(("mark", i), &note))
                         })),
                 )
-                .child(
+                .child(withdrawn.unwrap_or_else(|| {
                     crate::chrome::section_foot(cx)
                         .child(h_flex().gap_2().child(agree).child(dismiss))
                         .child(Textarea::new(&tour.comment))
@@ -591,53 +681,9 @@ impl Workspace {
                                     done
                                 })
                                 .child(end),
-                        ),
-                )
+                        )
+                }))
                 .into_any_element(),
         )
-    }
-}
-
-/// The first line a Markdown `note` says, without the marks of a heading, a list, a quote, or
-/// bold. None for one that starts with code.
-fn first_said(note: &str) -> Option<String> {
-    let marks = |word: &str| word.trim_matches('#').is_empty() || [">", "-", "*"].contains(&word);
-    let bare = |line: &str| {
-        let mut line = line.trim();
-        while let Some((first, rest)) = line.split_once(' ')
-            && marks(first)
-        {
-            line = rest.trim_start();
-        }
-        line.to_owned()
-    };
-    let line = (note.lines().map(bare)).find(|line| line.chars().any(char::is_alphanumeric))?;
-    (!line.starts_with("```")).then(|| line.replace("**", ""))
-}
-
-/// The text written in `comment`, trimmed, when there is any.
-fn written(comment: &Entity<TextareaState>, cx: &gpui::App) -> Option<String> {
-    let text = comment.read(cx).value().trim().to_owned();
-    (!text.is_empty()).then_some(text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::first_said;
-
-    #[test]
-    fn a_step_is_listed_by_the_first_line_of_its_note() {
-        for (note, said) in [
-            ("The **only** check\n\nIt is here.", Some("The only check")),
-            ("\n\n## The `Push` call\n", Some("The `Push` call")),
-            ("- one\n- two", Some("one")),
-            ("> ### Quoted", Some("Quoted")),
-            ("--force is not checked", Some("--force is not checked")),
-            ("```rust\nfn a() {}\n```", None),
-            (" \n", None),
-            ("---\ntext", Some("text")),
-        ] {
-            assert_eq!(first_said(note).as_deref(), said, "{note:?}");
-        }
     }
 }

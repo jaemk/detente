@@ -196,6 +196,57 @@ fn keys_are_bound_and_unbound_by_the_settings(cx: &mut TestAppContext) {
     assert_eq!(panes(vcx), 3, "without settings the defaults are back");
 }
 
+/// How well `text` reads on `background`, from 1 to 21 (WCAG's contrast ratio).
+fn contrast(text: gpui::Hsla, background: gpui::Hsla) -> f32 {
+    let light = |color: gpui::Hsla| {
+        let color = gpui::Rgba::from(color);
+        let part = |c: f32| match c <= 0.04045 {
+            true => c / 12.92,
+            false => ((c + 0.055) / 1.055).powf(2.4),
+        };
+        0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
+    };
+    let (a, b) = (light(text) + 0.05, light(background) + 0.05);
+    a.max(b) / a.min(b)
+}
+
+#[gpui::test]
+fn text_in_a_theme_s_colors_reads_well(cx: &mut TestAppContext) {
+    use gpui::component::theme::Theme;
+    cx.update(detente_gui::init);
+    for name in ["light", "dark"] {
+        let settings = Settings::parse(&format!("theme = \"{name}\"")).unwrap();
+        cx.update(|cx| settings::set(settings, cx));
+        let theme = cx.update(|cx| Theme::global(cx).clone());
+        for (what, color) in [
+            ("added", theme.success),
+            ("removed", theme.red),
+            ("warning", theme.warning),
+            ("error", theme.danger),
+            ("info", theme.info),
+            ("green", theme.green),
+            ("yellow", theme.yellow),
+            ("muted", theme.muted_foreground),
+        ] {
+            let on = |background| contrast(color, background);
+            assert!(
+                on(theme.background) >= 4.5,
+                "{name} {what}: {}",
+                on(theme.background)
+            );
+            assert!(
+                on(theme.sidebar) >= 4.5,
+                "{name} {what}: {}",
+                on(theme.sidebar)
+            );
+            // As a chip has it.
+            let fill = detente_gui::chrome::tint(color, 0.15);
+            let chip = on(theme.background.blend(fill));
+            assert!(chip >= 3.9, "{name} {what} on its own fill: {chip}");
+        }
+    }
+}
+
 #[gpui::test]
 fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
     use gpui::Hsla;

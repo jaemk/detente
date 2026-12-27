@@ -32,7 +32,7 @@ A row says whether the pull request conflicts with its base, how many approve (a
 
 A pull request of a repository you have no folder of offers Clone, which puts it in `~/src/OWNER/NAME` as [`detente clone`](cli.md) does, or Open in Browser.
 
-One you opened before shows at once as it was read last, also after a restart, and then updates, at the line you left it. `read_ahead` under `[github]` in the [settings](settings.md) reads those that ask for your review before you open them.
+One you opened before shows at once as it was read last, also after a restart, and then updates, at the line you left it. `read_ahead` under `[github]` in the [settings](settings.md) reads those that ask for your review, and your own that you opened before, ahead of time.
 
 ### The inbox
 
@@ -123,7 +123,7 @@ Resolve outdated resolves every open thread on lines that changed since.
 |--------|------|
 | Comment (`secondary-enter`) | submits the pending comments and the summary |
 | Approve, Request changes | submits them with that verdict; not on your own pull request |
-| Approve and merge | approves, and merges as Actions offers first: at once, through the merge queue, or with auto-merge while a check or another review is missing. It asks first |
+| Approve and merge, or Approve and queue with a merge queue | approves, and merges as Actions offers first: at once, through the merge queue, or with auto-merge while a check or another review is missing. It asks first |
 | Discard | drops the pending comments, once confirmed |
 
 Others see nothing until you submit. The review is of the commit you read: when another is pushed meanwhile, the header says so first.
@@ -208,7 +208,7 @@ The plus over the list, or Review > New Pull Request..., opens one from the bran
 1. Choose the branch to open it into. The form lists the commits, the files that conflict with the base, and Changes, which shows the diff.
 2. Write a title and description. They start from the commits or the repository's template, and buttons choose among several.
 3. Add reviewers, assignees, and labels, and check Draft if it is one.
-4. Push and open pushes the branch and opens the pull request.
+4. Push and open (Open when the branch is pushed already) pushes the branch and opens the pull request.
 
 ## Issues
 

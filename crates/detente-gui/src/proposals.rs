@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use detente_core::command::{Message, Outcome, ProposalStatus};
+use detente_core::command::{AskedKind, Message, Outcome, Owner, Place, ProposalStatus};
 use detente_core::git::Repo;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -13,12 +13,15 @@ use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaSt
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
-use crate::chrome::PathText;
+use crate::activity::{Did, counted};
+use crate::chrome::{PathText, focused};
+use crate::comments::fill;
+use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
 /// A patch proposed in a window.
 pub struct Proposing {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub repo: Repo,
     pub patch: String,
@@ -39,7 +42,8 @@ pub struct Proposing {
     pub status: ProposalStatus,
     /// Why accepting it last failed, or the last edit was refused.
     pub error: Option<String>,
-    /// Whether accepting it failed since the agent last read where it stands.
+    /// Whether accepting it failed, or was refused for unsaved edits, since the agent last read
+    /// where it stands.
     pub(crate) failed: bool,
     /// Whether `error` is git's, of applying it.
     unapplied: bool,
@@ -108,13 +112,60 @@ impl Patched {
 }
 
 impl Proposing {
-    /// What went wrong, for the user: the agent is told what git said.
-    fn said(&self) -> Option<String> {
+    /// Its title, else the files it changes.
+    pub(crate) fn name(&self) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            let files = self.paths.iter().map(|path| path.display().to_string());
+            files.collect::<Vec<_>>().join(", ")
+        })
+    }
+
+    /// What the user, or the agent, decided about it.
+    fn outcome(&self) -> String {
+        match (self.status, &self.files, &self.note) {
+            (ProposalStatus::Accepted, Some(files), _) => {
+                let of = counted(self.paths.len(), "file");
+                format!("accepted {} of {of}", files.len())
+            }
+            (ProposalStatus::Accepted, None, _) => "accepted".into(),
+            (ProposalStatus::Rejected, _, Some(note)) => format!("rejected: {note}"),
+            (ProposalStatus::Rejected, _, None) => "rejected".into(),
+            _ => "withdrawn".into(),
+        }
+    }
+
+    /// The entry of the activity list for it, settled as `said`, which leads to the first of its
+    /// files.
+    fn settled(&self, said: String) -> Did {
+        let files = self.files.as_ref().unwrap_or(&self.paths);
+        let place = files.first().map(|path| Place {
+            repo: self.repo.root().to_path_buf(),
+            path: path.clone(),
+            rev: None,
+            lines: None,
+            diff: false,
+            base: None,
+            pull: None,
+        });
+        Did::Settled {
+            kind: AskedKind::Patch,
+            id: self.id,
+            title: self.name(),
+            said,
+            place,
+        }
+    }
+
+    /// What went wrong, for the user: the agent is told what git said, once it asks.
+    pub fn said(&self) -> Option<String> {
         let error = self.error.clone()?;
         let stale = "it does not apply to its files as they are now";
         Some(match (self.unapplied, self.replaces.is_some()) {
             (false, _) => error,
             (true, true) => stale.into(),
+            (true, false) if self.failed => {
+                format!("{stale}. The agent reads that when it next asks about the patch")
+            }
             (true, false) => format!("{stale}: the agent was told, and can propose it again"),
         })
     }
@@ -124,6 +175,19 @@ impl Proposing {
         self.editor
             .as_ref()
             .is_some_and(|e| e.read(cx).value().as_str() != self.patch)
+    }
+}
+
+/// What the user wrote of a patch, an edit or a note, when the agent cancelled it.
+pub(crate) struct Withdrawn {
+    pub(crate) text: Entity<TextareaState>,
+    /// What the box held before they wrote there.
+    began: String,
+}
+
+impl Withdrawn {
+    pub(crate) fn written(&self, cx: &gpui::App) -> bool {
+        self.text.read(cx).value().trim() != self.began.trim()
     }
 }
 
@@ -151,12 +215,6 @@ fn busy(id: u64) -> String {
     format!("git is still working on proposal {id}")
 }
 
-/// Whether the box editing a patch has the focus.
-fn typing(editor: &Entity<TextareaState>, window: &Window, cx: &gpui::App) -> bool {
-    use gpui::Focusable;
-    editor.focus_handle(cx).is_focused(window)
-}
-
 impl Workspace {
     /// Shows `patch` against `repo`'s work tree, as `patched` read it, as a diff in the focused
     /// pane, behind what is there while the user is writing about another patch. Returns the
@@ -179,8 +237,7 @@ impl Workspace {
         let view = self.resume(behind, window, cx, |this, window, cx| {
             this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
         })?;
-        let id = self.next_proposal;
-        self.next_proposal += 1;
+        let id = ids::next(Counted::Patch, cx);
         self.proposals.push(Proposing {
             id,
             repo,
@@ -279,6 +336,9 @@ impl Workspace {
                 }
                 let (repo, title) = (p.repo.clone(), p.title.clone());
                 let replaces = p.replaces;
+                // The box kept of a cancelled one is still written in.
+                let own = (this.patches_withdrawn.iter().map(|w| w.text.clone()))
+                    .find(|text| focused(text, window, cx));
                 let shown = read.and_then(|patched| {
                     let patched = Patched {
                         replaces,
@@ -286,6 +346,9 @@ impl Workspace {
                     };
                     this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
                 });
+                if let Some(text) = own {
+                    text.update(cx, |text, cx| text.focus(window, cx));
+                }
                 let failed = match this.proposing(id) {
                     Ok(p) => match shown {
                         Ok(view) => {
@@ -336,9 +399,16 @@ impl Workspace {
 
     /// [`Self::proposal`] for the agent, which it tells once that accepting it failed: what
     /// waits for the user then ends, though the proposal is still pending.
-    pub(crate) fn told_proposal(&mut self, id: u64) -> Result<Outcome, String> {
+    pub(crate) fn told_proposal(
+        &mut self,
+        id: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<Outcome, String> {
         let p = self.proposing(id)?;
         let failed = std::mem::take(&mut p.failed) && p.status == ProposalStatus::Pending;
+        if failed {
+            cx.notify();
+        }
         let mut outcome = self.proposal(id)?;
         if let (true, Outcome::Proposal { status, .. }) = (failed, &mut outcome) {
             *status = ProposalStatus::Failed;
@@ -361,7 +431,7 @@ impl Workspace {
         if p.deciding {
             return Err(busy(id));
         }
-        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        let typing = p.editor.take().is_some_and(|e| focused(&e, window, cx));
         p.cancelling = false;
         p.rejecting = None;
         p.editor = open.then(|| {
@@ -450,7 +520,7 @@ impl Workspace {
         p.failed = false;
         p.cancelling = false;
         let same = p.editor.as_ref().map(|e| e.read(cx).value().to_string()) == typed;
-        let typing = same && p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        let typing = same && p.editor.take().is_some_and(|e| focused(&e, window, cx));
         let view = p.view;
         if typing {
             self.focus_shown(window, cx);
@@ -491,10 +561,16 @@ impl Workspace {
         let files = both_names(p.files.as_ref().unwrap_or(&p.paths), &p.renamed);
         let root = p.repo.root().to_path_buf();
         if let Some(why) = self.unsaved_among(&root, &files, cx) {
+            let p = self.proposing(id)?;
+            p.error = Some(why.clone());
+            p.failed = true;
+            p.unapplied = false;
+            cx.notify();
             return Err(why);
         }
         let p = self.proposing(id)?;
         p.deciding = true;
+        p.error = None;
         p.failed = false;
         p.unapplied = false;
         p.rejecting = None;
@@ -653,7 +729,7 @@ impl Workspace {
     }
 
     /// Records pending proposal `id` as decided, once an accepted one is applied, and closes its
-    /// diff view and editing box.
+    /// diff view and its box, which stays with what the user wrote when the agent cancelled it.
     fn settle(
         &mut self,
         id: u64,
@@ -662,6 +738,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<Outcome, String> {
         let p = self.proposing(id)?;
+        let edited = p.has_unsaved_edit(cx);
         p.status = status;
         p.error = None;
         let rejecting = p.rejecting.take();
@@ -685,12 +762,36 @@ impl Workspace {
             });
         }
         let p = self.proposing(id)?;
-        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx))
-            || rejecting.is_some_and(|e| {
+        let settled = (p.replaces.is_none()).then(|| p.settled(p.outcome()));
+        let editor = p.editor.take();
+        let typing = editor.as_ref().is_some_and(|e| focused(e, window, cx))
+            || rejecting.as_ref().is_some_and(|e| {
                 use gpui::Focusable;
                 e.focus_handle(cx).is_focused(window)
             });
         let view = p.view;
+        let note = rejecting.map(|note| note.read(cx).value().to_string());
+        let wrote = edited || note.as_ref().is_some_and(|note| !note.trim().is_empty());
+        let withdrawn = status == ProposalStatus::Cancelled && (typing || wrote);
+        let began = editor.as_ref().map(|_| p.patch.clone());
+        if withdrawn {
+            let text = editor.or_else(|| {
+                let text = cx.new(|cx| TextareaState::new(window, cx).rows(3));
+                fill(&text, note?, window, cx);
+                Some(text)
+            });
+            self.patches_withdrawn.extend(text.map(|text| Withdrawn {
+                text,
+                began: began.unwrap_or_default(),
+            }));
+        }
+        if let Some(settled) = settled {
+            let owner = match status {
+                ProposalStatus::Cancelled => Owner::Agent,
+                _ => Owner::User,
+            };
+            self.record_apart(settled, owner, cx);
+        }
         let in_front = self.shown() == Some(view);
         if self.tabs().any(|t| t.id == view)
             && let Err(error) = self.close(view, window, cx)
@@ -708,9 +809,14 @@ impl Workspace {
             // The box the user was typing in went: the focus moves on, held or not.
             let holding = std::mem::take(&mut self.holding);
             self.refocused |= holding;
-            self.focus_shown(window, cx);
+            let last = self.patches_withdrawn.last().filter(|_| withdrawn);
+            match last.map(|w| w.text.clone()) {
+                Some(text) => text.update(cx, |text, cx| text.focus(window, cx)),
+                None => self.focus_shown(window, cx),
+            }
             self.holding = holding;
         }
+        self.leave_decided_patches(cx);
         cx.notify();
         self.proposal(id)
     }
@@ -768,6 +874,12 @@ impl Workspace {
                                 ),
                                 selection: None,
                             });
+                            let said = (file.as_ref()).map_or("undone".into(), |file| {
+                                format!("undone in {}", file.display())
+                            });
+                            if let Ok(did) = this.proposing(id).map(|p| p.settled(said)) {
+                                this.record_apart(did, Owner::User, cx);
+                            }
                         }
                     }
                     Err(error) => {
@@ -941,12 +1053,31 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The patch section of the side panel: the patch accepted last, and the pending proposal
-    /// shown.
+    /// The patch section of the side panel: the patch accepted last, what was written of one the
+    /// agent cancelled, and the pending proposal shown.
     pub(crate) fn proposal_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let taken = self.taken_line(cx);
+        let withdrawn = self.patches_withdrawn.iter().map(|Withdrawn { text, .. }| {
+            let id = text.entity_id();
+            let close = cx.listener(move |this, _, window, cx| {
+                let at = |w: &Withdrawn| w.text.entity_id() == id;
+                let Some(at) = this.patches_withdrawn.iter().position(at) else {
+                    return;
+                };
+                let gone = this.patches_withdrawn.remove(at);
+                if focused(&gone.text, window, cx) {
+                    this.focus_shown(window, cx);
+                }
+                this.leave_decided_patches(cx);
+                cx.notify();
+            });
+            let said = "The agent withdrew the patch you wrote this for";
+            let foot = crate::chrome::withdrawn(said, text, close, cx).border_t_0();
+            div().id(("withdrawn", id)).px_3().child(foot)
+        });
+        let withdrawn: Vec<_> = withdrawn.collect();
         let pending = self.pending_panel(cx);
-        if taken.is_none() {
+        if taken.is_none() && withdrawn.is_empty() {
             return pending;
         }
         Some(
@@ -954,6 +1085,7 @@ impl Workspace {
                 .flex_1()
                 .min_h_0()
                 .children(taken)
+                .children(withdrawn)
                 .children(pending)
                 .into_any_element(),
         )
