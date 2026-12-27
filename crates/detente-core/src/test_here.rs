@@ -113,9 +113,9 @@ fn is_go_test(path: &Path, lines: &[&str], symbol: &Symbol) -> bool {
             || after("Example").is_some_and(named) && has_output())
 }
 
-/// The directory of the package that the JavaScript at `path` is of, from `root`. An error when
-/// its tests are not run by Jest or Vitest.
-fn script_package(root: &Path, path: &Path) -> Result<PathBuf, String> {
+/// The directory of the package that the JavaScript at `path` is of, from `root`, and what tests
+/// it. An error when that is not Jest or Vitest.
+fn script_package(root: &Path, path: &Path) -> Result<(PathBuf, String), String> {
     let package = nearest(root, path, "package.json")
         .ok_or_else(|| format!("{} is in no package", path.display()))?;
     let read = std::fs::read_to_string(root.join(&package).join("package.json"));
@@ -126,7 +126,7 @@ fn script_package(root: &Path, path: &Path) -> Result<PathBuf, String> {
         .iter()
         .any(|name| script.contains(name))
     {
-        true => Ok(package),
+        true => Ok((package, script.to_owned())),
         false => Err("only Jest's and Vitest's tests can be run one at a time".into()),
     }
 }
@@ -341,7 +341,7 @@ impl Test {
     }
 
     fn script(&self, root: &Path) -> Result<String, String> {
-        let package = script_package(root, &self.path)?;
+        let (package, script) = script_package(root, &self.path)?;
         let dir = root.join(&package);
         let has = |file: &str| dir.join(file).is_file() || root.join(file).is_file();
         // The program, how it is told of a directory, and what comes before a script's arguments.
@@ -361,6 +361,10 @@ impl Test {
         let name = name.split(['%', '$']).next().unwrap_or_default().trim_end();
         if !name.is_empty() {
             command += &format!(" -t {}", quoted(&regex::escape(name)));
+        }
+        // It waits for changes of the files otherwise, and never ends.
+        if script.contains("react-scripts") {
+            command += " --watchAll=false";
         }
         Ok(command)
     }
@@ -1001,6 +1005,12 @@ test('alone', () => {});
             "npm test -- src/add.test.ts"
         );
         assert!(run("api/add.spec.js", 6).unwrap_err().contains("Vitest"));
+        let script = r#"{"scripts": {"test": "react-scripts test"}}"#;
+        std::fs::write(dir.path().join("web/package.json"), script).unwrap();
+        assert_eq!(
+            run("web/__tests__/add.js", 0).unwrap(),
+            "yarn --cwd web test __tests__/add.js --watchAll=false"
+        );
         assert_eq!(at("src/add.ts", text, 6), None);
     }
 

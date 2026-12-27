@@ -3,6 +3,8 @@
 //! and nextest), Go's, Python's (pytest), JavaScript's (Jest, Vitest, Mocha, Node), Elixir's, and
 //! Ruby's (RSpec) runners write; of others there is nothing to say.
 
+use std::collections::BTreeMap;
+
 /// How many tests ended each way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tally {
@@ -39,6 +41,11 @@ pub struct Results {
     counted: Tally,
     /// Whether Go said that the tests of a package passed, which it does without their number.
     package: bool,
+    /// Whether a run said that it ran none.
+    none: bool,
+    /// The tests that Rust's runners named, and whether each passed. A crate's are not told from
+    /// those of another with the same name: it is one that passed in all of them.
+    named: BTreeMap<String, bool>,
     failures: Vec<Failure>,
     /// Pytest's headings over why a test failed, which come before its names.
     headings: Vec<(String, usize)>,
@@ -69,6 +76,19 @@ impl Results {
         self.package || self.tally().passed > 0
     }
 
+    /// Whether the output says that not one test ran: there is none, or what was asked for is not
+    /// the name of one.
+    pub fn none_ran(&self) -> bool {
+        let tally = self.tally();
+        !self.any_passed() && tally.failed == 0 && (self.none || tally.skipped > 0)
+    }
+
+    /// The tests that Rust's runners named, by their names in their crate, and whether they
+    /// passed.
+    pub fn named(&self) -> &BTreeMap<String, bool> {
+        &self.named
+    }
+
     /// The tests that failed, in the order the output names them.
     pub fn failures(&self) -> &[Failure] {
         &self.failures
@@ -79,16 +99,23 @@ impl Results {
         if let Some(tally) = summary(line) {
             self.summed.add(tally);
             self.counted = Tally::default();
+            self.none |= tally == Tally::default();
             return;
         }
         let bare = line.trim();
-        let empty = ["[no test files]", "[no tests to run]"];
-        self.package |= line.starts_with("ok  \t") && !empty.iter().any(|end| line.ends_with(end));
+        if let Some(ran) = go_package(line) {
+            self.package |= ran;
+            self.none |= !ran;
+        }
         if let Some((name, end)) = cargo_test(line) {
             match end {
-                "ok" => self.counted.passed += 1,
+                "ok" => {
+                    self.counted.passed += 1;
+                    self.name(name, true);
+                }
                 "FAILED" => {
                     self.counted.failed += 1;
+                    self.name(name, false);
                     self.push(name, at, false);
                 }
                 _ => self.counted.skipped += 1,
@@ -101,6 +128,7 @@ impl Results {
                 None => self.push(name, at, true),
             }
         } else if let Some((passed, name)) = nextest(bare) {
+            self.name(name.rsplit(' ').next().unwrap_or(name), passed);
             // The failed ones are named again at the end.
             match (passed, self.failures.iter().any(|f| f.name == name)) {
                 (true, _) => self.counted.passed += 1,
@@ -140,6 +168,11 @@ impl Results {
         {
             self.push(name, at, true);
         }
+    }
+
+    fn name(&mut self, name: &str, passed: bool) {
+        let all = self.named.entry(name.to_owned()).or_insert(true);
+        *all &= passed;
     }
 
     fn push(&mut self, name: &str, line: usize, told: bool) {
@@ -418,6 +451,18 @@ fn nextest(bare: &str) -> Option<(bool, &str)> {
         None => name,
     };
     name.contains(' ').then_some((passed, name))
+}
+
+/// Whether tests ran, of the package that `line` says is all right: `ok example.com/a 0.01s`, or
+/// `? example.com/b [no test files]`, with tabs between, which are spaces in the lines of a run.
+fn go_package(line: &str) -> Option<bool> {
+    let none = ["[no test files]", "[no tests to run]"];
+    let none = none.iter().any(|end| line.trim_end().ends_with(end));
+    let rest = line.strip_prefix("ok").or_else(|| line.strip_prefix('?'))?;
+    let package = rest.trim_start();
+    // Another runner has one space after its `ok`, and more words.
+    let apart = rest.len() - package.len() > 2 || rest.contains('\t');
+    (apart && !package.is_empty()).then_some(!none && line.starts_with("ok"))
 }
 
 /// `--- FAIL: TestName (0.00s)`: how it ended, and which.
@@ -700,6 +745,66 @@ not ok 3 - later # TODO
         let rspec = "3 examples, 1 failure, 1 pending\nrspec ./spec/a_spec.rb:4 # Sums means\n";
         assert_eq!(read(rspec).tally(), tally(1, 1, 1));
         assert_eq!(failures(rspec)[0].0, "Sums means");
+    }
+
+    #[test]
+    fn go_names_packages_and_no_number() {
+        for tab in ["\t", "    "] {
+            let ran = |line: &str| {
+                let results = read(&line.replace('\t', tab));
+                (results.any_passed(), results.none_ran())
+            };
+            assert_eq!(ran("ok  \texample.com/a\t0.01s"), (true, false));
+            assert_eq!(ran("ok  \texample.com/a\t(cached)"), (true, false));
+            let without = "?   \texample.com/b\t[no test files]";
+            assert_eq!(ran(without), (false, true));
+            assert_eq!(
+                ran("ok  \texample.com/a\t0.01s [no tests to run]"),
+                (false, true)
+            );
+            let both = format!("{without}\nok  \texample.com/a\t0.01s");
+            assert_eq!(ran(&both), (true, false));
+        }
+        assert!(!read("ok 1 - adds").any_passed());
+    }
+
+    #[test]
+    fn a_run_without_a_test_says_so() {
+        let of = |passed: usize, ignored: usize| {
+            format!(
+                "test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured; \
+                 9 filtered out; finished in 0.00s\n"
+            )
+        };
+        assert!(read(&of(0, 0)).none_ran());
+        assert!(read(&of(0, 2)).none_ran(), "all are skipped");
+        assert!(!read(&(of(0, 0) + &of(1, 0))).none_ran());
+        assert!(!read(CARGO).none_ran());
+        assert!(!read("building\n").none_ran(), "it does not say");
+        assert!(read("# tests 0\n# pass 0\n# fail 0\n").none_ran());
+    }
+
+    #[test]
+    fn rusts_tests_are_known_by_name() {
+        let named = |output: &str| -> Vec<(String, bool)> {
+            read(output).named().clone().into_iter().collect()
+        };
+        let said = |name: &str, passed: bool| (name.to_owned(), passed);
+        let cargo = [
+            said("src/lib.rs - f (line 3)", true),
+            said("tests::a", true),
+            said("tests::b", false),
+            said("tests::c", false),
+        ];
+        assert_eq!(named(CARGO), cargo);
+        let nextest = "\
+        PASS [   0.004s] (1/2) sums tests::a
+        FAIL [   0.005s] (2/2) sums::it b
+";
+        assert_eq!(named(nextest), [said("b", false), said("tests::a", true)]);
+        // Of two crates that both have it, it failed in one.
+        let twice = "test a ... ok\ntest a ... FAILED\ntest a ... ok\n";
+        assert_eq!(named(twice), [said("a", false)]);
     }
 
     #[test]

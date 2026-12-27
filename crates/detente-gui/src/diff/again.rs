@@ -249,7 +249,7 @@ impl DiffView {
             None => (None, cursor),
         };
         if let Some((rows, same)) = drafting {
-            self.draft_on = self.lines_said(&rows);
+            self.put_draft_on(&rows);
             self.drafting = Some(rows);
             if !same {
                 self.notice = Some("the lines your comment is on changed".into());

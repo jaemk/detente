@@ -2792,6 +2792,57 @@ fn a_session_s_conflicts_open_in_its_own_window(cx: &mut TestAppContext) {
     );
 }
 
+/// A repository's conflicts are settled in one window: another asked for them brings that one
+/// forward. What was gone on to while they were read stays in front.
+#[gpui::test]
+fn conflicts_open_in_one_window(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let file = |path: &str| detente_core::command::Command::Open {
+        repo: d.to_path_buf(),
+        path: path.into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    let window = |cx: &mut TestAppContext, n: usize| {
+        let window = cx.update(|cx| cx.global::<Instance>().windows[n].clone());
+        let vcx = VisualTestContext::from_window(window.handle, cx).into_mut();
+        vcx.run_until_parked();
+        (window.workspace, vcx)
+    };
+    let kinds = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| {
+            let front = ws.active_view().map(|view| view.conflicts().is_some());
+            let all = ws.tabs().filter(|tab| tab.view.conflicts().is_some());
+            (front, all.count())
+        })
+    };
+    run(cx, file("f")).unwrap();
+    let (first, vcx) = window(cx, 0);
+    vcx.update(|window, cx| {
+        window.dispatch_action(Box::new(detente_gui::ShowConflicts), cx);
+    });
+    vcx.update(|window, cx| first.update(cx, |ws, cx| ws.show_settings(None, window, cx)));
+    assert_eq!(kinds(&first, vcx), (Some(false), 1), "behind the settings");
+    let said = first.read_with(vcx, |ws, _| ws.notice.clone()).unwrap();
+    assert!(said.ends_with(" is open in another tab"), "{said}");
+
+    cx.update(|cx| cx.dispatch_action(&detente_gui::NewWindow));
+    cx.run_until_parked();
+    let made = detente_core::command::Target::Window(2);
+    run_in(cx, made, file("g")).unwrap();
+    let (second, vcx) = window(cx, 1);
+    vcx.dispatch_action(detente_gui::ShowConflicts);
+    assert_eq!(kinds(&second, vcx), (Some(false), 0));
+    let (_, vcx) = window(cx, 0);
+    assert_eq!(kinds(&first, vcx), (Some(true), 1));
+    assert!(vcx.update(|window, _| window.is_window_active()));
+}
+
 #[gpui::test]
 fn agents_see_the_index_as_it_is(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();

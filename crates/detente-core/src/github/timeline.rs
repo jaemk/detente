@@ -245,7 +245,8 @@ pub(super) fn login(name: &str) -> &str {
 }
 
 /// `timeline` in rows: labels one account added (or removed) one after the other are in one, and
-/// so are the reviews it requested, the people it assigned, and its force-pushes.
+/// so are the reviews it requested, the people it assigned, its force-pushes, and its reviews that
+/// say nothing as a whole (GitHub makes one of each reply in a thread).
 pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> {
     timeline.chunk_by(|a, b| {
         a.actor == b.actor
@@ -257,7 +258,14 @@ pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> 
                     | (Event::Assigned { .. }, Event::Assigned { .. })
                     | (Event::ForcePushed { .. }, Event::ForcePushed { .. })
             )
+            || a.actor == b.actor && is_silent_review(a) && is_silent_review(b)
     })
+}
+
+/// Whether `item` is a review that neither approves nor blocks and says nothing as a whole.
+fn is_silent_review(item: &TimelineItem) -> bool {
+    matches!(&item.event, Event::Review { state, .. } if state == "commented")
+        && item.body().is_none()
 }
 
 /// The labels `row`, one of [`rows`], added (`true`) or removed, each once with its color
@@ -293,8 +301,8 @@ const UNNAMED_REVIEWER: &str = "a team";
 
 /// What happened in `row`, one of [`rows`], in a line: as [`TimelineItem::summary`], or "ann
 /// requested reviews from bob and cy", "ann assigned bob and cy", "ann added the labels bug and
-/// ui", or "ann force-pushed 3 times, 1234567..89abcde". With `brief`, people are named by their
-/// login alone.
+/// ui", "ann force-pushed 3 times, 1234567..89abcde", or "ann reviewed 3 times". With `brief`,
+/// people are named by their login alone.
 pub fn row_summary(row: &[TimelineItem], brief: bool) -> String {
     let named_so = |name: &str| if brief { login(name) } else { name }.to_owned();
     let who = row.first().and_then(|first| first.actor.as_deref());
@@ -310,6 +318,9 @@ pub fn row_summary(row: &[TimelineItem], brief: bool) -> String {
             oid(before),
             oid(after)
         );
+    }
+    if row.len() > 1 && is_silent_review(&row[0]) {
+        return format!("{who} reviewed {} times", row.len());
     }
     let mut named: Vec<String> = Vec::new();
     let mut did = "";
@@ -1319,6 +1330,44 @@ mod tests {
         let query = issue_events();
         assert!(query.contains("MARKED_AS_DUPLICATE_EVENT") && query.contains("on ClosedEvent"));
         assert!(!query.contains("SHARED") && !fields(true).contains("SHARED"));
+    }
+
+    #[test]
+    fn reviews_that_say_nothing_are_joined() {
+        let review = |actor: &str, state: &str, body: &str| TimelineItem {
+            at: "t".into(),
+            actor: Some(actor.into()),
+            event: Event::Review {
+                id: "R".into(),
+                state: state.into(),
+                body: body.into(),
+                url: String::new(),
+                can_edit: false,
+                hiding: Hiding::default(),
+                reactions: Vec::new(),
+            },
+        };
+        let timeline = [
+            review("ann (Ann Lee)", "commented", ""),
+            review("ann (Ann Lee)", "commented", " "),
+            review("ann (Ann Lee)", "commented", "why?"),
+            review("ann (Ann Lee)", "commented", ""),
+            review("bob", "commented", ""),
+            review("bob", "approved", ""),
+            review("bob", "approved", ""),
+        ];
+        let said: Vec<_> = rows(&timeline).map(|row| row_summary(row, true)).collect();
+        assert_eq!(
+            said,
+            [
+                "ann reviewed 2 times",
+                "ann reviewed",
+                "ann reviewed",
+                "bob reviewed",
+                "bob approved",
+                "bob approved",
+            ]
+        );
     }
 
     #[test]

@@ -90,11 +90,7 @@ fn post(host: &str, path: &str, form: &[(&str, &str)]) -> Result<Value, String> 
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .send_form(form.iter().copied())
         .map_err(|e| crate::github::unreached_for(&e))?;
-    let status = response.status();
-    response
-        .body_mut()
-        .read_json()
-        .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))
+    crate::github::json_of(&mut response)
 }
 
 /// Starts signing in to `host` with the app `client_id`.
@@ -228,12 +224,15 @@ pub fn renew(host: &str, old: &AppToken, now: i64) -> Result<AppToken, String> {
     }
 }
 
+/// How the error of a sign in that ended starts.
+pub(crate) const EXPIRED: &str = "the GitHub sign in expired";
+
 fn expired(host: &str) -> String {
     let named = match host.eq_ignore_ascii_case(crate::github::GITHUB) {
         true => String::new(),
         false => format!(" --host {host}"),
     };
-    format!("the GitHub sign in expired: run `detente auth login{named}`")
+    format!("{EXPIRED}: run `detente auth login{named}`")
 }
 
 fn granted(answer: Value, client_id: &str, now: i64) -> Result<AppToken, String> {

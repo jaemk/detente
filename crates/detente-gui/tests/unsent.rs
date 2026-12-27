@@ -90,7 +90,10 @@ fn start<'a>(
                 true => Ok(json!({"data": {"repository": {"issue": {
                     "id": "I_7", "number": 7, "title": "t", "body": "b", "url": "u",
                     "state": "OPEN", "createdAt": "2026-12-20T00:00:00Z",
-                    "comments": {"nodes": []}}}}})),
+                    "viewerCanUpdate": true,
+                    "comments": {"nodes": [{"__typename": "IssueComment", "id": "IC_1",
+                        "body": "mine", "url": "c", "createdAt": "2026-12-20T00:00:00Z",
+                        "author": {"login": "me"}, "viewerCanUpdate": true}]}}}}})),
                 false => Err("not faked".into()),
             }
         })))
@@ -227,7 +230,6 @@ fn a_pull_requests_boxes_are_back_after_a_crash(
     );
     vcx.executor().advance_clock(Duration::from_secs(60));
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("notice-log").is_some(), "Open Log stays");
     assert_eq!(kept(vcx, &next), written, "kept until it is opened");
 
     let diff = open_pull(&ws, vcx, d, pull);
@@ -239,6 +241,10 @@ fn a_pull_requests_boxes_are_back_after_a_crash(
     let said = vcx.update(|_, cx| diff.read(cx).notice.clone());
     let back = format!("back from before detente quit: {}", text.said());
     assert_eq!(said, Some(back));
+    // It is not said to wait for being opened any more, and Open Log stays.
+    let quit = notice(vcx, &ws);
+    assert_eq!(quit.as_deref(), Some("detente quit unexpectedly."));
+    assert!(vcx.debug_bounds("notice-log").is_some());
     assert_eq!(kept(vcx, &next), written, "kept while it is in the boxes");
     let reply = vcx.update(|window, cx| {
         diff.update(cx, |diff, cx| {
@@ -259,6 +265,85 @@ fn a_pull_requests_boxes_are_back_after_a_crash(
     });
     assert_eq!(kept(vcx, &next), []);
     assert!(!next.exists());
+}
+
+#[gpui::test]
+fn a_new_comment_is_open_again_on_the_lines_it_was_begun_on(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    // `a.rs` is one, two removed, 2 added; `b.rs` is shown after it.
+    let (mut pull, base) = repository(d);
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "more"]);
+    pull.head_oid = git(d, &["rev-parse", "HEAD"]);
+    let pull = (pull, base);
+    // The rows its box is on, what is in it, and what is said.
+    let draft = |vcx: &mut VisualTestContext, diff: &Entity<DiffView>| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.drafting.clone(), d.draft_text(cx), d.notice.clone())
+        })
+    };
+    let show = |vcx: &mut VisualTestContext, diff: &Entity<DiffView>, path: &str| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.show_file(Path::new(path), None, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+    };
+
+    let (ws, vcx) = start(first, d, &file, &log);
+    let diff = open_pull(&ws, vcx, d, pull.clone());
+    click(vcx, "row-1");
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.open_draft(window, cx).unwrap();
+            d.set_draft_text("why not two?", window, cx);
+        })
+    });
+    let on_the_old_line = (Some(1..2), "why not two?".to_owned());
+    // Away and back, it is where it was.
+    show(vcx, &diff, "b.rs");
+    let (rows, text, said) = draft(vcx, &diff);
+    assert_eq!((rows, text.as_str()), (None, "why not two?"));
+    assert!(said.unwrap().starts_with("the new comment is kept"));
+    show(vcx, &diff, "a.rs");
+    let (rows, text, _) = draft(vcx, &diff);
+    assert_eq!((rows, text), on_the_old_line);
+    kept(vcx, &file);
+
+    let (_next, next, next_log) = state();
+    std::fs::copy(&file, &next).unwrap();
+    let (ws, vcx) = start(second, d, &next, &next_log);
+    let diff = open_pull(&ws, vcx, d, pull);
+    let (rows, text, said) = draft(vcx, &diff);
+    assert_eq!((rows, text), on_the_old_line);
+    let back = "back from before detente quit: a new comment on a.rs, old line 2";
+    assert_eq!(said.as_deref(), Some(back));
+
+    // On other lines, it says that it was begun on these.
+    show(vcx, &diff, "b.rs");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_draft(window, cx)))
+        .unwrap();
+    let (rows, text, said) = draft(vcx, &diff);
+    assert_eq!((rows, text.as_str()), (Some(0..1), "why not two?"));
+    let moved = "this is the comment you began on a.rs, old line 2";
+    assert_eq!(said.as_deref(), Some(moved));
+    // It is on those from now on, and once dropped on none.
+    show(vcx, &diff, "a.rs");
+    assert_eq!(draft(vcx, &diff).0, None);
+    show(vcx, &diff, "b.rs");
+    assert_eq!(draft(vcx, &diff).0, Some(0..1));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
+    show(vcx, &diff, "a.rs");
+    show(vcx, &diff, "b.rs");
+    assert_eq!(draft(vcx, &diff).0, None);
 }
 
 #[gpui::test]
@@ -337,6 +422,121 @@ fn what_is_for_the_agent_and_for_issues_is_back_after_a_crash(
     second.executor().advance_clock(Duration::from_secs(1));
     second.run_until_parked();
     assert_eq!(unsent::load(&next), []);
+}
+
+#[gpui::test]
+fn edits_of_what_is_on_github_are_back_after_a_crash(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (mut pull, base) = repository(d);
+    (pull.title, pull.body) = ("Fix".into(), "It fails.".into());
+    pull.can_edit = true;
+    pull.threads[0].comments[0].can_edit = true;
+    let pull = (pull, base);
+    // What is in the boxes of the pull request: the title, the description, and the comment.
+    let of_pull = |vcx: &mut VisualTestContext, diff: &Entity<DiffView>| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            let pr = &diff.pr;
+            let title = pr.pull_title.read(cx).value().to_string();
+            let body = pr.pull_description.read(cx).value().to_string();
+            let edited = pr.editing.clone().map(|(id, _)| id);
+            let texts = [title, body, diff.edit_text(cx)];
+            (pr.editing_pull, edited, texts)
+        })
+    };
+    // The same of issue 7.
+    let of_issue = |vcx: &mut VisualTestContext, ws: &Entity<Workspace>| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let shown = ws.read(cx).pull_list.as_ref().unwrap().issue.as_ref();
+            let shown = shown.unwrap();
+            let (title, body) = shown.texts.clone()?;
+            let texts = [title.read(cx).value(), body.read(cx).value()];
+            let comment = shown.edit.read(cx).value().to_string();
+            Some((texts.map(|t| t.to_string()), shown.editing.clone(), comment))
+        })
+    };
+
+    let (ws, vcx) = start(first, d, &file, &log);
+    let diff = open_pull(&ws, vcx, d, pull.clone());
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.edit_pull(window, cx).unwrap();
+            let body = diff.pr.pull_description.clone();
+            body.update(cx, |state, cx| state.set_value("It hangs.", window, cx));
+            diff.edit_comment(Some("C_1"), false, window, cx).unwrap();
+        })
+    });
+    assert_eq!(kept(vcx, &file).len(), 1, "the comment is as it was");
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| d.set_edit_text("why not", window, cx));
+        ws.update(cx, |ws, cx| {
+            ws.list_pulls(cx).unwrap();
+            ws.open_issue(7, window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.edit_issue(window, cx);
+            ws.edit_issue_comment(Some("IC_1"), window, cx);
+            let shown = ws.pull_list.as_ref().unwrap().issue.as_ref().unwrap();
+            let (title, edit) = (shown.texts.clone().unwrap().0, shown.edit.clone());
+            title.update(cx, |state, cx| state.set_value("It fails", window, cx));
+            edit.update(cx, |state, cx| state.set_value("mine too", window, cx));
+        })
+    });
+    let written = kept(vcx, &file);
+    let [Unsent::Issue { number: 7, .. }, Unsent::Pull(text)] = &written[..] else {
+        panic!("{written:?}");
+    };
+    assert_eq!(
+        text.said(),
+        "an edit of the description and an edit of a comment"
+    );
+
+    let (_next, next, next_log) = state();
+    std::fs::copy(&file, &next).unwrap();
+    let (ws, vcx) = start(second, d, &next, &next_log);
+    assert!(
+        notice(vcx, &ws)
+            .unwrap()
+            .ends_with("and o/n#12, and is back when you open it.")
+    );
+    let diff = open_pull(&ws, vcx, d, pull);
+    let texts = ["Fix", "It hangs.", "why not"].map(str::to_owned);
+    assert_eq!(of_pull(vcx, &diff), (true, Some("C_1".into()), texts));
+    let left = notice(vcx, &ws).unwrap();
+    assert!(!left.contains("o/n#12"), "that is open: {left}");
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.list_pulls(cx).unwrap();
+            ws.open_issue(7, window, cx);
+        })
+    });
+    let texts = ["It fails", "b"].map(str::to_owned);
+    let edits = (texts, Some("IC_1".to_owned()), "mine too".to_owned());
+    assert_eq!(of_issue(vcx, &ws), Some(edits));
+    assert_eq!(notice(vcx, &ws), None);
+    assert_eq!(kept(vcx, &next), written, "kept while it is in the boxes");
+
+    // Once dropped they are kept no more.
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.cancel_pull_edit(window, cx);
+            diff.edit_comment(None, false, window, cx).unwrap();
+        });
+        ws.update(cx, |ws, cx| {
+            ws.cancel_issue_edit(cx);
+            ws.edit_issue_comment(None, window, cx);
+        });
+    });
+    assert_eq!(kept(vcx, &next), []);
 }
 
 #[gpui::test]
@@ -438,10 +638,9 @@ fn edits_of_files_are_back_after_a_crash(first: &mut TestAppContext, second: &mu
     std::fs::write(d.join("c.rs"), "c, edited\n").unwrap();
     let (ws, vcx) = start(second, d, &next, &next_log);
     let name = repo.root().file_name().unwrap().to_string_lossy();
-    let said = format!(
-        "What you had not saved is kept for a.rs of {name} and b.rs of {name}, and is back when \
-         you open it."
-    );
+    // `a.rs` is open, and says so itself.
+    let said =
+        format!("What you had not saved is kept for b.rs of {name}, and is back when you open it.");
     assert_eq!(notice(vcx, &ws), Some(said));
     let back = "your edits from before detente quit are back, not saved";
     assert_eq!(
@@ -645,6 +844,8 @@ struct Remote {
     fails: Mutex<Option<&'static str>>,
     /// Whether `a.rs` was changed since.
     changed: AtomicBool,
+    /// Who is signed in.
+    viewer: Mutex<&'static str>,
     /// Each write it took: the mutation's name and its variables.
     took: Mutex<Vec<(String, Value)>>,
     /// How many times it was asked for the pull request, which it does not give.
@@ -664,6 +865,10 @@ impl Remote {
                 if query.contains("squashMergeAllowed") {
                     remote.asked.fetch_add(1, Ordering::Relaxed);
                     return Ok(json!({"errors": [{"message": "not faked"}]}));
+                }
+                if query.contains("{ viewer { login } }") {
+                    let viewer = *remote.viewer.lock().unwrap();
+                    return Ok(json!({"data": {"viewer": {"login": viewer}}}));
                 }
                 if !query.contains("mutation") {
                     let file = |oid: &str| json!({"oid": "c", "file": {"oid": oid}});
@@ -1085,6 +1290,127 @@ fn a_comment_whose_answer_was_lost_is_looked_for_before_it_is_sent_again(cx: &mu
     assert_eq!(remote.bodies(), ["hm", "also"]);
 }
 
+#[gpui::test]
+fn a_reply_whose_thread_is_gone_is_shown_edited_and_posted_as_a_comment(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let reply = Waiting {
+        id: 5,
+        repository: pull.0.repository.clone(),
+        number: pull.0.number,
+        pull: pull.0.id.clone(),
+        head: None,
+        at: "2026-12-22T00:00:00Z".into(),
+        by: None,
+        write: outbox::Write::Reply {
+            thread: "T_gone".into(),
+            body: "later".into(),
+            in_review: false,
+        },
+        unanswered: false,
+        refused: None,
+    };
+    outbox::save(&file.with_file_name("outbox.json"), &[reply]).unwrap();
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    let said = comments(vcx, &diff);
+    assert_eq!(said[1..], pairs(&[("not-sent-5", "later")]));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("unsent-not-sent-5").is_some(), "marked");
+
+    // It is edited like any other that waits.
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.edit_comment(Some("not-sent-5"), true, window, cx)
+                .unwrap();
+            diff.set_edit_text("later, edited", window, cx);
+            diff.save_edit(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        comments(vcx, &diff)[1..],
+        pairs(&[("not-sent-5", "later, edited")])
+    );
+
+    // GitHub would refuse a reply to a thread that is gone: posted on the pull request, it is not.
+    remote.set(true, false);
+    click(vcx, "post-reply-0");
+    wait(vcx, 15);
+    assert_eq!(remote.names(), ["addComment"]);
+    assert_eq!(remote.bodies(), ["later, edited"]);
+}
+
+#[gpui::test]
+fn what_someone_else_wrote_is_not_sent_as_who_is_signed_in(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (mut pull, base) = listed(d);
+    let hers = Waiting {
+        id: 5,
+        repository: pull.repository.clone(),
+        number: pull.number,
+        pull: pull.id.clone(),
+        head: None,
+        at: "2026-12-22T00:00:00Z".into(),
+        by: Some("ann".into()),
+        write: outbox::Write::Comment {
+            body: "hers".into(),
+        },
+        unanswered: false,
+        refused: None,
+    };
+    outbox::save(&file.with_file_name("outbox.json"), &[hers]).unwrap();
+    let remote = Arc::new(Remote::default());
+    *remote.viewer.lock().unwrap() = "me";
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    pull.viewer = Some(detente_core::github::Person {
+        id: "U_me".into(),
+        login: "me".into(),
+    });
+    let diff = open_pull(&ws, vcx, d, (pull, base));
+    let said = |vcx: &mut VisualTestContext| {
+        let by = vcx.update(|_, cx| {
+            let pull = diff.read(cx).pull.clone().unwrap();
+            let actors = pull.timeline.into_iter().filter_map(|item| item.actor);
+            actors.collect::<Vec<_>>()
+        });
+        (by, vcx.debug_bounds("send-waiting").is_some())
+    };
+    assert_eq!(said(vcx), (vec!["ann".to_owned()], true));
+    comment(vcx, &diff, "mine");
+    remote.set(true, false);
+    wait(vcx, 15);
+    assert_eq!(remote.bodies(), ["mine"]);
+    let left = |vcx: &mut VisualTestContext| {
+        wait(vcx, 1);
+        let left = outbox::load(&file.with_file_name("outbox.json"));
+        left.into_iter()
+            .map(|w| (w.by, w.refused))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(left(vcx), [(Some("ann".into()), None)]);
+
+    // Another of one's own does not wait for that to be looked at again.
+    remote.set(false, false);
+    comment(vcx, &diff, "more");
+    assert_eq!(left(vcx)[1], (Some("me".into()), None));
+    remote.set(true, false);
+    wait(vcx, 15);
+    assert_eq!(remote.bodies(), ["mine", "more"]);
+
+    // Who wrote it is signed in again.
+    *remote.viewer.lock().unwrap() = "Ann";
+    click(vcx, "send-waiting");
+    assert_eq!(remote.bodies(), ["mine", "more", "hers"]);
+    assert_eq!(left(vcx), []);
+}
+
 /// Writes `text` in the reply box of the thread and sends it.
 fn send_reply(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, text: &str) {
     vcx.update(|window, cx| {
@@ -1186,6 +1512,7 @@ fn what_github_may_have_is_said_and_the_pull_request_read_again(cx: &mut TestApp
             side: Side::Right,
             line: Some(line),
             start_line: None,
+            start_side: None,
             body: body.into(),
         };
         vcx.update(|window, cx| {
@@ -1359,6 +1686,7 @@ fn a_discarded_review_takes_its_comments_not_sent_along(cx: &mut TestAppContext)
         pull: "PR_13".into(),
         head: None,
         at: "2026-12-22T00:00:00Z".into(),
+        by: None,
         write: outbox::Write::Comment { body: "x".into() },
         unanswered: false,
         refused: Some("no".into()),

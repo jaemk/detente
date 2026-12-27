@@ -88,6 +88,8 @@ pub struct NewPullForm {
     pub sending: bool,
     /// Why the branch could not be read, or the pull request not opened.
     pub error: Option<String>,
+    /// Why the pull request was not opened, which reading the branch again does not take away.
+    pub failed: Option<String>,
     /// What the user chose for the description to start from: a template by its name, or
     /// `None` for the commits.
     start: Option<Option<String>>,
@@ -481,6 +483,7 @@ impl Workspace {
                 loading: false,
                 sending: false,
                 error: None,
+                failed: None,
                 start: None,
                 replacing: None,
                 suggested: Default::default(),
@@ -827,6 +830,7 @@ impl Workspace {
         }
         form.sending = true;
         form.error = None;
+        form.failed = None;
         form.picking = None;
         let (base, draft) = (form.base.clone(), form.draft);
         let under = form.under().filter(|_| form.stacks()).map(|p| p.number);
@@ -836,7 +840,7 @@ impl Workspace {
         pull.draft = draft;
         pull.state = PullState::Open;
         let (sent, at) = (repo.clone(), head.clone());
-        let created = crate::busy::spawn("Opening the pull request...", cx, async move {
+        let created = crate::busy::change("Opening the pull request...", cx, async move {
             // The form shows the commits of the branch as it was read.
             let now = sent.head_branch()?;
             if (&now.branch, &now.oid) != (&at.branch, &at.oid) {
@@ -880,9 +884,18 @@ impl Workspace {
         let (number, failed) = match created {
             Ok(created) => created,
             Err(error) => {
-                if let Some(form) = self.new_pulls.get_mut(repo.root()) {
+                let lost =
+                    detente_core::outbox::lost("the pull request may have been opened", &error);
+                let shown = self.new_pulls.get_mut(repo.root()).map(|form| {
                     form.sending = false;
-                    form.error = Some(error);
+                    match &lost {
+                        Some(lost) => form.failed = Some(lost.clone()),
+                        None => form.error = Some(error),
+                    }
+                });
+                // The branch is read again, which shows a pull request GitHub has for it.
+                if shown.is_some() && lost.is_some() {
+                    self.read_new_pull(window, cx);
                 }
                 return;
             }
@@ -1154,6 +1167,10 @@ impl Workspace {
                             ),
                     )
                     .child(crate::chrome::send_hint(cx)),
+            )
+            .children(
+                (form.failed.as_deref())
+                    .map(|error| sign_in::error_line("new-pull-failed", error, None, cx)),
             )
             .children(
                 (form.error.as_deref())

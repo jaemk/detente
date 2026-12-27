@@ -64,6 +64,18 @@ fn edit_runs_the_editor_on_the_file() {
         .assert()
         .success()
         .stdout(format!("visual {}\n", path.display()));
+    // A path with a space in it, in quotes.
+    let editor = dir.path().join("my editor");
+    std::fs::write(&editor, "#!/bin/sh\necho \"$# $1\"\n").unwrap();
+    config(&path, &["edit"])
+        .env("EDITOR", format!("sh '{}' --wait", editor.display()))
+        .assert()
+        .success()
+        .stdout("2 --wait\n");
+    config(&path, &["edit"])
+        .env("EDITOR", "'left open")
+        .assert()
+        .code(2);
     config(&path, &["edit"])
         .env("EDITOR", "false")
         .assert()

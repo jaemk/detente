@@ -303,6 +303,19 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
     }
 }
 
+/// The answer to asking, with `body`, what comments of [`thread`]s say now: what they did.
+fn still_said(body: &Value) -> Option<Value> {
+    let query = body["query"].as_str()?;
+    let asked = query.contains("... on PullRequestReviewComment { id body }");
+    let ids = body["variables"]["ids"].as_array().filter(|_| asked)?;
+    let said = |id: &Value| {
+        let body = id.as_str().and_then(|id| id.strip_prefix("C_"));
+        json!({"id": id, "body": body})
+    };
+    let nodes: Vec<Value> = ids.iter().map(said).collect();
+    Some(json!({"data": {"nodes": nodes}}))
+}
+
 #[gpui::test]
 fn a_thread_from_a_removed_line_to_an_added_one_spans_both(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
@@ -486,11 +499,10 @@ fn step_through_unresolved_comments(all: bool, cx: &mut TestAppContext) {
         ("a.rs".to_owned(), Some(Row::Added { new: 1 })),
         ("b.rs".to_owned(), Some(Row::Added { new: 1 })),
     );
-    // From the resolved one on row 0: the one on row 1, the outdated one (which has no row),
-    // b.rs's, past the one in no file of the diff and around to the first.
+    // From the resolved one on row 0: the one on row 1, the outdated one (which is below the last
+    // row), b.rs's, past the one in no file of the diff and around to the first.
     assert_eq!(press("f6"), a);
-    let first_change = ("a.rs".to_owned(), Some(Row::Removed { old: 1 }));
-    assert_eq!(press("f6"), first_change, "the outdated one has no row");
+    assert_eq!(press("f6"), a, "the outdated one has no row of its own");
     assert_eq!(press("f6"), b);
     assert_eq!(press("f6"), a);
     assert_eq!(press("shift-f6"), b);
@@ -659,6 +671,138 @@ fn threads_are_replied_to_and_resolved_by_key(cx: &mut TestAppContext) {
 
     press(vcx, &format!("{}-shift-enter", detente_gui::SECONDARY));
     assert!(vcx.update(|_, cx| diff.read(cx).pr.finishing));
+}
+
+#[gpui::test]
+fn of_several_threads_the_keys_act_on_the_one_gone_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(|_: &str| {
+            Ok(Client::new(Box::new(|_| Ok(json!({"data": {}})))))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    // Two on one line, the first settled, and two that have no line any more.
+    let on_line = ["settled", "open"].map(|body| thread("a.rs", Side::Right, Some(1), body));
+    let without = ["was", "was too"].map(|body| thread("a.rs", Side::Right, None, body));
+    pull.threads = on_line.into_iter().chain(without).collect();
+    pull.threads[0].resolved = true;
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let go = |vcx: &mut VisualTestContext, index: usize| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(index, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let press = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let threads = &diff.read(cx).pull.as_ref().unwrap().threads;
+            (threads.iter().map(|t| t.resolved)).collect::<Vec<_>>()
+        })
+    };
+
+    go(vcx, 1);
+    assert_eq!(press(vcx, "shift-r"), [true, true, false, false]);
+    assert_eq!(press(vcx, "shift-r"), [true, false, false, false]);
+    go(vcx, 0);
+    assert_eq!(press(vcx, "shift-r"), [false, false, false, false]);
+    assert_eq!(press(vcx, "shift-r"), [true, false, false, false]);
+    // With the cursor just come to the line it is the one not settled.
+    press(vcx, "up");
+    let row = vcx.debug_bounds("row-1").unwrap();
+    vcx.simulate_click(row.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(press(vcx, "shift-r"), [true, true, false, false]);
+    assert_eq!(press(vcx, "shift-r"), [true, false, false, false]);
+
+    // Those with no line, one after the other.
+    go(vcx, 3);
+    assert_eq!(press(vcx, "shift-r"), [true, false, false, true]);
+    go(vcx, 2);
+    assert_eq!(press(vcx, "shift-r"), [true, false, true, true]);
+}
+
+#[gpui::test]
+fn a_double_click_asks_and_does_not_answer(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(query.to_owned());
+                }
+                Ok(json!({"data": {}}))
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![thread("a.rs", Side::Right, Some(1), "a")];
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let press = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, click_count| {
+        let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers,
+            button,
+            click_count,
+        });
+        vcx.run_until_parked();
+    };
+
+    let at = vcx.debug_bounds("delete-C_a").unwrap().center();
+    press(vcx, at, 1);
+    press(vcx, at, 2);
+    let asked = vcx.update(|_, cx| diff.read(cx).pr.deleting.clone());
+    assert_eq!(asked.as_deref(), Some("C_a"));
+    assert_eq!(sent.lock().unwrap()[..], [""; 0]);
+    press(vcx, at, 1);
+    assert!(sent.lock().unwrap()[0].contains("deletePullRequestReviewComment("));
+
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.run_until_parked();
+    let at = vcx.debug_bounds("merge-0").unwrap().center();
+    press(vcx, at, 1);
+    press(vcx, at, 2);
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.merging.is_some()));
+    assert_eq!(sent.lock().unwrap().len(), 1);
 }
 
 #[gpui::test]
@@ -1003,7 +1147,8 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
     let (_, comments, replying, _) = state(vcx);
     assert_eq!(comments[0], ["new", "thanks", "one"], "posted");
     assert_eq!(replying, Some(0));
-    assert_eq!(vcx.update(|_, cx| diff.read(cx).reply_text(cx)), "one\ntwo");
+    let left = vcx.update(|_, cx| diff.read(cx).reply_text(cx));
+    assert_eq!(left, "two", "what was posted is not sent again with it");
 }
 
 #[gpui::test]
@@ -1092,8 +1237,12 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
             Ok(Client::new(Box::new(move |body: Value| {
                 keep(&record, &body);
                 let vars = &body["variables"];
+                let query = body["query"].as_str().unwrap_or_default();
                 Ok(if vars["id"] == "C_bad" || vars["subject"] == "C_bad" {
                     json!({"errors": [{"message": "no"}]})
+                } else if query.contains("... on PullRequestReviewComment { body }") {
+                    let text = if vars["id"] == "IC_1" { "top" } else { "new" };
+                    json!({"data": {"node": {"body": text}}})
                 } else {
                     json!({"data": {}})
                 })
@@ -1273,6 +1422,28 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     react(vcx, "C_other", "heart").unwrap();
     assert_eq!(reactions(vcx, 0, 1), [("heart".into(), 2, true)]);
     assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.reacting.clone()), None);
+    // Escape closes them, with the keys in the diff or in the panel.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    for in_panel in [false, true] {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.toggle_reactions("IC_1", cx));
+            match in_panel {
+                true => diff.update(cx, |d, cx| d.quote("said", window, cx)),
+                false => diff.read(cx).focus_handle(cx).focus(window, cx),
+            }
+        });
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| diff.read(cx).pr.reacting.is_some()));
+        vcx.simulate_keystrokes("escape");
+        let closed = vcx.update(|_, cx| diff.read(cx).pr.reacting.is_none());
+        assert!(closed, "in the panel: {in_panel}");
+    }
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.set_comment_text("", window, cx);
+            d.show_conversation(false, window, cx);
+        })
+    });
     let (query, vars) = last(&sent);
     assert!(query.contains("addReaction("), "{query}");
     assert_eq!(vars, json!({"subject": "C_other", "content": "HEART"}));
@@ -1824,6 +1995,30 @@ fn a_branch_checked_out_moves_to_the_newest_commit(cx: &mut TestAppContext) {
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     let at = |rev: &str| git(d, &["rev-parse", rev]);
 
+    // A commit made with no branch checked out is not left on none unasked.
+    git(d, &["switch", "-q", "--detach"]);
+    git(d, &["commit", "-q", "--allow-empty", "-m", "loose"]);
+    let loose = at("HEAD");
+    for (answer, moved) in [("Cancel", &fork), ("Leave", &head)] {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_out_pull(window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        let (title, detail) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Leave 1 commit on no branch?");
+        let keep = format!(
+            "Cancel and make a branch at {} first to keep it.",
+            &loose[..7]
+        );
+        assert!(detail.ends_with(&keep), "{detail}");
+        assert_eq!(at("HEAD"), loose);
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+        assert_eq!(&at("fix"), moved);
+    }
+    assert_eq!(git(d, &["branch", "--show-current"]), "fix");
+    git(d, &["switch", "-q", "main"]);
+    git(d, &["branch", "-f", "fix", &fork]);
+
     // Changes that would be lost are stashed first, when asked to.
     std::fs::write(d.join("a.rs"), "mine\n").unwrap();
     for (answer, moved) in [("Cancel", &fork), ("Stash and Switch", &head)] {
@@ -2029,6 +2224,20 @@ fn a_merge_commit_is_worded_before_confirming_and_the_branch_deleted(cx: &mut Te
     let checkbox = vcx.debug_bounds("delete-branch").unwrap();
     vcx.simulate_click(checkbox.center(), gpui::Modifiers::none());
     assert!(vcx.update(|_, cx| diff.read(cx).pr.delete_branch));
+    // Another action, and closing the actions, leave what is written for the merge.
+    for action in [PullAction::Draft, PullAction::Ready] {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.pull_action(action, window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+    }
+    assert!(!vcx.update(|_, cx| diff.read(cx).pr.actions_open));
+    sent.lock().unwrap().clear();
+    ask(vcx, MergeMethod::Squash);
+    assert_eq!(title(vcx), "Fix it (#12)");
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.delete_branch));
     merge(vcx, MergeMethod::Squash).unwrap();
     let mutations: Vec<Value> = (sent.lock().unwrap().iter())
         .map(|body| body["variables"].clone())
@@ -2047,6 +2256,53 @@ fn a_merge_commit_is_worded_before_confirming_and_the_branch_deleted(cx: &mut Te
     );
     assert!(!unsent(vcx));
     assert!(!vcx.update(|_, cx| diff.read(cx).pr.delete_branch));
+}
+
+#[gpui::test]
+fn the_buttons_stay_in_place_as_github_answers(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.merge_state = Some(MergeState::Unknown);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.run_until_parked();
+    let places = |vcx: &mut VisualTestContext| {
+        ["merge-0", "convert-to-draft", "close-pull"]
+            .map(|name| vcx.debug_bounds(name).unwrap().origin)
+    };
+    let before = places(vcx);
+    assert!(vcx.debug_bounds("merge-note").is_none());
+    // The checks begin, and the base moves on.
+    for state in [MergeState::Unstable, MergeState::Behind] {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                let pull = d.pull.as_mut().unwrap();
+                pull.merge_state = Some(state);
+                pull.can_update_branch = true;
+                cx.notify();
+            })
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("merge-note").is_some(), "{state:?}");
+        assert!(vcx.debug_bounds("update-branch").is_some());
+        assert_eq!(places(vcx), before, "{state:?}");
+    }
 }
 
 #[gpui::test]
@@ -2179,8 +2435,13 @@ fn a_pull_requests_title_description_and_base_are_changed(cx: &mut TestAppContex
                 if query.starts_with("mutation") {
                     record.lock().unwrap().push(body.clone());
                 }
+                if body["variables"]["base"] == "fix" {
+                    return Err("GitHub did not answer: timeout: global".into());
+                }
                 Ok(if body["variables"]["title"] == "no" {
                     json!({"errors": [{"message": "Title is taken"}]})
+                } else if query.contains("... on PullRequest { title body }") {
+                    json!({"data": {"node": {"title": "Fix", "body": "Fixes **it**."}}})
                 } else {
                     json!({"data": {}})
                 })
@@ -2283,6 +2544,15 @@ fn a_pull_requests_title_description_and_base_are_changed(cx: &mut TestAppContex
         vcx.update(|_, cx| diff.read(cx).notice.clone()).as_deref(),
         Some("the pull request's base is now next")
     );
+
+    // One whose answer was lost may have been changed.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_base(Some("fix".into()), cx)));
+    vcx.run_until_parked();
+    click(vcx, "confirm-base");
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    let lost = "the base may have been changed to fix, look before you send it again: \
+                GitHub did not answer: timeout: global";
+    assert_eq!(error.as_deref(), Some(lost));
 }
 
 #[gpui::test]
@@ -2400,12 +2670,17 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     let (query, vars) = last(&sent);
     assert!(query.contains("requestReviews("), "{query}");
     assert_eq!(vars, json!({"pull": "PR_12", "user": "U_bob"}));
-    // The request shows at once, and can be taken back.
-    click(vcx, "unrequest-U_bob");
+    // The request shows at once, and can be taken back from where it was asked for: the one
+    // asked stays in the list, in its place, marked.
+    assert!(vcx.debug_bounds("pick-U_bob").is_none());
+    let place = at(vcx, "picked-U_bob");
+    assert!(vcx.debug_bounds("unrequest-U_bob").is_some());
+    click(vcx, "picked-U_bob");
     let (query, vars) = last(&sent);
     assert_eq!(query, "DELETE /repos/o/n/pulls/12/requested_reviewers");
     assert_eq!(vars, json!({"reviewers": ["bob"]}));
     assert!(vcx.debug_bounds("unrequest-U_bob").is_none());
+    assert_eq!(at(vcx, "pick-U_bob"), place, "in its place again");
 
     // A bot and a team are asked by name, and not offered while they are. A team is offered as it
     // is typed.
@@ -2449,6 +2724,16 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     // One already assigned is not offered again, and a click on them unassigns.
     click(vcx, "add-assignee");
     assert!(vcx.debug_bounds("pick-U_cy").is_none());
+    let place = at(vcx, "picked-U_cy");
+    click(vcx, "picked-U_cy");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("removeAssigneesFromAssignable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "users": ["U_cy"]}));
+    assert_eq!(at(vcx, "pick-U_cy"), place, "in its place again");
+    click(vcx, "pick-U_cy");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("addAssigneesToAssignable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "users": ["U_cy"]}));
     click(vcx, "pick-U_bob");
     let (query, vars) = last(&sent);
     assert!(query.contains("addAssigneesToAssignable"), "{query}");
@@ -2479,6 +2764,16 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     // Labels are read once and narrowed here.
     click(vcx, "add-label");
     assert!(vcx.debug_bounds("pick-L1").is_none(), "it has bug");
+    let place = at(vcx, "picked-L1");
+    click(vcx, "picked-L1");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("removeLabelsFromLabelable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "labels": ["L1"]}));
+    assert_eq!(at(vcx, "pick-L1"), place, "in its place again");
+    click(vcx, "pick-L1");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("addLabelsToLabelable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "labels": ["L1"]}));
     click(vcx, "pick-L2");
     let (query, vars) = last(&sent);
     assert!(query.contains("addLabelsToLabelable"), "{query}");
@@ -2950,7 +3245,7 @@ fn checks_that_finish_in_the_background_are_notified(cx: &mut TestAppContext) {
     assert_eq!(*asked.lock().unwrap(), 1);
     let shown = vcx.cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].tag, format!("window-{id}/pull-12"));
+    assert_eq!(shown[0].tag, format!("window-{id}/pull-1"));
     assert_eq!(shown[0].title, "detente: checks passed");
     assert_eq!(shown[0].body, "#12 Fix");
     vcx.update(|_, cx| {
@@ -3778,7 +4073,7 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     let again = "Again:\n```suggestion\nTHREE\n```\n";
     let files = json!({"pageInfo": {"hasNextPage": false}, "nodes": [
         {"path": "a.rs", "additions": 1, "deletions": 1, "viewerViewedState": "UNVIEWED"}]});
-    let comment = json!({"id": "C_again", "author": {"login": "me"}, "body": again,
+    let comment = json!({"id": format!("C_{again}"), "author": {"login": "me"}, "body": again,
         "createdAt": "2026-12-06T00:00:00Z", "url": "u"});
     let threads = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{
         "id": "T_again", "path": "a.rs", "diffSide": "RIGHT", "line": 1, "startLine": null,
@@ -3801,14 +4096,18 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, reread, first) = (record.clone(), reread.clone(), first.clone());
             Ok(Client::new(Box::new(move |body: Value| {
+                if let Some(said) = still_said(&body) {
+                    return Ok(said);
+                }
+                let mut sent = record.lock().unwrap();
                 if !body["query"]
                     .as_str()
                     .unwrap()
                     .contains("createCommitOnBranch")
                 {
-                    return Ok(reread.clone());
+                    let read = sent.len() > 1;
+                    return read.then(|| reread.clone()).ok_or("offline".into());
                 }
-                let mut sent = record.lock().unwrap();
                 sent.push(body);
                 Ok(match sent.len() {
                     1 => json!({"errors": [{"message": "moved"}]}),
@@ -3938,10 +4237,14 @@ fn suggestions_are_committed_together(cx: &mut TestAppContext) {
     git(d, &["commit", "-qam", "more"]);
     let head = git(d, &["rev-parse", "HEAD"]);
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let record = sent.clone();
+    // Whether the first suggestion was edited on GitHub since.
+    let edited = Arc::new(Mutex::new(false));
+    // Whether the answer to a commit is lost.
+    let lost = Arc::new(Mutex::new(false));
+    let (record, edits, loses) = (sent.clone(), edited.clone(), lost.clone());
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
-            let record = record.clone();
+            let (record, edits, loses) = (record.clone(), edits.clone(), loses.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap();
                 if query.contains("user(login: $login)") {
@@ -3949,8 +4252,17 @@ fn suggestions_are_committed_together(cx: &mut TestAppContext) {
                     return Ok(json!({"data": {"user": {
                         "databaseId": 7, "login": login, "name": null}}}));
                 }
+                if let Some(mut said) = still_said(&body) {
+                    if *edits.lock().unwrap() {
+                        said["data"]["nodes"][0]["body"] = "```suggestion\nother\n```\n".into();
+                    }
+                    return Ok(said);
+                }
                 if !query.contains("createCommitOnBranch") {
                     return Err("offline".into());
+                }
+                if *loses.lock().unwrap() {
+                    return Err("GitHub did not answer: timeout: global".into());
                 }
                 record.lock().unwrap().push(body);
                 Ok(json!({"data": {"createCommitOnBranch": {"commit": {"oid": "feedbee"}}}}))
@@ -4028,6 +4340,21 @@ fn suggestions_are_committed_together(cx: &mut TestAppContext) {
     assert_eq!(chosen(vcx), [0, 1, 2, 3], "still chosen");
 
     choose(vcx, 3);
+    // Nor one that no longer says what is shown.
+    *edited.lock().unwrap() = true;
+    click(vcx, "commit-chosen");
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    let why = "could not commit 3 suggestions: a comment was edited or deleted meanwhile";
+    assert_eq!(error.as_deref(), Some(why));
+    assert!(sent.lock().unwrap().is_empty());
+    *edited.lock().unwrap() = false;
+    *lost.lock().unwrap() = true;
+    click(vcx, "commit-chosen");
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    let why = "3 suggestions may have been committed, look before you send it again: \
+               GitHub did not answer: timeout: global";
+    assert_eq!(error.as_deref(), Some(why));
+    *lost.lock().unwrap() = false;
     click(vcx, "commit-chosen");
     let (notice, left) = vcx.update(|_, cx| {
         let d = diff.read(cx);
@@ -4073,12 +4400,32 @@ fn new_comments_are_on_the_side_of_their_last_line() {
         side,
         line: Some(line),
         start_line,
+        start_side: None,
         body: "b".into(),
     };
     assert_eq!(new(&rows), thread(Side::Right, 3, Some(1)));
     assert_eq!(new(&rows[..2]), thread(Side::Left, 2, Some(1)));
-    assert_eq!(new(&rows[1..3]), thread(Side::Right, 2, None));
     assert_eq!(new(&rows[3..]), thread(Side::Right, 3, None));
+    // From a removed line to added ones, GitHub takes the start on the old side.
+    let from_old = |line: u64| NewThread {
+        start_line: Some(2),
+        start_side: Some(Side::Left),
+        ..thread(Side::Right, line, None)
+    };
+    assert_eq!(new(&rows[1..3]), from_old(2));
+    assert_eq!(new(&rows[1..]), from_old(3));
+    // GitHub takes a suggestion on new lines only: the removed one is left out.
+    let suggestion = "```suggestion\nx\n```";
+    let suggested = new_thread("a.rs", &rows[1..], suggestion).unwrap();
+    assert_eq!(
+        (suggested.start_line, suggested.start_side, suggested.line),
+        (Some(2), None, Some(3))
+    );
+    let suggested = new_thread("a.rs", &rows[1..3], suggestion).unwrap();
+    assert_eq!(
+        (suggested.start_line, suggested.start_side, suggested.line),
+        (None, None, Some(2))
+    );
     assert_eq!(
         new_thread("a.rs", &[], "b"),
         Err("no lines are selected".into())
@@ -4090,7 +4437,7 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     cx.update(detente_gui::init);
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
-    // GitHub refuses the first time.
+    // GitHub refuses the first time, and its third answer is lost.
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
@@ -4102,6 +4449,7 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
                 record.push(body["variables"].clone());
                 match record.len() {
                     1 => Err("not allowed".into()),
+                    3 => Err("GitHub did not answer: timeout: global".into()),
                     _ => Ok(json!({"data": {}})),
                 }
             })))
@@ -4127,6 +4475,7 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     pull.timeline = vec![
         review("R_0", "commented"),
         review("R_1", "changes_requested"),
+        review("R_2", "approved"),
     ];
     pull.checks = ["test", "docs"]
         .map(|name| Check {
@@ -4140,6 +4489,7 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
         .into();
     pull.checks_state = Some("success".into());
     pull.rules.checks = vec!["test".into()];
+    let (read, tip) = (pull.clone(), fork.clone());
     run(
         cx,
         Command::OpenPr {
@@ -4205,6 +4555,33 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     assert_eq!(*sent.lock().unwrap(), [one.clone(), one]);
     let again = vcx.debug_bounds("dismiss-1");
     assert!(again.is_none(), "it is dismissed, also before it is read");
+
+    // One whose answer was lost may be dismissed: the box closes once it is read as that.
+    click(vcx, "dismiss-2");
+    vcx.simulate_input("Not mine");
+    click(vcx, "dismiss-review");
+    let lost = "the review may have been dismissed, look before you send it again: \
+                GitHub did not answer: timeout: global";
+    assert_eq!(error(vcx).as_deref(), Some(lost));
+    assert!(vcx.debug_bounds("dismiss-review").is_some());
+    let read_as = |vcx: &mut VisualTestContext, state: &str| {
+        let mut pull = read.clone();
+        pull.permission = "write".into();
+        pull.timeline = vec![review("R_0", "commented"), review("R_2", state)];
+        let open = Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: tip.clone(),
+            pane: None,
+        };
+        run(&mut vcx.cx, open).unwrap();
+        vcx.run_until_parked();
+    };
+    read_as(vcx, "approved");
+    assert!(vcx.debug_bounds("dismiss-review").is_some());
+    read_as(vcx, "dismissed");
+    assert!(vcx.debug_bounds("dismiss-review").is_none());
+    assert_eq!(error(vcx), None);
 }
 
 #[gpui::test]
@@ -4597,9 +4974,11 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
             (name, variables)
         })
         .collect();
+    // The removed line and the added one, selected together, start on the old side.
     let thread = |body: &str| {
+        let old = body != "hmm";
         json!({"review": "PRR_1", "path": "a.rs", "body": body, "line": 1, "side": "RIGHT",
-            "startLine": null, "startSide": null})
+            "startLine": old.then_some(1), "startSide": old.then_some("LEFT")})
     };
     assert_eq!(
         calls,
@@ -4651,7 +5030,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         let d = diff.read(cx);
         assert_eq!(d.pull.as_ref().unwrap().threads.len(), 4, "posted");
         assert!(d.drafting.is_some());
-        assert_eq!(d.draft_text(cx), "one\ntwo");
+        assert_eq!(d.draft_text(cx), "two");
     });
 
     // Text posted while another file is shown is not kept to post again.
@@ -5177,7 +5556,7 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     assert_eq!(vcx.debug_bounds("previewed-summary"), None);
     finish(vcx, false);
 
-    // Text typed while a comment is sent stays in the box.
+    // Text typed while a comment is sent stays in the box, without what was sent.
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("First.", window, cx)));
     let pending = |vcx: &mut VisualTestContext| {
         let of = |id: &'static str, cx: &App| diff.read(cx).pending(id);
@@ -5194,11 +5573,11 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
     vcx.run_until_parked();
     assert_eq!(pending(vcx), (false, false));
+    assert_eq!(state(vcx).1, "Second.");
     // One sent by an agent is not of the button pressed last.
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)))
         .unwrap();
     assert_eq!(pending(vcx), (false, false));
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
     vcx.run_until_parked();
     let (summaries, text, _) = state(vcx);
     assert_eq!(summaries.len(), 6, "posted");
@@ -6927,6 +7306,54 @@ fn many_passed_or_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_thread_with_a_reply_not_sent_yet_is_marked_in_the_list(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "sent"),
+        thread("a.rs", Side::Right, Some(1), "waits"),
+    ];
+    let left = d.join("outbox.json");
+    let reply = detente_core::outbox::Waiting {
+        id: 7,
+        repository: pull.repository.clone(),
+        number: pull.number,
+        pull: pull.id.clone(),
+        head: None,
+        at: "2026-12-22T00:00:00Z".into(),
+        by: None,
+        write: detente_core::outbox::Write::Reply {
+            thread: "T_waits".into(),
+            body: "later".into(),
+            in_review: false,
+        },
+        unanswered: false,
+        refused: None,
+    };
+    detente_core::outbox::save(&left, &[reply]).unwrap();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(|_: &str| Err("offline".into()))));
+        detente_gui::outbox::init_at(left.clone(), cx);
+    });
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("thread-link-0").is_some());
+    assert!(vcx.debug_bounds("thread-link-1").is_some());
+    assert!(vcx.debug_bounds("unsent-not-sent-7").is_some(), "marked");
+}
+
+#[gpui::test]
 fn many_resolved_threads_are_listed_when_asked_for(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
@@ -7214,4 +7641,56 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
     assert_eq!(listed(vcx), [3]);
     edit(vcx, None);
     assert_eq!(listed(vcx), [0; 0]);
+}
+
+/// A notification of finished checks leads to the pull request they are of, also when another
+/// repository's of the same number is open.
+#[gpui::test]
+fn finished_checks_lead_to_their_own_pull_request(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        cx.set_global(GitHub(Arc::new(|_: &str| Err("offline".into()))));
+    });
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    for (n, dir) in dirs.iter().enumerate() {
+        let (fork, head, base_tip) = forked(dir.path());
+        let mut pull = pull(&base_tip, &head, "Fix");
+        pull.repository.name = format!("r{n}");
+        let open = Command::OpenPr {
+            repo: dir.path().to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        };
+        run(cx, open).unwrap();
+    }
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| vcx.update(|_, cx| w.workspace.read(cx).shown());
+    vcx.deactivate_window();
+    for view in [1, 2] {
+        vcx.update(|_, cx| {
+            let diff = w.workspace.read(cx).diff(view).unwrap().clone();
+            diff.update(cx, |_, cx| {
+                cx.emit(detente_gui::diff::ChecksFinished {
+                    number: 12,
+                    title: "Fix".into(),
+                    passed: true,
+                })
+            });
+        });
+    }
+    vcx.run_until_parked();
+    let said = vcx.cx.shown_system_notifications();
+    assert_eq!(said.len(), 2, "one does not replace the other");
+    for (n, view) in [(0, 1), (1, 2)] {
+        vcx.cx
+            .simulate_system_notification_response(SystemNotificationResponse {
+                tag: said[n].tag.clone(),
+                action_id: None,
+            });
+        vcx.run_until_parked();
+        assert_eq!(shown(vcx), Some(view));
+    }
 }

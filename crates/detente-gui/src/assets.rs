@@ -54,6 +54,7 @@ gpui::assets::icon_assets!(
         FileLock,
         FileTerminal,
         FlaskConical,
+        FolderGit2,
         Highlighter,
         Columns2,
         GalleryVertical,

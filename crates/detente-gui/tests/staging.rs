@@ -743,6 +743,8 @@ fn a_submodule_left_behind_is_updated_in_place_of_discarded(cx: &mut TestAppCont
     }
     let me = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
     let commit = ["commit", "-q", "--allow-empty", "-m", "sub"];
+    std::fs::write(sub.join("in.rs"), "of it\n").unwrap();
+    git(&sub, &["add", "."]);
     for _ in 0..2 {
         git(&sub, &[&me[..], &commit].concat());
         let add = ["-c", "advice.addEmbeddedRepo=false", "add", "."];
@@ -767,6 +769,123 @@ fn a_submodule_left_behind_is_updated_in_place_of_discarded(cx: &mut TestAppCont
     let done = vcx.update(|_, cx| diff.read(cx).notice.clone());
     assert!(done.is_some_and(|said| said.starts_with("updated sub to ")));
     assert_eq!(git(d, &["status", "--porcelain"]), "M  a.rs\n");
+
+    // What is changed in it is staged and discarded there.
+    std::fs::write(sub.join("in.rs"), "in\n").unwrap();
+    vcx.update(|window, cx| diff.update(cx, |diff, cx| diff.check_work_tree(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [Staged::All, Staged::No]);
+    let of_its_own = "sub only has changes of its own:";
+    for (button, then) in [
+        ("stage-1", "commit them in it first"),
+        ("discard-1", "discard them in it"),
+    ] {
+        click(vcx, button);
+        let said = format!("{of_its_own} {then}");
+        assert_eq!(error(vcx, &diff).as_deref(), Some(said.as_str()));
+    }
+    // All of the rest is staged, which the box over the list says.
+    click(vcx, "stage-all");
+    assert_eq!(staged(vcx, &diff), [Staged::No, Staged::No]);
+}
+
+#[gpui::test]
+fn a_submodule_whose_folder_is_gone_is_checked_out_again(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    git(d, &["init", "-q", "sub"]);
+    for (key, value) in [("url", "./gone"), ("path", "sub")] {
+        let key = format!("submodule.sub.{key}");
+        git(d, &["config", "-f", ".gitmodules", &key, value]);
+    }
+    std::fs::write(d.join("sub/s"), "s\n").unwrap();
+    git(&d.join("sub"), &["add", "."]);
+    let me = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    git(
+        &d.join("sub"),
+        &[&me[..], &["commit", "-qm", "sub"]].concat(),
+    );
+    git(d, &["-c", "advice.addEmbeddedRepo=false", "add", "."]);
+    git(d, &["commit", "-qm", "all"]);
+    git(d, &["submodule", "--quiet", "absorbgitdirs"]);
+    std::fs::remove_dir_all(d.join("sub")).unwrap();
+    std::fs::write(d.join("a.rs"), "a\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    // What was discarded before it can be put back after it.
+    click(vcx, "discard-0");
+    click(vcx, "discard-yes");
+    click(vcx, "discard-0");
+    click(vcx, "discard-yes");
+    assert_eq!(error(vcx, &diff), None);
+    let said = vcx.update(|_, cx| diff.read(cx).notice.clone().unwrap());
+    assert!(said.starts_with("checked out sub at "), "{said}");
+    assert_eq!(git(d, &["status", "--porcelain"]), "");
+    assert_eq!(std::fs::read(d.join("sub/s")).unwrap(), b"s\n");
+    click(vcx, "undo-discard");
+    assert_eq!(std::fs::read(d.join("a.rs")).unwrap(), b"a\n");
+}
+
+#[gpui::test]
+fn the_list_goes_on_when_the_branch_loses_its_only_commit(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let paths = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |diff, cx| diff.check_work_tree(window, cx)));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let files = diff.read(cx).files.iter();
+            files
+                .map(|f| f.path.display().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    git(
+        d,
+        &["switch", "-q", "--orphan", "pages", "--discard-changes"],
+    );
+    std::fs::write(d.join("index.html"), "<p>\n").unwrap();
+    assert_eq!(paths(vcx), ["index.html", "new.rs"]);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).notice.clone()), None);
+    assert!(vcx.update(|_, cx| diff.read(cx).stages()));
+
+    // The first commit, made elsewhere.
+    git(d, &["add", "index.html"]);
+    git(d, &["commit", "-qm", "pages"]);
+    assert_eq!(paths(vcx), ["new.rs"]);
+}
+
+#[gpui::test]
+fn a_commit_asked_for_while_a_file_is_staged_waits_for_it(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    write(vcx, &diff, "two files");
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.toggle_staged(&[0], window, cx).unwrap();
+            diff.toggle_staged(&[2], window, cx).unwrap();
+            diff.commit(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(error(vcx, &diff), None);
+    let files = git(d, &["show", "--format=%s", "--name-only"]);
+    assert_eq!(files, "two files\n\na.rs\nnew.rs\n");
+
+    // Not when that failed.
+    write(vcx, &diff, "locked");
+    std::fs::write(d.join(".git/index.lock"), "").unwrap();
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.toggle_staged(&[0], window, cx).unwrap();
+            diff.commit(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let why = error(vcx, &diff).unwrap();
+    assert!(why.ends_with("index.lock behind: delete it"), "{why}");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "two files\n");
 }
 
 #[gpui::test]

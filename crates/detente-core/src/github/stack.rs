@@ -167,6 +167,14 @@ impl Stacked {
     }
 }
 
+/// The pull request that was merged from the branch another is opened into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landed {
+    pub number: u64,
+    /// The branch it was merged into.
+    pub base_ref: String,
+}
+
 /// The pull requests around one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stack {
@@ -179,6 +187,9 @@ pub struct Stack {
     pub place: Option<StackPlace>,
     /// Whether the host has stacks to link them in.
     pub linkable: bool,
+    /// The one that was merged from the branch it is opened into, which has nothing new since:
+    /// what is merged there now goes no further.
+    pub landed: Option<Landed>,
 }
 
 /// How the pull requests of a [`Stack`] that GitHub has in none are linked.
@@ -211,6 +222,13 @@ impl Stack {
     pub fn standing(&self) -> impl Iterator<Item = &Stacked> {
         let own = self.above.first().map(|p| p.base_ref.as_str());
         (self.above.iter()).filter(move |p| p.state == PullState::Open && own == Some(&p.base_ref))
+    }
+
+    /// Whether its branch has to stay once it is merged: GitHub opens those above it in a stack
+    /// there into its base by itself. Those not linked are opened into it as the branch goes
+    /// ([`Client::delete_merged_branch`]).
+    pub fn keeps_branch(&self) -> bool {
+        self.standing().any(|p| p.place.is_some())
     }
 
     /// How to link the ones not linked, with `pull` the one they are around: none when all are,
@@ -326,6 +344,9 @@ impl Client {
                 }
             }
             let default = data["defaultBranchRef"]["name"].as_str();
+            if default != Some(&pull.base_ref) && stack.landed.is_none() {
+                stack.landed = landed(&data);
+            }
             let read = |name: &str| -> Vec<Stacked> {
                 (data[name]["nodes"].as_array().into_iter().flatten())
                     .filter_map(stacked)
@@ -336,6 +357,7 @@ impl Client {
             if let (Some(_), Some(under)) = (base, under)
                 && seen.insert(under.number)
             {
+                stack.landed = None;
                 down = Some(under.base_ref.clone());
                 stack.below.insert(0, under);
             }
@@ -394,6 +416,15 @@ impl Client {
                 " down: pullRequests(states: OPEN, headRefName: $down, first: 10) \
                  { nodes { ...stacked } }",
             );
+            if down == pull.base_ref {
+                variables.insert("at".into(), json!(format!("refs/heads/{down}")));
+                declared.push_str(", $at: String!");
+                asked.push_str(
+                    " landed: pullRequests(states: MERGED, headRefName: $down, first: 10) \
+                     { nodes { number baseRefName headRefOid isCrossRepository } } \
+                     base: ref(qualifiedName: $at) { target { oid } }",
+                );
+            }
         }
         for (i, up) in up.iter().enumerate() {
             variables.insert(format!("up{i}"), json!(up));
@@ -429,6 +460,63 @@ impl Client {
         let path = format!("stacks/{number}/unstack");
         self.ask_repository(repository, RestMethod::Post(None), &path)
             .map(drop)
+    }
+
+    /// Deletes the branch `name` with node id `branch` of `repository`, whose pull request, with
+    /// node id `pull`, was merged into `base`. Refused when it has commits pushed since, which the
+    /// merge does not have. The open ones opened into the branch are opened into `base` first, as
+    /// on GitHub's own page: without the branch they would be closed. Returns their numbers.
+    pub fn delete_merged_branch(
+        &mut self,
+        repository: &Repository,
+        pull: &str,
+        branch: &str,
+        name: &str,
+        base: &str,
+    ) -> Result<Vec<u64>, String> {
+        self.owns(repository)?;
+        let query = "query($owner: String!, $name: String!, $branch: String!, $pull: ID!) { \
+             node(id: $pull) { ... on PullRequest { headRefOid headRef { target { oid } } } } \
+             repository(owner: $owner, name: $name) { \
+             pullRequests(states: OPEN, baseRefName: $branch, first: 100) { \
+             nodes { id number } } } }";
+        let Repository {
+            owner, name: of, ..
+        } = repository;
+        let variables = json!({ "owner": owner, "name": of, "branch": name, "pull": pull });
+        // Nothing is deleted yet when one of these fails.
+        let data = (self.graphql(query, variables))
+            .map_err(|e| format!("what is opened into it could not be read: {e}"))?;
+        // What was merged stays the pull request's head, whatever is pushed after.
+        let merged = data["node"]["headRefOid"].as_str();
+        let now = data["node"]["headRef"]["target"]["oid"].as_str();
+        if merged.is_some() && now.is_some() && merged != now {
+            return Err(
+                "it has commits pushed since the merge: delete it on GitHub if they can go".into(),
+            );
+        }
+        let nodes = data["repository"]["pullRequests"]["nodes"].as_array();
+        let mut moved = Vec::new();
+        // Those moved by then are said with what failed.
+        let failed = |error: String, moved: &[u64]| match moved {
+            [] => error,
+            moved => {
+                let moved: Vec<String> = moved.iter().map(|n| format!("#{n}")).collect();
+                format!("{error}; now opened into {base}: {}", moved.join(", "))
+            }
+        };
+        for node in nodes.into_iter().flatten() {
+            let (Some(id), Some(number)) = (node["id"].as_str(), node["number"].as_u64()) else {
+                continue;
+            };
+            self.update_pull(id, None, None, Some(base)).map_err(|e| {
+                let error = format!("#{number} could not be opened into {base} instead: {e}");
+                failed(error, &moved)
+            })?;
+            moved.push(number);
+        }
+        self.delete_ref(branch).map_err(|e| failed(e, &moved))?;
+        Ok(moved)
     }
 
     /// Merges pull request `number`, of a stack, and the open ones below it when its head is
@@ -523,6 +611,23 @@ impl Stack {
     }
 }
 
+/// The merged pull request from the branch `data` was asked about, when it is the only one and
+/// nothing came to the branch since: one that is merged again and again goes on.
+fn landed(data: &Value) -> Option<Landed> {
+    let ours: Vec<&Value> = (data["landed"]["nodes"].as_array().into_iter().flatten())
+        .filter(|p| p["isCrossRepository"].as_bool() != Some(true))
+        .collect();
+    let [merged] = ours[..] else {
+        return None;
+    };
+    let at = data["base"]["target"]["oid"].as_str()?;
+    (merged["headRefOid"].as_str() == Some(at)).then_some(())?;
+    Some(Landed {
+        number: merged["number"].as_u64()?,
+        base_ref: merged["baseRefName"].as_str()?.to_owned(),
+    })
+}
+
 /// A pull request read.
 fn stacked(node: &Value) -> Option<Stacked> {
     let text = |name: &str| node[name].as_str().map(str::to_owned);
@@ -567,7 +672,7 @@ mod tests {
             let asked = body["variables"].as_object().unwrap();
             let mut data = json!({ "defaultBranchRef": { "name": "main" } });
             for (name, branch) in asked {
-                if ["owner", "name", "number"].contains(&name.as_str()) {
+                if ["owner", "name", "number", "at"].contains(&name.as_str()) {
                     continue;
                 }
                 let of = |pull: &&(u64, &str, &str, bool)| match name.as_str() {
@@ -795,6 +900,99 @@ mod tests {
     }
 
     #[test]
+    fn the_merged_one_whose_branch_it_is_opened_into_is_found() {
+        // Of 2, from b into a: what was merged from a, and where a is now.
+        let of = |default: &'static str, merged: Value, at: &'static str| {
+            let mut client = Client::new(Box::new(move |body: Value| {
+                assert_eq!(body["variables"]["at"], "refs/heads/a");
+                Ok(json!({ "data": { "repository": {
+                    "defaultBranchRef": { "name": default },
+                    "down": { "nodes": [] }, "up0": { "nodes": [] },
+                    "landed": { "nodes": merged }, "base": { "target": { "oid": at } } } } }))
+            }));
+            client.stack(&shown(2, "b", "a")).unwrap().landed
+        };
+        let one = |number: u64, fork: bool| {
+            json!({ "number": number, "baseRefName": "main", "headRefOid": "tip",
+                "isCrossRepository": fork })
+        };
+        let landed = Some(Landed {
+            number: 1,
+            base_ref: "main".into(),
+        });
+        assert_eq!(of("main", json!([one(1, false)]), "tip"), landed);
+        // A fork's branch of the same name is another.
+        let with_fork = json!([one(4, true), one(1, false)]);
+        assert_eq!(of("main", with_fork, "tip"), landed);
+        // One that goes on: merged more than once, pushed to since, or the default one.
+        let twice = json!([one(3, false), one(1, false)]);
+        assert_eq!(of("main", twice, "tip"), None);
+        assert_eq!(of("main", json!([one(1, false)]), "later"), None);
+        assert_eq!(of("a", json!([one(1, false)]), "tip"), None);
+        assert_eq!(of("main", json!([]), "tip"), None);
+    }
+
+    #[test]
+    fn a_merged_branch_is_deleted_once_what_is_opened_into_it_is_moved() {
+        let deleted_at = |refuse: &'static str, now: &'static str| {
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let asked = sent.clone();
+            let mut client = Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap();
+                let named = ["deleteRef", "updatePullRequest", "pullRequests"];
+                let what = named.into_iter().find(|name| query.contains(name)).unwrap();
+                asked
+                    .lock()
+                    .unwrap()
+                    .push((what, body["variables"].clone()));
+                if what == refuse {
+                    return Ok(json!({ "errors": [{ "message": "no" }] }));
+                }
+                let nodes = json!([{ "id": "PR_6", "number": 6 }, { "id": "PR_7", "number": 7 }]);
+                let head = match now {
+                    "" => Value::Null,
+                    now => json!({ "target": { "oid": now } }),
+                };
+                Ok(
+                    json!({ "data": { "node": { "headRefOid": "tip", "headRef": head },
+                    "repository": { "pullRequests": { "nodes": nodes } } } }),
+                )
+            }));
+            let repository = Repository::new("o", "n");
+            let done = client.delete_merged_branch(&repository, "PR_5", "REF", "a", "main");
+            let sent = std::mem::take(&mut *sent.lock().unwrap());
+            (done, sent)
+        };
+        let deleted = |refuse| deleted_at(refuse, "tip");
+        let (done, sent) = deleted("");
+        assert_eq!(done, Ok(vec![6, 7]));
+        let moved = |id: &str| ("updatePullRequest", json!({ "pull": id, "base": "main" }));
+        let asked = json!({ "owner": "o", "name": "n", "branch": "a", "pull": "PR_5" });
+        let gone = ("deleteRef", json!({ "branch": "REF" }));
+        assert_eq!(
+            sent,
+            [("pullRequests", asked), moved("PR_6"), moved("PR_7"), gone]
+        );
+        // With one that can not be moved, or that is not known, the branch stays.
+        let (done, sent) = deleted("updatePullRequest");
+        let why = done.unwrap_err();
+        assert!(
+            why.starts_with("#6 could not be opened into main instead: "),
+            "{why}"
+        );
+        assert_eq!(sent.len(), 2);
+        assert_eq!(deleted("pullRequests").1.len(), 1);
+        // Those moved are said when the branch is not deleted then.
+        let why = deleted("deleteRef").0.unwrap_err();
+        assert!(why.ends_with("; now opened into main: #6, #7"), "{why}");
+        // Nor is one with commits the merge does not have.
+        let (done, sent) = deleted_at("", "later");
+        let why = "it has commits pushed since the merge: delete it on GitHub if they can go";
+        assert_eq!((done, sent.len()), (Err(why.into()), 1));
+        assert_eq!(deleted_at("", "").0, Ok(vec![6, 7]), "not known");
+    }
+
+    #[test]
     fn one_line_of_open_pull_requests_can_be_linked() {
         let of = |n: u64, head: &str, base: &str| stacked(&node(n, head, base)).unwrap();
         let stack = Stack {
@@ -802,6 +1000,7 @@ mod tests {
             above: vec![of(3, "c", "b")],
             place: None,
             linkable: true,
+            landed: None,
         };
         let pull = shown(2, "b", "a");
         assert_eq!(stack.joining(&pull), Some(Joining::New(vec![1, 2, 3])));

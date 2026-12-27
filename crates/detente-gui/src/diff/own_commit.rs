@@ -132,11 +132,13 @@ impl DiffView {
                 match read {
                     Ok(Some(beside)) => this.show_beside(beside, window, cx),
                     Ok(None) => {
+                        let cut = this.own_commit().is_some_and(|commit| commit.cut);
                         let which = match newer {
                             true => "no newer commit on this branch",
+                            false if cut => "older commits were not fetched: this clone is shallow",
                             false => "no older commit",
                         };
-                        let of = (this.scope.as_ref())
+                        let of = (this.scope.as_ref().filter(|_| newer || !cut))
                             .map(|path| format!(" changed {}", path.display()))
                             .unwrap_or_default();
                         this.say_done(format!("{which}{of}"), cx);
@@ -172,7 +174,7 @@ impl DiffView {
     /// and what it leads to.
     pub(super) fn commit_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let commit = self.own_commit()?;
-        let rev = self.rev.clone()?;
+        let (root, rev) = (self.repo.root().to_path_buf(), self.rev.clone()?);
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let (foreground, mono) = (theme.foreground, theme.mono_font_family.clone());
@@ -224,6 +226,7 @@ impl DiffView {
             .tooltip(|window, cx| {
                 gpui::component::tooltip::Tooltip::new("Copy the full hash").build(window, cx)
             });
+        let cut = commit.cut.then(|| crate::graph::cut_chip(muted));
         let message = SharedString::from(commit.message.clone());
         let view = cx.entity().downgrade();
         let subject = h_flex()
@@ -256,7 +259,7 @@ impl DiffView {
             });
         let made = jiff::Timestamp::from_second(commit.time).map(|at| at.to_string());
         let whole = of_file.then(|| {
-            let rev = rev.clone();
+            let (root, rev) = (root.clone(), rev.clone());
             Button::new("whole-commit")
                 .debug_selector(|| "whole-commit".into())
                 .ghost()
@@ -264,7 +267,8 @@ impl DiffView {
                 .label("Whole commit")
                 .tooltip("Show everything the commit changed")
                 .on_click(move |_, window, cx| {
-                    let action = crate::ShowCommitDiff { rev: rev.clone() };
+                    let (root, rev) = (root.clone(), rev.clone());
+                    let action = crate::ShowCommitDiff { root, rev };
                     window.dispatch_action(Box::new(action), cx)
                 })
         });
@@ -275,7 +279,8 @@ impl DiffView {
             .icon(IconName::GitPullRequest)
             .tooltip("Open the commit's pull request")
             .on_click(move |_, window, cx| {
-                let action = crate::PullOfCommit { rev: rev.clone() };
+                let (root, rev) = (root.clone(), rev.clone());
+                let action = crate::PullOfCommit { root, rev };
                 window.dispatch_action(Box::new(action), cx)
             });
         Some(
@@ -292,6 +297,7 @@ impl DiffView {
                 .child(steps)
                 .child(hash)
                 .child(subject)
+                .children(cut)
                 .child(
                     div()
                         .max_w(px(160.))

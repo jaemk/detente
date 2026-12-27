@@ -7,20 +7,27 @@ use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, InteractiveElement, SharedString, Window, div, prelude::*};
 
-use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
+use crate::picker::{self, Applied, Changes, Choice, PeopleChange, Pick, Picking};
 
 use super::DiffView;
 
-/// Whether `pull` has the found `(id, name)` already, so it is not offered: the author is never
-/// offered as a reviewer, and one who reviewed can be asked again.
-fn applied(pull: &PullRequest, of: Pick, id: &str, name: &str) -> bool {
+/// Whether `pull` has the found `(id, name)` already, so a click takes it back: the author is
+/// never offered as a reviewer, and one who reviewed can be asked again.
+fn applied(pull: &PullRequest, of: Pick, id: &str, name: &str) -> Applied {
     match of {
-        Pick::Label => (pull.labels.iter()).any(|label| label.id == id || label.name == name),
-        Pick::Assignee => pull.assignees.iter().any(|a| a.id == id),
+        Pick::Label => (pull
+            .labels
+            .iter()
+            .any(|label| label.id == id || label.name == name))
+        .into(),
+        Pick::Assignee => pull.assignees.iter().any(|a| a.id == id).into(),
         Pick::Reviewer => {
             let author = pull.author.as_deref().map(crate::chrome::login);
             let requested = |r: &Reviewer| r.state.is_none() && r.user_id.as_deref() == Some(id);
-            author == Some(name) || pull.reviewers.iter().any(requested)
+            match author == Some(name) {
+                true => Applied::Never,
+                false => pull.reviewers.iter().any(requested).into(),
+            }
         }
     }
 }
@@ -154,7 +161,9 @@ impl DiffView {
                     Pick::Label | Pick::Reviewer => crate::chrome::none(cx),
                 });
             }
-            let row = crate::chrome::field(name, shown, cx).children(add);
+            let row = crate::chrome::field(name, shown, cx).child(crate::chrome::field_end(
+                add.map(|add| add.into_any_element()),
+            ));
             let list = self.picker_list(of, cx);
             Some(
                 v_flex()
@@ -297,10 +306,23 @@ impl DiffView {
         let picking = self.pr.picking.as_ref().filter(|p| p.of == of)?;
         let pull = self.pull.as_ref()?;
         let applied = |id: &str, name: &str| applied(pull, of, id, name);
-        let pick = move |this: &mut Self, choice, window: &mut Window, cx: &mut Context<Self>| {
-            let result = this.change_people(PeopleChange::adding(of, choice), window, cx);
-            this.report(result, cx);
-        };
+        let (repository, number) = (pull.repository.clone(), pull.number);
+        let pick =
+            move |this: &mut Self, user, add, window: &mut Window, cx: &mut Context<Self>| {
+                let change = match (of, add) {
+                    (Pick::Reviewer, false) => {
+                        let (repository, number) = (repository.clone(), number);
+                        PeopleChange::Unrequested {
+                            user,
+                            repository,
+                            number,
+                        }
+                    }
+                    (of, add) => PeopleChange::choosing(of, user, add),
+                };
+                let result = this.change_people(change, window, cx);
+                this.report(result, cx);
+            };
         Some(picking.list(applied, cx, pick, |this, window, cx| {
             let result = this.pick(None, window, cx);
             this.report(result, cx);

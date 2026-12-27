@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::{CodeView, GUTTER_WIDTH};
-use crate::chrome::{that_fit, width_of};
+use crate::chrome::{name_text, path_text, that_fit, width_of};
 
 /// Between a chevron and its name, and half of what is between the path's parts.
 const GAP: Pixels = px(4.);
@@ -205,7 +205,7 @@ impl CodeView {
         // Not in the tree, so named in full with nothing to click.
         let outside = self.outside().map(|path| match super::log_of(path) {
             Some(check) => format!("Log of check {check}"),
-            None => path.display().to_string(),
+            None => path_text(path),
         });
         let chain: Vec<Symbol> = (self.declarations_around(cx).into_iter())
             .cloned()
@@ -214,9 +214,7 @@ impl CodeView {
         gpui::container_query(move |size, window, cx| {
             let name = match &outside {
                 Some(name) => name.clone(),
-                None => (path.file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                None => name_text(&path),
             };
             let least = width_of(div().child(name), window, cx).min(size.width * 0.6);
             let file = match outside {

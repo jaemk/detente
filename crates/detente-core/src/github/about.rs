@@ -390,14 +390,39 @@ impl Client {
     }
 
     /// Opens a pull request taking back what the merged one with node id `pull` changed.
-    /// Returns its number.
+    /// Returns its number, also when GitHub's answer was lost and it has the pull request all the
+    /// same.
     pub fn revert(&mut self, pull: &str) -> Result<u64, String> {
+        let at = jiff::Timestamp::now().to_string();
         let query = "mutation($pull: ID!) { revertPullRequest(input: {pullRequestId: $pull}) \
              { revertPullRequest { number } } }";
-        let data = self.graphql(query, json!({ "pull": pull }))?;
+        let data = match self.graphql(query, json!({ "pull": pull })) {
+            Err(error) if super::Failure::of(&error) == super::Failure::Unknown => {
+                let found = self.reverted_since(pull, &at);
+                return found.ok().flatten().ok_or(error);
+            }
+            data => data?,
+        };
         data["revertPullRequest"]["revertPullRequest"]["number"]
             .as_u64()
             .ok_or_else(|| "GitHub named no pull request that reverts it".to_owned())
+    }
+
+    /// The number of the pull request the viewer opened since `at` (RFC 3339) to revert the one
+    /// with node id `pull`, if they did.
+    fn reverted_since(&mut self, pull: &str, at: &str) -> Result<Option<u64>, String> {
+        let query = "query($id: ID!) { node(id: $id) { ... on PullRequest { title repository { \
+             pullRequests(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { \
+             nodes { number title createdAt viewerDidAuthor } } } } } }";
+        let data = self.graphql(query, json!({ "id": pull }))?;
+        let title = format!(
+            "Revert \"{}\"",
+            data["node"]["title"].as_str().unwrap_or("")
+        );
+        let nodes = &data["node"]["repository"]["pullRequests"];
+        let found = super::timeline::nodes(nodes)
+            .find(|node| node["title"] == title.as_str() && crate::outbox::is_ours_since(node, at));
+        Ok(found.and_then(|node| node["number"].as_u64()))
     }
 
     /// Makes a deleted branch again, where it was.
@@ -698,5 +723,48 @@ mod tests {
         assert_eq!(read(hidden).hidden.as_deref(), Some("off-topic"));
         let unsaid = json!({"isMinimized": true, "minimizedReason": null});
         assert_eq!(read(unsaid).hidden.as_deref(), Some("hidden"));
+    }
+
+    /// A client whose first answer is lost, then answers `then`, and what it was sent.
+    fn losing(then: Value) -> (Client, Arc<Mutex<Vec<Value>>>) {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let client = Client::new(Box::new(move |body| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(body);
+            match seen.len() {
+                1 => Err("GitHub did not answer: timeout".into()),
+                _ => Ok(json!({ "data": then })),
+            }
+        }));
+        (client, sent)
+    }
+
+    #[test]
+    fn a_revert_whose_answer_was_lost_is_looked_for() {
+        let nodes = |title: &str, mine: bool, at: &str| {
+            json!({"node": {"title": "Fix", "repository": {"pullRequests": {"nodes": [
+                {"number": 20, "title": title, "createdAt": at, "viewerDidAuthor": mine}]}}}})
+        };
+        let now = jiff::Timestamp::now().to_string();
+        let (mut client, sent) = losing(nodes("Revert \"Fix\"", true, &now));
+        assert_eq!(client.revert("PR_1"), Ok(20));
+        assert!(
+            sent.lock().unwrap()[1]["query"]
+                .as_str()
+                .unwrap()
+                .contains("pullRequests(")
+        );
+        // Another's, an older one, and one of another title are not it.
+        let old = "2020-01-01T00:00:00Z";
+        for (title, mine, at) in [
+            ("Revert \"Fix\"", false, now.as_str()),
+            ("Revert \"Fix\"", true, old),
+            ("Revert \"Other\"", true, now.as_str()),
+        ] {
+            let (mut client, _) = losing(nodes(title, mine, at));
+            let error = client.revert("PR_1").unwrap_err();
+            assert!(error.contains("did not answer"), "{error}");
+        }
     }
 }

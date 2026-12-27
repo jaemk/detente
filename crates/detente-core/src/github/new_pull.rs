@@ -42,6 +42,13 @@ impl HeadBranch {
         }
     }
 
+    /// Whether `pull`, a pull request GitHub has of a branch of this name, is from the repository
+    /// this one is pushed to.
+    fn is_from(&self, pull: &serde_json::Value) -> bool {
+        (pull["headRepositoryOwner"]["login"].as_str())
+            .is_some_and(|owner| owner.eq_ignore_ascii_case(&self.push_repository.owner))
+    }
+
     /// GitHub's page that compares the branch with branch `base`, its form for a pull request
     /// open.
     pub fn compare_url(&self, base: &str) -> String {
@@ -172,13 +179,14 @@ pub fn suggest(commits: &[Commit], template: Option<&str>) -> (String, String) {
 impl Repo {
     /// The name of the branch checked out.
     pub fn checked_out(&self) -> Result<String, String> {
-        let out = self.git(&["symbolic-ref", "-q", "--short", "HEAD"]);
-        let branch = String::from_utf8_lossy(&out.unwrap_or_default())
-            .trim()
-            .to_owned();
-        match branch.is_empty() {
-            true => Err("no branch is checked out: switch to one, or make one".into()),
-            false => Ok(branch),
+        // Not `--short`, which is `heads/fix` where a tag is named `fix` too.
+        let out = self
+            .git(&["symbolic-ref", "-q", "HEAD"])
+            .unwrap_or_default();
+        let full = String::from_utf8_lossy(&out);
+        match full.trim().strip_prefix("refs/heads/") {
+            Some(branch) => Ok(branch.to_owned()),
+            None => Err("no branch is checked out: switch to one, or make one".into()),
         }
     }
 
@@ -365,10 +373,7 @@ impl Client {
                 .to_owned(),
             default_branch: node["defaultBranchRef"]["name"].as_str().map(str::to_owned),
             open: (nodes(&node["pullRequests"]["nodes"]).iter())
-                .find(|pull| {
-                    (pull["headRepositoryOwner"]["login"].as_str())
-                        .is_some_and(|o| o.eq_ignore_ascii_case(&head.push_repository.owner))
-                })
+                .find(|pull| head.is_from(pull))
                 .and_then(|pull| pull["number"].as_u64()),
             templates: (nodes(&node["pullRequestTemplates"]).iter())
                 .filter_map(PullTemplate::read)
@@ -391,7 +396,8 @@ impl Client {
     }
 
     /// Opens a pull request of `head`, pushed already, into the branch `base` of the
-    /// repository `target` describes. Returns its number and node id.
+    /// repository `target` describes. Returns its number and node id, also when GitHub's answer
+    /// was lost and it has the pull request all the same.
     pub fn create_pull(
         &mut self,
         target: &PullTarget,
@@ -407,12 +413,50 @@ impl Client {
              body: $body, draft: $draft}) { pullRequest { number id } } }";
         let variables = json!({ "repository": target.id, "base": base, "head": head.head_ref(),
             "title": title, "body": body, "draft": draft });
-        let data = self.graphql(query, variables)?;
+        let at = jiff::Timestamp::now();
+        let data = match self.graphql(query, variables) {
+            Err(error) if super::Failure::of(&error) == super::Failure::Unknown => {
+                let found = self.pull_opened_since(target, head, base, at);
+                return found.ok().flatten().ok_or(error);
+            }
+            data => data?,
+        };
         let pull = &data["createPullRequest"]["pullRequest"];
         match (pull["number"].as_u64(), pull["id"].as_str()) {
             (Some(number), Some(id)) => Ok((number, id.to_owned())),
             _ => Err("GitHub did not say what it opened".into()),
         }
+    }
+
+    /// The number and node id of the open pull request of `head` into `base` that the viewer
+    /// opened since `at`, give or take a minute for the clocks. One that was there before is not
+    /// it.
+    fn pull_opened_since(
+        &mut self,
+        target: &PullTarget,
+        head: &HeadBranch,
+        base: &str,
+        at: jiff::Timestamp,
+    ) -> Result<Option<(u64, String)>, String> {
+        let query = "query($repository: ID!, $base: String!, $head: String!) { \
+             node(id: $repository) { ... on Repository { pullRequests(first: 10, \
+             states: OPEN, baseRefName: $base, headRefName: $head, \
+             orderBy: {field: CREATED_AT, direction: DESC}) { \
+             nodes { number id createdAt viewerDidAuthor headRepositoryOwner { login } } } } } }";
+        // By the branch alone: GitHub finds nothing by `owner:branch` here.
+        let variables = json!({ "repository": target.id, "base": base, "head": head.branch });
+        let data = self.graphql(query, variables)?;
+        let since = at.as_second() - 60;
+        let found = super::timeline::nodes(&data["node"]["pullRequests"]).find(|node| {
+            let created = node["createdAt"]
+                .as_str()
+                .and_then(|c| c.parse::<jiff::Timestamp>().ok());
+            node["viewerDidAuthor"] == true
+                && head.is_from(node)
+                && created.is_some_and(|c| c.as_second() >= since)
+        });
+        let pull = found.and_then(|n| Some((n["number"].as_u64()?, n["id"].as_str()?.to_owned())));
+        Ok(pull)
     }
 
     /// Links pull request `number`, just opened of `head` into `base`, with those it stands on as
@@ -661,6 +705,7 @@ mod tests {
             author: "a".into(),
             time: 0,
             message: message.into(),
+            cut: false,
         };
         let one = [commit("fix it\n\nIt was\nbroken.")];
         let text = |title: &str, body: &str| (title.to_owned(), body.to_owned());
@@ -669,6 +714,60 @@ mod tests {
         let two = [commit("test it"), one[0].clone()];
         assert_eq!(suggest(&two, None), text("fix it", "- fix it\n- test it"));
         assert_eq!(suggest(&[], None), text("", ""));
+    }
+
+    #[test]
+    fn a_pull_request_whose_answer_was_lost_is_looked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = work_tree(dir.path(), "origin", "https://github.com/me/n.git");
+        let up = "https://github.com/o/n.git";
+        git(repo.root(), &["remote", "add", "upstream", up]);
+        let head = repo.head_branch().unwrap();
+        assert_eq!(head.head_ref(), "me:fix", "a fork's");
+        let target = PullTarget {
+            id: "R_1".into(),
+            default_branch: Some("dev".into()),
+            open: None,
+            templates: Vec::new(),
+            viewer: None,
+            permission: "write".into(),
+            pulls: Vec::new(),
+            stacks: false,
+        };
+        let open = |number: u64, mine: bool, at: &str| {
+            json!({"number": number, "id": format!("PR_{number}"), "viewerDidAuthor": mine,
+                "createdAt": at, "headRepositoryOwner": {"login": "Me"}})
+        };
+        let mut others = open(13, true, &jiff::Timestamp::now().to_string());
+        others["headRepositoryOwner"]["login"] = json!("team");
+        let now = jiff::Timestamp::now().to_string();
+        let case = |nodes: Vec<Value>| {
+            let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let record = seen.clone();
+            let mut client = Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                match body["query"].as_str().unwrap().contains("mutation") {
+                    true => Err("GitHub did not answer: timeout".into()),
+                    false => Ok(json!({"data": {"node": {"pullRequests": {"nodes": nodes}}}})),
+                }
+            }));
+            let opened = client.create_pull(&target, &head, "dev", "Fix", "", false);
+            (opened, std::mem::take(&mut *seen.lock().unwrap()))
+        };
+        let (found, asked) = case(vec![others.clone(), open(12, true, &now)]);
+        assert_eq!(found, Ok((12, "PR_12".into())));
+        assert_eq!(asked.len(), 2, "one look");
+        assert_eq!(asked[1]["variables"]["head"], "fix");
+        // Another's, one from before the send, one of another fork, and none are not it.
+        for nodes in [
+            vec![others],
+            vec![open(12, false, &now)],
+            vec![open(12, true, "2020-01-01T00:00:00Z")],
+            vec![],
+        ] {
+            let (opened, _) = case(nodes);
+            assert!(opened.unwrap_err().contains("did not answer"));
+        }
     }
 
     #[test]

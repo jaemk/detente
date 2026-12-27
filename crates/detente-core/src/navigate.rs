@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::declarations;
-use crate::git::{Error, NOT_TEXT, Repo};
+use crate::git::{Error, LOST_NAME, NOT_TEXT, Repo, has_lost_name};
 use crate::matching::{Matcher, Matching};
 use crate::within::Within;
 
@@ -717,8 +717,9 @@ impl Repo {
         let shown = path.to_string_lossy();
         Ok(match rev {
             Some(rev) => {
-                let rev = self.revision("show", rev)?;
-                (self.git(&["show", &format!("{rev}:{shown}")]))
+                let rev = self.revision("cat-file", rev)?;
+                // Not `show`, which lists a folder.
+                (self.git(&["cat-file", "blob", &format!("{rev}:{shown}")]))
                     .map_err(|e| e.unread_at(rev, &shown))?
             }
             None => {
@@ -729,7 +730,12 @@ impl Repo {
                 if file.metadata().is_ok_and(odd) {
                     return Err(Error::unread(&shown, "not a file"));
                 }
-                std::fs::read(file).map_err(|e| Error::unread_as(&shown, &e))?
+                std::fs::read(file).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound if has_lost_name(path) => {
+                        Error::unread(&shown, LOST_NAME)
+                    }
+                    _ => Error::unread_as(&shown, &e),
+                })?
             }
         })
     }
@@ -752,7 +758,18 @@ impl Repo {
     /// filters and line end conversion, e.g. a Git LFS file's content rather than its pointer.
     pub fn read_checked_out(&self, rev: &str, path: &std::path::Path) -> Result<String, Error> {
         let bytes = self.read_checked_out_bytes(rev, path)?;
-        String::from_utf8(bytes).map_err(|_| Error::unread(path.display(), NOT_TEXT))
+        String::from_utf8(bytes).map_err(|_| {
+            // The entries of a folder that was in its place are written too.
+            let object = format!("{rev}:{}", path.to_string_lossy());
+            let kind = self.git(&["cat-file", "-t", &object]);
+            Error::unread(
+                path.display(),
+                match kind {
+                    Ok(kind) if kind.trim_ascii() == b"tree" => "not a file",
+                    _ => NOT_TEXT,
+                },
+            )
+        })
     }
 
     /// [`Repo::read_checked_out`], as bytes.
@@ -766,9 +783,19 @@ impl Repo {
         self.git(&["cat-file", "--filters", &format!("{rev}:{shown}")])
     }
 
+    /// Whether a folder of work tree file `path` is a symbolic link: to git, no file is there.
+    pub(crate) fn is_behind_link(&self, path: &std::path::Path) -> bool {
+        let above = path.ancestors().skip(1);
+        (above.take_while(|above| !above.as_os_str().is_empty()))
+            .any(|above| self.root().join(above).is_symlink())
+    }
+
     /// The text of work tree file `path` as git sees it: a symbolic link's target, rather than
-    /// what it points to.
+    /// what it points to, and none of a file behind one.
     pub fn read_work_tree(&self, path: &std::path::Path) -> Result<String, Error> {
+        if self.is_behind_link(path) {
+            return Err(Error::unread(path.display(), "no such file"));
+        }
         let full = self.root().join(path);
         let link = std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink());
         match link {

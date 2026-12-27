@@ -25,26 +25,44 @@ DiscardLines and DiscardFile put lines or a file back as `HEAD` has them, in the
 confirmed over the diff (enter is yes, escape no). An untracked file is deleted, and asked about as
 a new file. What was discarded is first written as a patch under `.git/detente/discarded/`, kept 30
 days. PutBackDiscarded applies the last one, then the one before it, until a commit is made; the
-patch changes only the files discarded, also when one was in the place of another. A file is not put
-back over another that is not discarded too: one in a directory that took its place, or one that
-took the place of its directory.
+patch changes only the files discarded, also when one was in the place of another. Neither a file nor
+lines of it are put back over another file that is not discarded too: one in a directory that took its
+place, or one, or a link, that took the place of its directory.
 
-A submodule at another commit than `HEAD` has for it, as a pull or a switch leaves it, has Update in the
-place of Discard: once confirmed, `git submodule update --init` checks out the commit `HEAD` has, fetching
-it when it is not here, and the commit it was at is said. One at an earlier commit than the index has, or
-that does not have that yet, is staged by its own box only, not by the one over the list nor by its
-directory (`Repo::stage_paths`): it would be committed back. Changes in a submodule are discarded in its own
-repository.
+The lines shown are those of the file on disk. When its filter (`.gitattributes`) makes another number of lines of
+it, as `nbstripout` does, no lines of it are staged or discarded, only all of it, and what it was is kept
+whole beside the patch (`NAME.whole/`) and put back when the file is as the discard left it. A file behind a
+symbolic link, where a folder was, is deleted to git (`Repo::is_behind_link`). One whose name is not UTF-8 is
+listed by a name that is not its own (`git::has_lost_name`): it is left out of what is staged and discarded, and named.
+
+git takes files outside the folders of a sparse checkout as any other (`core.sparseCheckout=false` for `git add`): those
+made there, or that a merge conflicts in, are in the diff, staged, and marked resolved. Those not in the work tree stay so.
+
+git is run where the repository was found, and does not look for one above it (`GIT_CEILING_DIRECTORIES`): once it is gone,
+as after `git worktree remove`, everything fails and says so, and nothing is done to a repository around it.
+
+A submodule at another commit than `HEAD` has for it, as a pull or a switch leaves it, has Update in
+the place of Discard: once confirmed, `git submodule update --init` checks out the commit `HEAD`
+has, fetching it when it is not here, and the commit it was at is said. One at an earlier commit
+than the index has, or that does not have that yet, is staged by its own box only, not by the one
+over the list nor by its directory (`Repo::stage_paths`): it would be committed back. One whose
+folder was deleted is checked out again the same way. Changes in a submodule are staged and
+discarded in its own repository, which its row in the file tree opens in a window: when they are all
+there is (`Moved::Within`), its box and Discard say so, and the box over the list leaves it out.
 
 Files with something staged that the list does not have (outside the part of the repository the
 diff is of, or as `HEAD` has them again) are named over Commit, and counted by it, as a commit
 takes them. Lines are staged or discarded only while the file is as it was when its diff was
 read.
 
-What is staged is read again with the work tree, every 2 seconds, so an agent's or a terminal's
-`git add` shows. Once nothing is changed, the tab stays and says so, and lists what changes next.
-Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the acceptance suite's
-`staging`.
+A box clicked while the index is being changed is done after that, and so is a commit, once what is
+staged was read again; not when staging failed.
+
+What is staged is read again with the work tree, every 2 seconds, so an agent's or a terminal's `git
+add` shows. Once `HEAD` is gone (`git switch --orphan`) the work tree is compared with nothing, and
+with `HEAD` again once there is a commit. Once nothing is changed, the tab stays and says so, and
+lists what changes next. Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and
+the acceptance suite's `staging`.
 
 | Action | Keys |
 |--------|------|
@@ -146,6 +164,15 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
 
 Tests: `remotes.rs` in the core and `crates/detente-gui/tests/remotes.rs`.
 
+- Push Stack pushes the branch checked out and the local ones at the commits below it, down to those
+  a remote's default branch has (`detente_core::stack`), as those of a stack are after a rebase. It
+  asks first, with how many commits each has that the remote does not, and how many it replaces, and
+  whether to push those the remote does not have yet too, which follow it from then on. A branch
+  another work tree has checked out, the default branch, and one that is gone from the remote are
+  left out, the last by name. They are pushed as they were when it was asked, with a lease each, all
+  or none (`--atomic`). It is refused when one would replace commits of others, which is for Push
+  with Force.
+
 ## GITOPS-4 Branches
 
 List, create, switch, rename, and delete local branches; switch to remote branches (creating a
@@ -157,7 +184,11 @@ list in the palette (WORKSP-12):
 - SwitchBranch (secondary-alt-s, or the branch in the file tree's header) lists the branches, the
   one checked out first and then by last commit, a remote's when no local branch has its name. A
   name typed that no branch has makes a branch at `HEAD`. Changes in the work tree carry over. When
-  that would lose some, it asks to stash them first.
+  that would lose some, it asks to stash them first. Before that it asks whether to leave commits
+  made with no branch checked out that no branch, tag, nor what is checked out next has
+  (`Repo::leaves`), and offers to name a branch for them; NewBranch at a commit and Check Out Commit
+  in the graph ask the same, and so do Check out and Resolve conflicts of a pull request (REVIEW-1,
+  REVIEW-10), which name the commit to make a branch at.
 - NewBranch asks for a name, and RenameBranch for a branch and its new name. Spaces typed in a new name
   become dashes. A name git does not take (`branches::refuse_name`), or cannot keep with the branches there
   (`refuse_taken`: `a/b` beside `a`), makes an entry that says so and cannot be chosen. The same is true of a
@@ -187,13 +218,14 @@ Start each from a branch or commit. Interactive rebase edits the todo list in th
 reorder, pick, reword, squash, fixup, drop.
 
 Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
-RebaseBranch (Git menu) list the branches that are not checked out, a remote's that is at another commit
-than the local one of its name after that, and a commit's menu in the graph (GITOPS-8) starts any of the
-four with it, if the branch the graph showed as checked out still is. Each runs off the UI thread. One that stops for
-conflicts opens the conflict view (GITOPS-6). One that fails for another reason, e.g. a
-cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
-while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
-was merged into.
+RebaseBranch (Git menu) list the branches that are not checked out, a remote's that is at another
+commit than the local one of its name after that, and a commit's menu in the graph (GITOPS-8) starts
+any of the four with it, if the branch the graph showed as checked out still is. Each runs off the
+UI thread. One that stops for conflicts opens the conflict view (GITOPS-6). A branch that has its
+name in common with a tag is given to git as `heads/NAME` (`Branch::short`). One that fails for
+another reason, e.g. a cherry-pick that changes nothing, is aborted, so nothing is left in progress,
+and none starts while another is. Of a merge commit, cherry-pick and revert take what it changed in
+the branch it was merged into.
 
 With `rerere.autoupdate` git resolves conflicts it saw before and stages them, and still stops. That is
 left in progress too, to be looked at and continued: the conflict view opens with no files and says so.
@@ -216,6 +248,12 @@ asks about unsaved edits and text only then, and does not quit when the changes 
 seen. Once its window is closed, with others open, the one in front says what is left to do. Only the fetch of a
 pull can be cancelled.
 
+A rebase of a branch with others at the commits to rebase, as those of a stack are, asks whether
+they move along (`Repo::could_move_along`): Move Along (`rebase.updateRefs` for this one, which a git
+before 2.38 does not have and leaves them), Leave, or Cancel. The
+notice says which moved, and where they were. It is not asked where `rebase.updateRefs` is set,
+which git follows, nor of branches that another work tree has checked out, which git does not move.
+
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
 branch), and a commit's menu in the graph those from it on. They are listed in the graph's tab in
@@ -224,12 +262,13 @@ place of the graph, oldest first. Commits with a merge among them are refused.
 - A click on what is done with a commit, or a right click, offers the rest: pick, reword, squash,
   fixup, drop. Reword opens a box with the message; secondary-enter in it takes it.
 - Dragging a commit moves it. One that a remote's branch has is marked, and so are other branches
-  at a commit. Those move along only with `rebase.updateRefs`.
+  at a commit. A box over the list, ticked when `rebase.updateRefs` is on, has those move along.
 - Rebase starts it, off the UI thread. git is given the list as its todo (`GIT_SEQUENCE_EDITOR`
   copies it), with each new message in a file of `.git/detente/rebase/`, read by an `exec` after
   the commit's `pick`, which does nothing when that commit was skipped at a conflict. When the pick
   conflicts, Continue (GITOPS-6) shows the message in that file and writes the edited one to it.
-- It is refused when the branch moved since the commits were listed, or another is checked out. When it stops for conflicts
+- It is refused when the branch moved since the commits were listed, or another is checked out, and when one that is
+  to move along moved, or was checked out elsewhere: git sets it to what the list says. When it stops for conflicts
   the conflict view opens. When it fails otherwise, e.g. a hook refuses a message, the branch is as
   it was, and the edited list stays with the error over it. The notice of one that is done says the
   commit the branch was at.
@@ -239,6 +278,7 @@ place of the graph, oldest first. Commits with a merge among them are refused.
 |--------|------|
 | PickCommit, RewordCommit, SquashCommit, FixupCommit, DropCommit | p, r, s, f, d |
 | MoveCommitUp, MoveCommitDown | alt-up, alt-down |
+| MoveBranches | b |
 | StartRebase | secondary-enter |
 
 Tests: `rebase.rs` and `operation.rs` in the core, and `crates/detente-gui/tests/graph.rs`.
@@ -312,7 +352,9 @@ date, and hash. A branch and those of its name on remotes at one commit share a 
 labels past three are a count (`graph/labels.rs`); each says on hover what it stands for. All branches, ticked at first, lists every branch's and tag's commits, else only
 those of `HEAD`. 500 are read, and 500 more as the end is reached. At most 16 lanes are drawn. The
 graph is read again when a ref or `HEAD` moved, looked for every 2 seconds while the tab is in
-front. Merges are dimmed, and code in a subject shows as in a pull request's title.
+front. Merges are dimmed, and code in a subject shows as in a pull request's title. The commits a
+shallow clone's history starts at (`Commit::cut`) are labelled `shallow`, here and over their diffs, and the
+count of commits says that older ones are not fetched.
 
 SearchCommits (secondary-f there, or Edit > Find in File) goes to a search box, which lists the
 commits found (`Repo::search_commits`) in place of the graph, with no lanes: words in the message,

@@ -2,7 +2,7 @@
 //! the text again with the box changed.
 
 use std::ops::Range;
-use std::sync::{Mutex, PoisonError};
+use std::sync::PoisonError;
 
 use serde_json::json;
 
@@ -102,9 +102,9 @@ impl Client {
         task: &Task,
         ticked: bool,
     ) -> Result<String, String> {
-        // One at a time: each writes the whole text, and would undo another's.
-        static ONE: Mutex<()> = Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = super::edits::ONE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let query = "query($id: ID!) { node(id: $id) { \
              ... on PullRequest { body } ... on Issue { body } } }";
         let read = self.graphql(query, json!({ "id": id }))?;

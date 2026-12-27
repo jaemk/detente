@@ -18,6 +18,7 @@ use detente_core::github::{
 };
 use detente_core::line_shift::{Trail, Version};
 use detente_core::pulse::Pulse;
+use detente_core::unsent::CommentOn;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -33,7 +34,7 @@ use gpui::{
 };
 
 use crate::activity::{Did, UserDid};
-use crate::chrome::PathText;
+use crate::chrome::{PathText, name_text, path_text};
 use crate::code::occurrences;
 use crate::looks::{self, Settled};
 use crate::lsp::Ask;
@@ -454,6 +455,12 @@ pub struct ReviewSent;
 
 impl gpui::EventEmitter<ReviewSent> for DiffView {}
 
+/// What came of a change of the pull request on GitHub (a merge, say), which the view says too:
+/// the window says it when the view's tab was closed meanwhile.
+pub struct ChangeSaid(pub String);
+
+impl gpui::EventEmitter<ChangeSaid> for DiffView {}
+
 /// The checks of the view's pull request were seen to finish while its window was not active.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChecksFinished {
@@ -570,6 +577,11 @@ pub struct DiffView {
     pub pr: PullViewState,
     /// Whether a reply, comment, or review is being sent.
     pub sending: bool,
+    /// The review whose submitting got no answer, until a read of the pull request has it or
+    /// the user sends another.
+    sent_review: Option<review::SentReview>,
+    /// Whether deleting the head branch of the merged pull request is asked about.
+    deleting_branch: bool,
     /// The notice of something done, and what takes it away after a while
     /// ([`DiffView::say_done`]).
     notice_leaves: Option<(String, Task<()>)>,
@@ -599,6 +611,8 @@ pub struct DiffView {
     pub drafting: Option<Range<usize>>,
     /// The lines its box was opened on last (`src/a.rs:12`).
     pub(crate) draft_on: String,
+    /// The same, to open it on them again.
+    draft_at: Option<CommentOn>,
     draft: Entity<TextareaState>,
     /// What the last change sent to GitHub did, when it is worth saying.
     pub notice: Option<String>,
@@ -895,12 +909,12 @@ impl Computed {
     }
 }
 
-/// Whether `file`'s diff is folded without computing it: binary, or generated or with more
-/// changed lines than [`LARGE_LINES`] and not in `shown`.
+/// Whether `file`'s diff is folded without computing it: binary, or generated, left out of diffs,
+/// or with more changed lines than [`LARGE_LINES`] and not in `shown`.
 fn folds_unseen(file: &Changed, shown: &HashSet<PathBuf>) -> bool {
     file.binary
         || !shown.contains(&file.path)
-            && (file.generated || file.additions + file.deletions > LARGE_LINES)
+            && (file.generated || file.left_out || file.additions + file.deletions > LARGE_LINES)
 }
 
 /// A diff's changed files and its first file's diff, read before it shows, off the UI thread.
@@ -1006,6 +1020,17 @@ fn changed_since(
     Ok(files)
 }
 
+/// What a diff of the work tree from `base` is from now, once the branch checked out has its first
+/// commit, or has none any more, when git `failed` to read it.
+fn head_moved(repo: &Repo, base: &str, failed: bool) -> Option<String> {
+    let has_head = || repo.has_commit("HEAD");
+    match base {
+        "HEAD" => (failed && !has_head()).then(|| repo.empty_tree()),
+        base if detente_core::history::is_empty_tree(base) => has_head().then(|| "HEAD".into()),
+        _ => None,
+    }
+}
+
 impl DiffView {
     /// A view of `files`, changed from `base` to `rev` within `scope` in `repo`, showing the
     /// first file at its first change.
@@ -1106,6 +1131,8 @@ impl DiffView {
             definitions_asked: 0,
             searching: None,
             sending: false,
+            sent_review: None,
+            deleting_branch: false,
             notice_leaves: None,
             anchor: None,
             columns: None,
@@ -1118,9 +1145,10 @@ impl DiffView {
             bookmarks: Default::default(),
             drafting: None,
             draft_on: String::new(),
+            draft_at: None,
             draft: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(4)
+                    .auto_grow(4, 16)
                     .placeholder("Comment on these lines")
             }),
             notice: None,
@@ -1658,10 +1686,10 @@ impl DiffView {
 
     /// The shown file's path, after the path it was renamed from when it was: `old -> new`.
     pub fn heading(&self) -> String {
-        let path = self.path().display();
+        let path = path_text(self.path());
         match self.files.get(self.selected).and_then(|f| f.from.as_ref()) {
-            Some(from) => format!("{} -> {path}", from.display()),
-            None => path.to_string(),
+            Some(from) => format!("{} -> {path}", path_text(from)),
+            None => path,
         }
     }
 
@@ -1739,8 +1767,14 @@ impl DiffView {
             }
             let staged = staging.map(|wanted| staging::read(&repo, &wanted));
             // Marked reviewed again, here or by an agent: the diff starts over from there.
-            let again = (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
-            let files = repo.changed(again.as_ref().unwrap_or(&base), None, scope.as_deref());
+            let mut again =
+                (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
+            let from = |base: &str| repo.changed(base, None, scope.as_deref());
+            let mut files = from(again.as_ref().unwrap_or(&base));
+            if let Some(now) = head_moved(&repo, &base, files.is_err()) {
+                files = from(&now);
+                again = Some(now);
+            }
             let files = files.map_err(|error| error.to_string());
             let found = local_viewed::compare(repo.root(), marked);
             let edited: Vec<PathBuf> = (others.into_iter())
@@ -1768,7 +1802,7 @@ impl DiffView {
                     still &= this.took_staging(staged, window, cx);
                 }
                 if let Some(base) = again {
-                    return this.start_from_review(base, files, window, cx);
+                    return this.start_from(base, files, window, cx);
                 }
                 still &= this.took_work_tree(files, stamp, &shown, window, cx);
                 let pulse = pulse.filter(|_| still);
@@ -1778,9 +1812,9 @@ impl DiffView {
         .detach();
     }
 
-    /// Shows `files`, what changed since the work tree was marked reviewed again, as snapshot
-    /// `base`.
-    pub(crate) fn start_from_review(
+    /// Shows `files`, what changed from `base`: the snapshot made when the work tree was marked
+    /// reviewed again, or see [`head_moved`].
+    pub(crate) fn start_from(
         &mut self,
         base: String,
         files: Result<Vec<Changed>, String>,
@@ -1896,8 +1930,8 @@ impl DiffView {
         self.cursor_row().map_or((None, None), again::lines)
     }
 
-    /// Whether `file`'s diff is folded without computing it: generated, or with more changed
-    /// lines than [`LARGE_LINES`], and not shown on request.
+    /// Whether `file`'s diff is folded without computing it: generated, left out of diffs, or with
+    /// more changed lines than [`LARGE_LINES`], and not shown on request.
     fn folds_unseen(&self, file: &Changed) -> bool {
         folds_unseen(file, &self.shown_folded)
     }
@@ -2062,6 +2096,7 @@ impl DiffView {
         if !here {
             self.reveal_selected(cx);
         }
+        self.open_draft_again(cx);
         self.load_images(cx);
         self.find_arrived(window, cx);
         self.land(window, cx);
@@ -2376,6 +2411,8 @@ impl DiffView {
     fn place_cursor(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
         self.close_hover(cx);
         self.cursor = row.min(self.diff.rows.len().saturating_sub(1));
+        // Coming back to its row later is not the same as staying at a thread.
+        self.pr.at_thread = None;
         self.stop_following();
         // The cursor's row is shown: going to a folded row unfolds its rows.
         let item = self.item_of_row.get(self.cursor);
@@ -2725,8 +2762,8 @@ impl DiffView {
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
-    /// file, or large (over [`LARGE_LINES`] changed lines or [`LARGE_BYTES`] on a side), and
-    /// was not shown on request (REVIEW-3).
+    /// file, text that `.gitattributes` leaves out of diffs, or large (over [`LARGE_LINES`]
+    /// changed lines or [`LARGE_BYTES`] on a side), and was not shown on request (REVIEW-3).
     pub fn folded(&self) -> Option<&'static str> {
         let file = self.files.get(self.selected)?;
         if file.binary {
@@ -2740,6 +2777,8 @@ impl DiffView {
         }
         if file.generated {
             Some("Generated file, diff not shown")
+        } else if file.left_out {
+            Some("Left out of diffs by .gitattributes")
         } else if self.skipped {
             Some("Large file, diff not shown")
         } else {
@@ -3292,7 +3331,7 @@ impl DiffView {
     pub fn title(&self) -> String {
         match &self.pull {
             Some(pull) => format!("detente: #{} {}", pull.number, pull.title),
-            None => format!("detente: {} {}", self.path().display(), self.revs()),
+            None => format!("detente: {} {}", path_text(self.path()), self.revs()),
         }
     }
 
@@ -4338,10 +4377,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let name = path
-            .file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let dir = path.to_path_buf();
+        let (name, dir) = (name_text(path), path.to_path_buf());
         let muted = theme.muted_foreground;
         list_row(
             SharedString::from(format!("dir-{}", path.display())),
@@ -4396,14 +4432,11 @@ impl DiffView {
         let discard = self.stages().then(|| self.discard_button(i, cx));
         let theme = cx.theme();
         let file = &self.files[i];
-        let name = file
-            .path
-            .file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let mut whole = match &file.from {
-            Some(from) => format!("{}, was {}", file.path.display(), from.display()),
-            None => file.path.display().to_string(),
-        };
+        let name = name_text(&file.path);
+        let mut whole = path_text(&file.path);
+        if let Some(from) = &file.from {
+            whole.push_str(&format!(", was {}", path_text(from)));
+        }
         let owners = self.owners_of(&file.path);
         if !owners.is_empty() {
             whole.push_str(&format!("\nOwned by {}", owners.join(", ")));
@@ -4413,7 +4446,7 @@ impl DiffView {
             .then(|| file.path.parent())
             .flatten()
             .filter(|dir| !dir.as_os_str().is_empty())
-            .map(|dir| dir.display().to_string());
+            .map(path_text);
         let (color, change) = match file.status {
             Status::Added => (theme.success, "added"),
             Status::Modified => (theme.warning, "modified"),
@@ -4907,10 +4940,21 @@ impl Render for DiffView {
                     .when(!all, |d| {
                         let from = self.files.get(self.selected).and_then(|f| f.from.as_ref());
                         d.children(from.map(|from| {
-                            div()
-                                .flex_none()
+                            let old = crate::chrome::moved_from(from, self.path());
+                            let whole = SharedString::from(path_text(from));
+                            let mut from = div()
+                                .id("moved-from")
+                                .debug_selector(|| "moved-from".into())
+                                .truncate_path()
                                 .text_color(muted)
-                                .child(format!("{} ->", from.display()))
+                                .child(format!("{old} ->"))
+                                .tooltip(move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(whole.clone())
+                                        .build(window, cx)
+                                });
+                            // The new path, beside it, keeps its room.
+                            from.style().flex_shrink = Some(1000.);
+                            from
                         }))
                         .child(crate::chrome::breadcrumb(
                             self.repo.root(),
@@ -5426,12 +5470,14 @@ impl Render for DiffView {
                 }
                 // A question over the diff is answered no first.
                 if this.staging.asking.take().is_some() || left {
+                    this.close_choices(cx);
                     return cx.notify();
                 }
                 // With nothing selected, escape closes the find bar's fills, then what is open
                 // under the pull request's header.
                 match this.anchor.is_none() {
                     true if this.find.open => this.close_find(window, cx),
+                    true if this.close_choices(cx) => {}
                     true if this.pr.actions_open => this.show_actions(false, cx),
                     true if this.pr.finishing => this.open_finish(false, window, cx),
                     true => {

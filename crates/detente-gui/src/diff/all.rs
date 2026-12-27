@@ -4,6 +4,7 @@
 //! computed as it comes near the view, with a placeholder of about its height until then.
 
 use super::*;
+use crate::chrome::path_text;
 use crate::find_bar::Sought;
 
 /// The other files' diffs kept; past it, those furthest from the view are dropped.
@@ -896,8 +897,11 @@ impl DiffView {
         let file = &self.files[index];
         let (muted, green, red) = (theme.muted_foreground, theme.success, theme.red);
         let path = match &file.from {
-            Some(from) => format!("{} -> {}", from.display(), file.path.display()),
-            None => file.path.display().to_string(),
+            Some(from) => {
+                let old = crate::chrome::moved_from(from, &file.path);
+                format!("{old} -> {}", path_text(&file.path))
+            }
+            None => path_text(&file.path),
         };
         let count =
             |color, count: String| div().flex_none().text_xs().text_color(color).child(count);
@@ -930,7 +934,7 @@ impl DiffView {
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
             .cursor_pointer()
-            .child(div().min_w_0().truncate().child(path))
+            .child(div().truncate_path().child(path))
             .when(!file.binary, |d| {
                 d.child(count(green, format!("+{}", file.additions)))
                     .child(count(red, format!("-{}", file.deletions)))
@@ -961,7 +965,7 @@ fn placeholder_rows(file: &Changed) -> usize {
     if images::is_image(file) {
         return (images::CARD / PLACEHOLDER_ROW) as usize;
     }
-    match file.binary || file.generated {
+    match file.binary || file.generated || file.left_out {
         true => 2,
         false => (file.additions + file.deletions).min(LARGE_LINES) + 2 * CONTEXT,
     }

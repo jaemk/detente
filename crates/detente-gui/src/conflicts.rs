@@ -41,7 +41,8 @@ pub use display::{COLLAPSE_LINES, ROW_LINES, Show, display, display_numbers, dis
 pub use find::{FindState, Match};
 pub use navigate::{ShowDefinitions, Word};
 
-use crate::chrome::PathText;
+use crate::chrome::Answers as _;
+use crate::chrome::{PathText, name_text, path_text};
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, CloseTab, ContinueOperation, DiscardEdit,
@@ -1097,7 +1098,7 @@ impl ConflictView {
                         .small()
                         .label(format!("Confirm: {what}"))
                         .debug_selector(move || id.into())
-                        .on_click(move |_, window, cx| {
+                        .on_answer(move |_, window, cx| {
                             window.dispatch_action(action.boxed_clone(), cx);
                         }),
                 )
@@ -1776,14 +1777,8 @@ impl ConflictView {
         let (danger, success, warning) = (theme.danger, theme.success, theme.warning);
         let info = theme.info;
         let row = |id: gpui::ElementId, path: &std::path::Path, icon: IconName| {
-            let name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into(),
-            );
-            let dir = path
-                .parent()
-                .map(|p| p.display().to_string())
-                .filter(|d| !d.is_empty());
+            let name = name_text(path);
+            let dir = path.parent().map(path_text).filter(|d| !d.is_empty());
             h_flex()
                 .id(id)
                 .h(px(24.))
@@ -1821,14 +1816,11 @@ impl ConflictView {
             } else {
                 crate::chrome::chip(open.to_string(), danger).into_any_element()
             };
-            let name = f
-                .path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let name = name_text(&f.path);
             let agents = (f.conflicts())
                 .filter(|region| self.agents_choice(i, *region).is_some())
                 .count();
-            let mut tip = f.path.display().to_string();
+            let mut tip = path_text(&f.path);
             if agents > 0 {
                 tip += &format!(
                     "\n{agents} of {} settled by the agent",
@@ -1895,7 +1887,7 @@ impl ConflictView {
                     )
                     .tooltip({
                         let error =
-                            format!("{}\nNot a text merge: {}", path.display(), error.message);
+                            format!("{}\nNot a text merge: {}", path_text(path), error.message);
                         move |window, cx| {
                             gpui::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
                         }
@@ -1918,7 +1910,7 @@ impl ConflictView {
                 Some(_) => format!("agent: {said}"),
                 None => said.to_owned(),
             };
-            let mut tip = format!("{}: {said}", k.path.display());
+            let mut tip = format!("{}: {said}", path_text(&k.path));
             if let Some(note) = agents.and_then(|choice| choice.note.as_ref()) {
                 tip += &format!("\n{note}");
             }

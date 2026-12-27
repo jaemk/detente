@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::chrome::Answers as _;
 use crate::{CopyText, QuoteInNewIssue};
 
 /// The comment a link led to: it is marked, and brought up, where it stays until the user scrolls.
@@ -278,6 +279,13 @@ pub(crate) fn quoting(text: &str, body: &str) -> String {
     format!("{text}{gap}{quoted}\n")
 }
 
+/// Puts `text` after what the comment box `state` holds.
+pub(crate) fn add(state: &Entity<TextareaState>, text: &str, window: &mut Window, cx: &mut App) {
+    let written = state.read(cx).value().trim_end().to_owned();
+    let gap = if written.is_empty() { "" } else { "\n\n" };
+    fill(state, format!("{written}{gap}{text}"), window, cx);
+}
+
 /// Puts `text` in the comment box `state` with the cursor after it, where one writes on.
 pub(crate) fn fill(state: &Entity<TextareaState>, text: String, window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
@@ -294,6 +302,31 @@ pub(crate) fn fill(state: &Entity<TextareaState>, text: String, window: &mut Win
             });
         });
     });
+}
+
+/// What `text` still holds once `sent`, which it was sent as, is taken from its start: what was
+/// typed after it meanwhile. `None` when it does not start with that, and is something else.
+pub(crate) fn typed_since<'a>(text: &'a str, sent: &str) -> Option<&'a str> {
+    (text.trim_start().strip_prefix(sent)).map(str::trim_start)
+}
+
+/// Takes `sent`, which GitHub has now, out of the text box `state` ([`typed_since`]), so that it
+/// is not sent again with what was typed meanwhile. Whether the box is empty now.
+pub(crate) fn take_sent(
+    state: &Entity<TextareaState>,
+    sent: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let text = state.read(cx).value();
+    let Some(rest) = typed_since(&text, sent) else {
+        return false;
+    };
+    let empty = rest.is_empty();
+    if rest.len() < text.len() {
+        fill(state, rest.to_owned(), window, cx);
+    }
+    empty
 }
 
 /// The review or comment `item` of `repository` as an issue for the work tree at `root` quotes it;
@@ -650,11 +683,13 @@ pub(crate) fn footer<V: Comments>(
         } else {
             Act::AskDelete(Some(id.to_owned()))
         };
+        let named = format!("delete-{id}");
         let button = Button::new(name("delete"))
+            .debug_selector(move || named.clone())
             .ghost()
             .xsmall()
             .label(if confirming { "Delete it" } else { "Delete" })
-            .on_click(on_click(act, panel, cx));
+            .on_answer(on_click(act, panel, cx));
         if confirming { button.danger() } else { button }
     });
     let keep = confirming.then(|| {
@@ -732,6 +767,20 @@ pub(crate) fn footer<V: Comments>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_typed_after_what_was_sent_is_left() {
+        let left = |text| typed_since(text, "First.");
+        assert_eq!(left("First.\n"), Some(""));
+        assert_eq!(left("First.Second "), Some("Second "));
+        assert_eq!(left("\nFirst.\n\nSecond."), Some("Second."));
+        assert_eq!(left("Second."), None);
+        assert_eq!(
+            typed_since("Typed", ""),
+            Some("Typed"),
+            "a review with no text"
+        );
+    }
 
     fn reaction(content: &str, count: u64, viewer: bool) -> Reaction {
         Reaction {

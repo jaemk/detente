@@ -14,6 +14,7 @@ use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_fl
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use crate::activity::{Did, counted};
+use crate::chrome::Answers as _;
 use crate::chrome::{PathText, focused};
 use crate::comments::fill;
 use crate::ids::{self, Counted};
@@ -703,7 +704,7 @@ impl Workspace {
         let id = p.id;
         let rows = p.paths.iter().enumerate().map(|(i, path)| {
             let chosen = p.files.as_ref().is_none_or(|files| files.contains(path));
-            let name = path.display().to_string();
+            let name = crate::chrome::path_text(path);
             let path = path.clone();
             div()
                 .debug_selector(move || format!("patch-file-{i}"))
@@ -776,7 +777,7 @@ impl Workspace {
         let began = editor.as_ref().map(|_| p.patch.clone());
         if withdrawn {
             let text = editor.or_else(|| {
-                let text = cx.new(|cx| TextareaState::new(window, cx).rows(3));
+                let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 10));
                 fill(&text, note?, window, cx);
                 Some(text)
             });
@@ -980,7 +981,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .truncate_path()
-                    .child(path.display().to_string()),
+                    .child(crate::chrome::path_text(path)),
             )
             .child(
                 Button::new(("undo-patch-file", i))
@@ -1207,7 +1208,7 @@ impl Workspace {
                                         .label("Confirm: drop edits")
                                         .disabled(deciding)
                                         .debug_selector(|| "confirm-cancel-patch-edit".into())
-                                        .on_click(cancel),
+                                        .on_answer(cancel),
                                 )
                                 .child(
                                     Button::new("keep-patch-edit")

@@ -18,6 +18,8 @@ pub struct Branch {
     pub current: bool,
     /// The other folder it is checked out in, if any ([`Repo::check_out_beside`]).
     pub folder: Option<PathBuf>,
+    /// What git takes for it, longer than its name where a tag has that too: `heads/main`.
+    pub short: String,
     /// Whether it is a remote's with a local one of its name, at another commit.
     pub twin: bool,
     /// The subject of its last commit, and how long ago that was made (`2 days ago`).
@@ -26,7 +28,7 @@ pub struct Branch {
 }
 
 impl Branch {
-    /// What git takes: `main`, `origin/main`.
+    /// What it is called: `main`, `origin/main`.
     pub fn rev(&self) -> String {
         match &self.remote {
             Some(remote) => format!("{remote}/{}", self.name),
@@ -169,7 +171,7 @@ impl Repo {
             "for-each-ref",
             "--sort=-committerdate",
             "--format=%(refname)%00%(HEAD)%00%(subject)%00%(committerdate:relative)%00%(symref)\
-             %00%(worktreepath)%00%(objectname)",
+             %00%(worktreepath)%00%(objectname)%00%(refname:short)",
             "refs/heads",
             "refs/remotes",
         ])?;
@@ -191,18 +193,18 @@ impl Repo {
                         .filter_map(|r| Some((rest.strip_prefix(r)?.strip_prefix('/')?, Some(r))))
                         .min_by_key(|(name, _)| name.len())?,
                 };
+                let (folder, at, short) = (PathBuf::from(next()?), next()?, next()?);
                 let branch = Branch {
                     name: name.to_owned(),
                     remote: remote.cloned(),
+                    short: short.to_owned(),
                     current: head == "*",
-                    folder: next()
-                        .map(PathBuf::from)
-                        .filter(|folder| head != "*" && folder.is_dir()),
+                    folder: Some(folder).filter(|folder| head != "*" && folder.is_dir()),
                     twin: false,
                     subject: subject.to_owned(),
                     age: age.to_owned(),
                 };
-                Some((next()?, branch))
+                Some((at, branch))
             })
             .collect();
         let local: HashMap<String, &str> = (branches.iter())
@@ -238,6 +240,10 @@ impl Repo {
     /// tree carry over, unless that would lose some.
     pub fn switch_to(&self, branch: &Branch) -> Result<Switched, String> {
         let rev = branch.rev();
+        if rev.starts_with('-') {
+            let why = "git reads its name as an option. Rename it first (Git > Rename Branch...)";
+            return Err(format!("could not switch to {rev}: {why}"));
+        }
         let done = match branch.remote {
             None => self.git(&["switch", "--quiet", "--no-guess", &rev]),
             Some(_) => self.git(&[
@@ -246,7 +252,7 @@ impl Repo {
                 "--create",
                 &branch.name,
                 "--track",
-                &rev,
+                &branch.short,
             ]),
         };
         match done {
@@ -373,6 +379,21 @@ impl Repo {
             }
             other => Ok(other),
         }
+    }
+
+    /// The commit checked out, with no branch, and how many up to it no branch, tag, nor `to` has:
+    /// checking out `to` leaves them behind. `None` when there are none.
+    pub fn leaves(&self, to: &str) -> Option<(String, usize)> {
+        let to = self.revision("rev-list", to).ok()?;
+        if self.checked_out().is_ok() || self.operation().is_some() {
+            return None;
+        }
+        let at = self.head_id()?;
+        let alone = ["rev-list", "--count", &at, "--not", to];
+        let others = ["--branches", "--remotes", "--tags"];
+        let count = text(self.git(&[&alone[..], &others].concat()).ok()?);
+        let count = count.parse().ok().filter(|count| *count > 0)?;
+        Some((at, count))
     }
 
     /// What the branch checked out leaves behind when moved to commit `rev`.
@@ -521,9 +542,12 @@ impl Repo {
 
     /// [`Self::stash`], returning the stash's commit.
     pub(crate) fn set_aside(&self, message: &str) -> Result<String, String> {
-        // git says nothing of why.
-        if self.head_id().is_none() {
-            let why = "a stash is made on a commit, and there is none yet";
+        if let Err(error) = self.git(&["rev-parse", "--verify", "-q", "HEAD"]) {
+            // git says nothing of why.
+            let why = match error.message.trim() {
+                "" => "a stash is made on a commit, and there is none yet",
+                why => why,
+            };
             return Err(format!("could not stash: {why}"));
         }
         let before = self.stash_tip();
@@ -744,6 +768,7 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operation::Operation;
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -842,6 +867,65 @@ mod tests {
         assert_eq!(listed[at("main") + 1], ("up/main".into(), true));
         assert_eq!(listed[at("main") + 2], ("up/x/main".into(), true));
         assert_eq!(listed.len(), 7);
+    }
+
+    #[test]
+    fn a_branch_with_a_tag_of_its_name_is_the_branch() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        git(d, &["tag", "same"]);
+        git(d, &["switch", "-q", "-c", "same", "refs/heads/main"]);
+        assert_eq!(repo.checked_out().unwrap(), "same");
+        git(d, &["init", "-q", "--bare", "hub"]);
+        git(d, &["config", "remote.origin.url", "hub"]);
+        let fetch = "+refs/heads/*:refs/remotes/origin/*";
+        git(d, &["config", "remote.origin.fetch", fetch]);
+        std::fs::write(d.join(".git/info/exclude"), "hub\n").unwrap();
+        commit(d, "two\n");
+        let pushed = repo.push_branch(crate::remotes::Push::Plain).unwrap();
+        let said = "pushed same to origin/same, its upstream now";
+        assert_eq!(pushed, crate::remotes::Pushed::Done(said.into()));
+        assert_eq!(git(&d.join("hub"), &["tag"]), "");
+
+        repo.switch_to(&named(&repo, "main")).unwrap();
+        let same = named(&repo, "same");
+        assert_eq!((&*same.name, &*same.short), ("same", "heads/same"));
+        for op in [Operation::Merge, Operation::Rebase] {
+            git(d, &["reset", "-q", "--hard", "refs/tags/same"]);
+            repo.start_operation(op, &same.short).unwrap();
+            assert_eq!(git(d, &["show", "HEAD:a"]), "two");
+        }
+    }
+
+    #[test]
+    fn commits_on_no_branch_are_counted_before_they_are_left() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        assert_eq!(repo.leaves("main"), None);
+        git(d, &["switch", "-q", "--detach"]);
+        assert_eq!(repo.leaves("main"), None);
+        commit(d, "two\n");
+        commit(d, "three\n");
+        let at = repo.head_id().unwrap();
+        assert_eq!(repo.leaves("main"), Some((at.clone(), 2)));
+        // Of its own it is not left behind, nor in one that goes on from it.
+        assert_eq!(repo.leaves(&at), None);
+        git(d, &["tag", "v1", "HEAD^"]);
+        assert_eq!(repo.leaves("main"), Some((at, 1)));
+        git(d, &["branch", "kept"]);
+        assert_eq!(repo.leaves("main"), None);
+    }
+
+    #[test]
+    fn a_branch_named_as_an_option_is_to_be_renamed_first() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        git(d, &["update-ref", "refs/heads/-lead", "HEAD"]);
+        let refused = repo.switch_to(&named(&repo, "-lead")).unwrap_err();
+        let why = "could not switch to -lead: git reads its name as an option.";
+        assert!(refused.starts_with(why), "{refused}");
+        repo.rename_branch("-lead", "lead").unwrap();
+        repo.switch_to(&named(&repo, "lead")).unwrap();
     }
 
     #[test]

@@ -371,7 +371,7 @@ impl CodeView {
             .take(mark.old.len())
             .map(|(n, line)| (n + 1, line.to_owned()))
             .collect();
-        let path = self.location.path.clone();
+        let (root, path) = (self.repo().root().to_path_buf(), self.location.path.clone());
         let viewport = self.editor.read(cx).input_bounds();
         let under = self
             .mark_bounds(index, cx)
@@ -392,7 +392,8 @@ impl CodeView {
                     .label("Show Diff")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_change_peek(window, cx);
-                        let shown = crate::ShowFileChanges { path: path.clone() };
+                        let (root, path) = (root.clone(), path.clone());
+                        let shown = crate::ShowFileChanges { root, path };
                         window.dispatch_action(Box::new(shown), cx);
                     })),
             )

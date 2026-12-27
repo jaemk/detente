@@ -309,6 +309,27 @@ fn a_renamed_file_is_followed_by_its_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_name_with_a_line_break_shows_it_and_keeps_it(cx: &mut TestAppContext) {
+    let mut s = shown(cx, false);
+    let (old, new) = ("src/old\nname.rs", "src/new\nname.rs");
+    std::fs::write(s.dir.path().join(old), "o\n").unwrap();
+    s.vcx
+        .update(|_, cx| s.ws.update(cx, |ws, cx| ws.refresh_file_tree(cx)));
+    s.vcx.run_until_parked();
+    s.on(old);
+    s.vcx.simulate_keystrokes("enter");
+    let title = (s.vcx).update(|_, cx| s.ws.read(cx).active_view().unwrap().title(cx));
+    assert_eq!(title, "detente: src/old[U+000A]name.rs @ work tree");
+    s.on(old);
+    s.vcx.simulate_keystrokes("f2");
+    assert_eq!(s.typed(), "src/old[U+000A]name.rs");
+    s.answer("src/new[U+000A]name.rs");
+    let said = "moved src/old[U+000A]name.rs to src/new[U+000A]name.rs";
+    assert_eq!(s.notice(), said);
+    assert!(s.dir.path().join(new).exists() && !s.dir.path().join(old).exists());
+}
+
+#[gpui::test]
 fn what_is_kept_of_a_renamed_file_goes_with_it(cx: &mut TestAppContext) {
     let mut s = shown(cx, true);
     let view = s.vcx.update(|_, cx| s.ws.read(cx).view(1).unwrap().clone());
@@ -481,4 +502,77 @@ fn a_revision_s_files_are_not_changed(cx: &mut TestAppContext) {
     s.vcx.dispatch_action(detente_gui::TrashFile);
     let said = "the file tree lists no work tree to change files in";
     assert_eq!(s.notice(), said);
+}
+
+/// Another repository, with an `a.rs` and `README.md` too, whose `a.rs` is shown in front of the
+/// window's.
+fn beside(s: &mut Shown) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    for file in ["a.rs", "README.md"] {
+        std::fs::write(d.join(file), "other\n").unwrap();
+    }
+    git(d, &["add", "."]);
+    git(d, &["commit", "-q", "-m", "first"]);
+    open(s.vcx, d, None);
+    dir
+}
+
+/// What is asked about is changed in the repository it was asked of, whichever one the window
+/// shows by the time of the answer.
+#[gpui::test]
+fn an_answer_changes_the_files_asked_about(cx: &mut TestAppContext) {
+    let mut s = shown(cx, false);
+    let own = s.dir.path().canonicalize().unwrap();
+    s.on("README.md");
+    s.vcx.simulate_keystrokes("delete");
+    let (_, detail) = s.vcx.pending_prompt().unwrap();
+    assert_eq!(detail, "It can be put back from there.");
+    let other = beside(&mut s);
+    s.vcx.simulate_prompt_answer("Move to Trash");
+    assert_eq!(s.notice(), "moved README.md to the trash");
+    assert_eq!(*s.trashed.lock().unwrap(), [own.join("README.md")]);
+    assert_eq!(s.rows(), ["[README.md]", "a.rs"], "the other's");
+
+    // With two shown, the question names its repository.
+    s.on("README.md");
+    s.vcx.simulate_keystrokes("delete");
+    let (_, detail) = s.vcx.pending_prompt().unwrap();
+    let name = other.path().canonicalize().unwrap();
+    let name = name.file_name().unwrap().display().to_string();
+    let named = format!("In {name}. It can be put back from there.");
+    assert_eq!(detail, named);
+    s.vcx.simulate_prompt_answer("Cancel");
+
+    // A path typed is one in the repository it was asked for.
+    s.vcx.dispatch_action(detente_gui::NewFile);
+    open(s.vcx, &own, None);
+    s.answer("b.rs");
+    assert_eq!(s.notice(), "made b.rs");
+    assert!(other.path().join("b.rs").exists() && !own.join("b.rs").exists());
+    let root = s.vcx.update(|_, cx| {
+        let view = s.ws.read(cx).active_view().unwrap().code().unwrap();
+        view.read(cx).repo().root().to_path_buf()
+    });
+    assert_eq!(root, other.path().canonicalize().unwrap(), "it is shown");
+}
+
+/// The tree lists the repository of the file to show in it, coming from a tab behind another's.
+#[gpui::test]
+fn a_file_of_another_repository_is_shown_in_its_tree(cx: &mut TestAppContext) {
+    let mut s = shown(cx, false);
+    let own = s.dir.path().canonicalize().unwrap();
+    let _other = beside(&mut s);
+    assert_eq!(s.rows(), ["README.md", "a.rs"]);
+    let reveal = detente_gui::RevealPath {
+        root: own,
+        path: "src/lib.rs".into(),
+        dir: false,
+    };
+    s.vcx.dispatch_action(reveal);
+    let rows = ["src", "[src/lib.rs]", "README.md", "a.rs"];
+    assert_eq!(s.rows(), rows);
+    let shown = s.vcx.update(|_, cx| s.ws.read(cx).shown());
+    assert_eq!(shown, Some(1));
 }

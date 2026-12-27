@@ -18,6 +18,7 @@ use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
 
 use crate::activity::{Did, counted};
+use crate::chrome::Answers as _;
 use crate::chrome::{PathText, written};
 use crate::diff::DiffView;
 use crate::ids::{self, Counted};
@@ -168,6 +169,7 @@ impl Workspace {
                         side: Side::Right,
                         line: lines.map(|l| l.end as u64),
                         start_line: lines.filter(|l| l.start < l.end).map(|l| l.start as u64),
+                        start_side: None,
                         body: review_body(&state),
                     };
                     (state.id, new)
@@ -453,6 +455,7 @@ impl Workspace {
                     side: comment.side,
                     line: lines.map(|l| l.end as u64),
                     start_line: lines.filter(|l| l.start < l.end).map(|l| l.start as u64),
+                    start_side: None,
                     body: comment.body,
                 })
             };
@@ -952,7 +955,7 @@ impl Workspace {
                     .small()
                     .label(confirm)
                     .debug_selector(|| "confirm-remove-finding".into())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_answer(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = this.remove_findings(&ids, Owner::User, cx) {
                             this.tell(error, cx);
                         }

@@ -2502,7 +2502,9 @@ fn marks(
 fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
     let theme = cx.theme();
     match (issue, item.state.as_str(), item.draft) {
-        (true, state, _) => crate::chrome::issue_icon(state != "closed", cx),
+        (true, state, _) => {
+            crate::chrome::issue_icon(state != "closed", item.state_reason.as_deref(), cx)
+        }
         (false, "merged", _) => (IconName::GitMerge, theme.info),
         (false, "closed", _) => (IconName::GitPullRequestClosed, theme.red),
         (false, _, true) => (IconName::GitPullRequestDraft, theme.muted_foreground),

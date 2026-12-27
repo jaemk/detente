@@ -124,6 +124,31 @@ enum Elsewhere {
     Browse(String),
 }
 
+/// A link to open, and how.
+struct Asked {
+    link: Link,
+    /// Of a pull request, by its node id.
+    thread: Option<String>,
+    /// The folder looked in first for its repository.
+    from: Option<PathBuf>,
+    elsewhere: Elsewhere,
+    /// The view shown when it was asked for.
+    here: Option<u64>,
+}
+
+impl Asked {
+    /// `link`, asked for in `workspace` now, whose repository is offered to be cloned.
+    fn of(link: Link, workspace: &Workspace) -> Self {
+        Asked {
+            link,
+            thread: None,
+            from: None,
+            elsewhere: Elsewhere::Offer,
+            here: workspace.shown(),
+        }
+    }
+}
+
 /// Where stand-ins for repositories not on disk are kept (`detente_core::stand_in`); with none known,
 /// as in tests that give none, nothing of such a repository opens here.
 #[derive(Default)]
@@ -319,7 +344,11 @@ pub(crate) async fn open(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     in_front(cx, |ws, window, cx| {
-        ws.open_link(link, thread, None, Elsewhere::Offer, window, cx)
+        let asked = Asked {
+            thread,
+            ..Asked::of(link, ws)
+        };
+        ws.open_link(asked, window, cx)
     })
     .await
 }
@@ -350,6 +379,8 @@ impl Workspace {
         let placeholder = "Paste a link to a pull request, issue, run, commit, comparison, or file, or OWNER/NAME#N";
         self.palette_show(Vec::new(), placeholder, "not a link", window, cx);
         self.palette_types(&copied.unwrap_or_default(), Box::new(entry), window, cx);
+        // Typing another takes its place.
+        self.palette_select_all(window, cx);
     }
 
     /// Opens what the link `text` is to in this window (`detente_core::links`).
@@ -368,31 +399,38 @@ impl Workspace {
         let Some(link) = links::parse(text) else {
             return self.tell(format!("not a link detente opens: {text}"), cx);
         };
-        self.open_link(link, None, from, Elsewhere::Offer, window, cx);
+        let asked = Asked {
+            from,
+            ..Asked::of(link, self)
+        };
+        self.open_link(asked, window, cx);
     }
 
     /// Opens the page `url` that a text links to ([`OpenPage`]).
     pub(crate) fn open_page(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         match links::parse(url) {
             Some(link) => {
-                let elsewhere = Elsewhere::Browse(url.to_owned());
-                self.open_link(link, None, None, elsewhere, window, cx)
+                let asked = Asked {
+                    elsewhere: Elsewhere::Browse(url.to_owned()),
+                    ..Asked::of(link, self)
+                };
+                self.open_link(asked, window, cx)
             }
             None => cx.open_url(url),
         }
     }
 
-    /// Opens what `link` is to in this window, at `thread` (a node id) of a pull request, from the
-    /// folder `from` when it has the repository. What stops it is said here.
-    fn open_link(
-        &mut self,
-        link: Link,
-        thread: Option<String>,
-        from: Option<PathBuf>,
-        elsewhere: Elsewhere,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens what is `asked` for in this window. What the user went on to while it was looked for
+    /// stays in front, as does something asked for since. What stops it is said here.
+    fn open_link(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
+        let Asked {
+            link,
+            thread,
+            from,
+            elsewhere,
+            here,
+        } = asked;
+        let nth = self.next_show();
         let mut places = places_of(&link, cx);
         places.folders.splice(0..0, from);
         let (wanted, shown) = (link.clone(), self.shown_repo(cx));
@@ -414,7 +452,16 @@ impl Workspace {
                         }
                         return;
                     }
-                    Ok(found) => this.open_found(found, &link, thread, window, cx),
+                    Ok(found) => {
+                        // In a window without tabs, one asked for before has opened since.
+                        let here = match this.shows_asked == nth {
+                            true => here.or(this.shown()),
+                            false => None,
+                        };
+                        this.keep_front(here, window, cx, |this, window, cx| {
+                            this.open_found(found, &link, thread, window, cx)
+                        })
+                    }
                     Err(error) => Err(error),
                 };
                 if let Err(error) = opened {
@@ -524,6 +571,7 @@ impl Workspace {
             return;
         };
         self.notice = None;
+        let asked = Asked::of(link, self);
         let cloned = clone(&repository, cx);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -531,10 +579,10 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 match cloned {
                     // It has it now, and is among the folders looked in.
-                    Ok(_) => this.open_link(link, None, None, Elsewhere::Offer, window, cx),
+                    Ok(_) => this.open_link(asked, window, cx),
                     Err(error) => {
                         let why = format!("could not clone {repository}: {error}");
-                        this.offer_clone(&link, why, cx)
+                        this.offer_clone(&asked.link, why, cx)
                     }
                 }
             });

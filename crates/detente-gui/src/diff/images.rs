@@ -161,7 +161,7 @@ fn read(repo: &Repo, rev: Option<&str>, path: &Path, filtered: bool) -> Bytes {
 
 /// Whether `file` is shown as images.
 pub(super) fn is_image(file: &Changed) -> bool {
-    file.binary && picture::format_of(&file.path).is_some()
+    (file.binary || file.left_out) && picture::format_of(&file.path).is_some()
 }
 
 impl DiffView {

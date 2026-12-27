@@ -24,6 +24,9 @@ pub struct Waiting {
     pub head: Option<String>,
     /// When it was written (RFC 3339).
     pub at: String,
+    /// The login of who wrote it, when that was known: it is not sent as someone else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     pub write: Write,
     /// Whether it was sent and the answer lost, so that GitHub may have it.
     #[serde(default)]
@@ -73,6 +76,11 @@ pub const CHANGED_SINCE: &str = "it changed since";
 const CLOCKS_APART: i64 = 10 * 60;
 
 impl Waiting {
+    /// Who wrote it, when `viewer`, who is signed in, is someone else.
+    pub fn of_another(&self, viewer: &str) -> Option<&str> {
+        (self.by.as_deref()).filter(|by| !by.eq_ignore_ascii_case(viewer))
+    }
+
     /// Sends it, unless GitHub has it already.
     pub fn send(&self, client: &mut Client) -> Result<Written, String> {
         if self.unanswered
@@ -91,6 +99,15 @@ impl Write {
             Write::Thread { new, .. } => Some(&mut new.body),
             Write::Reply { body, .. } | Write::Comment { body } => Some(body),
             Write::Viewed { .. } => None,
+        }
+    }
+
+    /// A reply as a comment on the pull request, for one whose thread is gone; `None` for the
+    /// others.
+    pub fn as_comment(&self) -> Option<Write> {
+        match self {
+            Write::Reply { body, .. } => Some(Write::Comment { body: body.clone() }),
+            _ => None,
         }
     }
 
@@ -243,13 +260,16 @@ impl Sending {
 
 /// Whether the user wrote `node`, a comment or issue GitHub has, with the text `body` since `at`.
 pub(crate) fn is_ours(node: &serde_json::Value, body: &str, at: &str) -> bool {
+    let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
+    is_ours_since(node, at) && node["body"].as_str().map(plain) == Some(plain(body))
+}
+
+/// Whether the user wrote `node` since `at`, give or take the clocks being apart.
+pub(crate) fn is_ours_since(node: &serde_json::Value, at: &str) -> bool {
     let seconds = |at: &str| at.parse::<jiff::Timestamp>().ok().map(|at| at.as_second());
     let since = seconds(at).unwrap_or(i64::MIN).saturating_sub(CLOCKS_APART);
     let created = node["createdAt"].as_str().and_then(seconds);
-    let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
-    node["viewerDidAuthor"] == true
-        && created.is_none_or(|created| created >= since)
-        && node["body"].as_str().map(plain) == Some(plain(body))
+    node["viewerDidAuthor"] == true && created.is_none_or(|created| created >= since)
 }
 
 /// What to say when a write failed with `error` and GitHub's answer to it was lost, which `may`
@@ -284,8 +304,8 @@ pub fn strip(pull: &mut PullRequest) {
 }
 
 /// Shows those of `waiting` that are for `pull` in it, in place of those it showed: comments
-/// by `author`, with the ids of [`node_id`], and viewed marks of files of the same head. A reply
-/// whose thread is gone is left out.
+/// by who wrote them, else `author`, with the ids of [`node_id`], and viewed marks of files of the
+/// same head. A reply whose thread is gone is shown as a comment on the pull request.
 pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
     strip(pull);
     let ours = (waiting.iter())
@@ -294,9 +314,10 @@ pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
         .collect::<Vec<_>>();
     for waiting in ours {
         let id = node_id(waiting.id);
+        let author = waiting.by.clone().or(author.map(str::to_owned));
         let comment = |body: String, pending: bool| ReviewComment {
             id: id.clone(),
-            author: author.map(str::to_owned),
+            author: author.clone(),
             body,
             created_at: waiting.at.clone(),
             url: String::new(),
@@ -313,7 +334,7 @@ pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
                 side: new.side,
                 line: new.line,
                 start_line: new.start_line,
-                start_side: None,
+                start_side: new.start_side,
                 original_line: new.line,
                 resolved: false,
                 outdated: false,
@@ -325,13 +346,28 @@ pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
                 body,
                 in_review,
             } => {
-                if let Some(thread) = pull.threads.iter_mut().find(|t| t.id == thread) {
-                    thread.comments.push(comment(body, in_review));
+                match pull.threads.iter_mut().find(|t| t.id == thread) {
+                    Some(thread) => thread.comments.push(comment(body, in_review)),
+                    // The thread is gone: its text is shown among the comments on the pull
+                    // request, to edit, delete, or post there ([`Write::as_comment`]).
+                    None => pull.timeline.push(TimelineItem {
+                        at: waiting.at.clone(),
+                        actor: author.clone(),
+                        event: Event::Comment {
+                            id: id.clone(),
+                            body,
+                            url: String::new(),
+                            can_edit: true,
+                            can_delete: true,
+                            hiding: Default::default(),
+                            reactions: Vec::new(),
+                        },
+                    }),
                 }
             }
             Write::Comment { body } => pull.timeline.push(TimelineItem {
                 at: waiting.at.clone(),
-                actor: author.map(str::to_owned),
+                actor: author.clone(),
                 event: Event::Comment {
                     id: id.clone(),
                     body,
@@ -417,6 +453,7 @@ mod tests {
             pull: "PR_5".into(),
             head: Some("abc".into()),
             at: "2026-12-22T00:00:00Z".into(),
+            by: None,
             write,
             unanswered: false,
             refused: None,
@@ -430,6 +467,7 @@ mod tests {
                 side: Side::Right,
                 line,
                 start_line: None,
+                start_side: None,
                 body: "why".into(),
             },
             in_review,
@@ -507,11 +545,36 @@ mod tests {
         assert_eq!(pull.threads[0].comments[0].id, "not-sent-3");
         assert!(pull.threads[1].comments[0].pending);
         assert!(!pull.threads[1].file && pull.threads[2].file);
-        assert_eq!(pull.timeline.len(), 1);
+        // The reply to a thread that is gone is among the comments, with its text.
+        assert_eq!(pull.timeline.len(), 2);
         assert_eq!(pull.timeline[0].actor.as_deref(), Some("me"));
+        let Event::Comment { id, body, .. } = &pull.timeline[0].event else {
+            panic!("a comment");
+        };
+        assert_eq!((id.as_str(), body.as_str()), ("not-sent-4", "done"));
+        assert_eq!(
+            reply("T_gone").as_comment(),
+            Some(Write::Comment {
+                body: "done".into()
+            })
+        );
+        assert_eq!(on_line(None, false).as_comment(), None);
 
         strip(&mut pull);
         assert_eq!(pull, read);
+    }
+
+    #[test]
+    fn what_waits_is_by_who_wrote_it() {
+        let mut hers = waiting(1, Write::Comment { body: "ok".into() });
+        hers.by = Some("ann".into());
+        assert_eq!(hers.of_another("me"), Some("ann"));
+        assert_eq!(hers.of_another("Ann"), None);
+        // One kept by a version that did not say by whom goes to who is signed in.
+        assert_eq!(waiting(2, viewed("a.rs")).of_another("me"), None);
+        let mut pull = PullRequest::unread(repository(), 5);
+        show(&mut pull, &[hers], Some("me"));
+        assert_eq!(pull.timeline[0].actor.as_deref(), Some("ann"));
     }
 
     #[test]

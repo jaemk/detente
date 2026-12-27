@@ -1,11 +1,12 @@
 //! A pull request's title, description, and base changed on GitHub (REVIEW-1).
 
-use detente_core::github::{Described, Task};
+use detente_core::github::{Described, Edited, Saved, Task, Texts, has_marks, same_text};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{Disableable, Sizable};
 use gpui::{App, Context, InteractiveElement, SharedString, Window};
 
 use super::{ChooseBase, DiffView};
+use crate::edits::{self, MARKED};
 
 /// Ask to open the pull request into branch `name` instead: the base list's choice.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -26,6 +27,7 @@ impl DiffView {
         // Opening it again keeps what is written.
         if !self.pr.editing_pull {
             self.pr.editing_pull = true;
+            self.pr.pull_from = Texts::new(&title, &body);
             (self.pr.pull_title).update(cx, |state, cx| state.set_value(title, window, cx));
             (self.pr.pull_description).update(cx, |state, cx| state.set_value(body, window, cx));
         }
@@ -37,15 +39,16 @@ impl DiffView {
     /// Closes the title and description boxes, dropping what was written.
     pub fn cancel_pull_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pr.editing_pull = false;
+        self.keep_unsent(cx);
         self.refocus(window, cx);
         cx.notify();
     }
 
     /// The title and description as their boxes hold them, trimmed.
-    fn pull_written(&self, cx: &App) -> (String, String) {
+    pub(super) fn pull_written(&self, cx: &App) -> Texts {
         let title = self.pr.pull_title.read(cx).value();
         let body = self.pr.pull_description.read(cx).value();
-        (title.trim().to_owned(), body.trim().to_owned())
+        Texts::new(title.trim(), body.trim())
     }
 
     /// Whether the title or description was edited and not saved.
@@ -53,7 +56,9 @@ impl DiffView {
         let Some(pull) = self.pull.as_ref().filter(|_| self.pr.editing_pull) else {
             return false;
         };
-        self.pull_written(cx) != (pull.title.trim().to_owned(), pull.body.trim().to_owned())
+        let (written, from) = (self.pull_written(cx), &self.pr.pull_from);
+        edits::changed(&written.title, &from.title, &pull.title)
+            || edits::changed(&written.body, &from.body, &pull.body)
     }
 
     /// Ticks the `nth` task of the description ([`Task`]), or takes its tick off. It shows at
@@ -93,9 +98,10 @@ impl DiffView {
         .detach();
     }
 
-    /// Sends the title and description boxes' text, as the user. Once GitHub has it, the pull
-    /// request shows it and, unless more was typed meanwhile, the boxes close; when GitHub
-    /// refuses, they keep the text and the error is shown.
+    /// Sends what was changed in the title and description boxes, as the user. Once GitHub has
+    /// it, the pull request shows it and, unless more was typed meanwhile, the boxes close; when
+    /// GitHub refuses, they keep the text and the error is shown. What was changed there too is
+    /// not written over: it goes in the boxes, to be saved again.
     pub fn save_pull_edit(
         &mut self,
         window: &mut Window,
@@ -105,24 +111,23 @@ impl DiffView {
         if !self.pr.editing_pull {
             return Err("the pull request is not being edited".into());
         }
-        let (title, body) = self.pull_written(cx);
-        if title.is_empty() {
+        let written = self.pull_written(cx);
+        if written.title.is_empty() {
             return Err("the title is empty".into());
         }
-        // Only what was changed, so an edit made on GitHub to the other is not undone.
-        let new_title = Some(title.clone()).filter(|title| title != pull.title.trim());
-        let new_body = Some(body.clone()).filter(|body| body != pull.body.trim());
-        if new_title.is_none() && new_body.is_none() {
+        if has_marks(&written.body) {
+            return Err(MARKED.into());
+        }
+        if !self.unsaved_pull_edit(cx) {
             self.cancel_pull_edit(window, cx);
             return Ok(());
         }
-        let id = pull.id.clone();
+        let (id, from) = (pull.id.clone(), self.pr.pull_from.clone());
         let saving = self.begin("Saving the title and description...", cx)?;
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let (sent_title, sent_body) = (new_title.clone(), new_body.clone());
-        let sent = crate::busy::spawn(saving, cx, async move {
-            let (title, body) = (sent_title.as_deref(), sent_body.as_deref());
-            connect.client()?.update_pull(&id, title, body, None)
+        let (sent_from, sent) = (from.clone(), written.clone());
+        let sent = crate::busy::change(saving, cx, async move {
+            (connect.client()?).save_texts(Edited::Pull, &id, &sent_from, &sent)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -131,16 +136,40 @@ impl DiffView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pr.acting = None;
                 match result {
-                    Ok(()) => {
-                        let unchanged = this.pull_written(cx) == (title, body);
+                    Ok(Saved::Done) => {
+                        let unchanged = this.pull_written(cx) == written;
                         if let Some(pull) = this.pull.as_mut() {
-                            pull.title = new_title.unwrap_or_else(|| pull.title.clone());
-                            pull.body = new_body.unwrap_or_else(|| pull.body.clone());
+                            if !same_text(&written.title, &from.title) {
+                                pull.title.clone_from(&written.title);
+                            }
+                            if !same_text(&written.body, &from.body) {
+                                pull.body.clone_from(&written.body);
+                            }
                         }
+                        this.pr.pull_from = written;
                         window.set_window_title(&this.title());
                         if unchanged {
                             this.cancel_pull_edit(window, cx);
                         }
+                        this.lay_out();
+                    }
+                    Ok(Saved::Meanwhile(now)) => {
+                        let boxes = (&this.pr.pull_title, &this.pr.pull_description);
+                        let said = edits::take_in(
+                            Some(boxes.0),
+                            boxes.1,
+                            (&from, &now),
+                            "description",
+                            window,
+                            cx,
+                        );
+                        this.pr.sync_error = Some(said);
+                        if let Some(pull) = this.pull.as_mut() {
+                            pull.title.clone_from(&now.title);
+                            pull.body.clone_from(&now.body);
+                        }
+                        this.pr.pull_from = now;
+                        window.set_window_title(&this.title());
                         this.lay_out();
                     }
                     Err(error) => {
@@ -253,12 +282,14 @@ impl DiffView {
                         if let Some(pull) = this.pull.as_mut() {
                             pull.base_ref.clone_from(&base);
                         }
+                        this.pr.stack.landed = None;
                         this.read_again(window, cx);
                         // After the refresh, which clears the notice.
                         this.say_done(format!("the pull request's base is now {base}"), cx);
                     }
                     Err(error) => {
-                        this.pr.sync_error = Some(format!("could not change the base: {error}"));
+                        let may = format!("the base may have been changed to {base}");
+                        this.say_failed("change the base", &may, &error);
                     }
                 }
                 cx.notify();

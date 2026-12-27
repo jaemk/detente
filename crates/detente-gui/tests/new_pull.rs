@@ -335,6 +335,15 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
     assert_eq!(vcx.debug_bounds("pick-U_me"), None);
     click(vcx, "pick-U_al");
     assert_eq!(vcx.debug_bounds("pick-U_al"), None, "chosen");
+    let place = vcx
+        .debug_bounds("picked-U_al")
+        .expect("stays, marked")
+        .origin;
+    // A second click takes it off, and it is where it was.
+    click(vcx, "picked-U_al");
+    assert!(vcx.update(|_, cx| form(&ws, cx).chosen_people.reviewers.is_empty()));
+    assert_eq!(vcx.debug_bounds("pick-U_al").map(|b| b.origin), Some(place));
+    click(vcx, "pick-U_al");
     click(vcx, "pick-robot[bot]");
     vcx.simulate_input("acme/core");
     click(vcx, "pick-acme/core");
@@ -415,6 +424,116 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
         (pull.number, pull.title.clone(), pull.draft)
     });
     assert_eq!(pull, (12, "Fix the thing".into(), true));
+}
+
+#[gpui::test]
+fn a_pull_request_whose_answer_was_lost_is_looked_for_and_given_its_people(
+    cx: &mut TestAppContext,
+) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (_bare, work) = work_tree(dir.path());
+    let d = work.as_path();
+    git(d, &["switch", "-q", "-c", "fix", "main"]);
+    commit(d, "fix it");
+
+    // What GitHub has open for the branch, and the variables of what was added to a pull request.
+    let state = Arc::new(Mutex::new((Vec::<Value>::new(), Vec::<Value>::new())));
+    let shared = state.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let state = shared.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                let mut state = state.lock().unwrap();
+                if query.contains("createPullRequest(") {
+                    return Err("GitHub did not answer: timeout: global".into());
+                }
+                if query.contains("viewerDidAuthor") {
+                    let nodes = state.0.clone();
+                    return Ok(json!({"data": {"node": {"pullRequests": {"nodes": nodes}}}}));
+                }
+                if query.contains("requestReviews") {
+                    state.1.push(body["variables"].clone());
+                    return Ok(json!({"data": {}}));
+                }
+                if query.contains("assignableUsers") {
+                    return Ok(
+                        json!({"data": {"repository": {"assignableUsers": {"nodes": [
+                        {"id": "U_al", "login": "al"}]}}}}),
+                    );
+                }
+                if query.contains("suggestedReviewerActors") {
+                    return Ok(json!({"data": {"repository": {"pullRequests": {"nodes": []}}}}));
+                }
+                if query.contains("orderBy: {field: NAME") {
+                    return Ok(json!({"data": {"repository": {"labels": {"nodes": []}}}}));
+                }
+                if query.contains("pullRequestTemplates") {
+                    return Ok(json!({"data": {"viewer": {"id": "U_me", "login": "Me"},
+                        "repository": {"id": "R_1", "viewerPermission": "WRITE",
+                        "defaultBranchRef": {"name": "main"}, "pullRequestTemplates": [],
+                        "pullRequests": {"nodes": []}}}}));
+                }
+                if query.contains("requested") {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                }
+                Err("not faked".into())
+            })))
+        })));
+    });
+    let (vcx, ws) = opened(d, cx);
+    vcx.dispatch_action(detente_gui::NewPull);
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"));
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(vcx, "add-reviewer");
+    click(vcx, "pick-U_al");
+    vcx.update(|window, cx| {
+        let title = form(&ws, cx).title.clone();
+        title.update(cx, |state, cx| {
+            state.set_value("Fix".to_owned(), window, cx)
+        });
+    });
+    let create = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.create_pull(window, cx)));
+        vcx.run_until_parked();
+    };
+
+    // One that was there before the send is not it, and the error says to look.
+    state.lock().unwrap().0 = vec![json!({"number": 3, "id": "PR_3", "viewerDidAuthor": true,
+        "createdAt": "2020-01-01T00:00:00Z",
+        "headRepositoryOwner": {"login": "o"}})];
+    create(vcx);
+    let failed = vcx.update(|_, cx| form(&ws, cx).failed.clone()).unwrap();
+    assert!(
+        failed.starts_with("the pull request may have been opened, look before"),
+        "{failed}"
+    );
+    assert!(state.lock().unwrap().1.is_empty());
+    // Reading the branch again does not take it away.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.read_new_pull(window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| form(&ws, cx).failed.is_some()));
+
+    // One the viewer opened since is it: it is opened, and its reviewer asked.
+    state.lock().unwrap().0 = vec![json!({"number": 12, "id": "PR_12", "viewerDidAuthor": true,
+        "createdAt": "2100-01-01T00:00:00Z",
+        "headRepositoryOwner": {"login": "o"}})];
+    create(vcx);
+    assert_eq!(
+        state.lock().unwrap().1,
+        [json!({"pull": "PR_12", "user": "U_al"})]
+    );
+    vcx.update(|_, cx| assert!(ws.read(cx).new_pulls.is_empty()));
 }
 
 #[gpui::test]

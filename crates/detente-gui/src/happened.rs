@@ -68,10 +68,12 @@ pub(crate) fn said(row: &[TimelineItem], cx: &App) -> Div {
         .children(names.map(|(name, color)| crate::chrome::label(name.to_owned(), color, cx)))
 }
 
-/// When `row`, one of [`github::rows`], happened: as its last force-push, else as what it starts
-/// with.
+/// When `row`, one of [`github::rows`], happened: as its last force-push or review, else as what it
+/// starts with.
 pub(crate) fn at(row: &[TimelineItem]) -> &str {
-    let last = github::row_pushed(row).and_then(|_| row.last());
+    let reviewed = matches!(row[0].event, Event::Review { .. });
+    let pushed = github::row_pushed(row).is_some();
+    let last = row.last().filter(|_| reviewed || pushed);
     &last.unwrap_or(&row[0]).at
 }
 

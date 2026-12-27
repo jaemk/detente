@@ -51,7 +51,7 @@ Prints `window W, view V`. Exits 2 when nothing changed, a revision is unknown, 
 detente review [--window ID | --new-window] [PR]
 ```
 
-Opens a [pull request](review.md). `PR` is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then `origin`), `OWNER/NAME#N`, `HOST/OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
+Opens a [pull request](review.md). `PR` is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then `origin`), `OWNER/NAME#N`, `HOST/OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown. Says on stderr that it waits when GitHub takes more than 2 s, as `detente issues` does.
 
 ## clone
 

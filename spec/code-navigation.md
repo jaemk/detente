@@ -51,6 +51,10 @@ A web address, or a ticket of REVIEW-17 (`links::page_at`), is followed the same
 app when that shows what is there (WORKSP-17), else in the browser. The right-click menu then has Open Link in
 place of Go to Definition. What ends the sentence an address is in, or shuts the brackets, is not of it.
 
+With `secondary` held, the name under the mouse is looked up after 150 ms, one lookup at a time. It says
+nothing in the status bar and leaves a running search alone. A click before the answer follows it when
+it comes (`crates/detente-gui/tests/code.rs`, `a_name_under_the_mouse_is_looked_up_quietly`).
+
 ## NAVIGA-2 References
 
 Shift-F12 lists the references to the symbol under the cursor, grouped by file, with a preview.
@@ -421,8 +425,8 @@ and no pull request. Clicking a line's entry shows what that commit
 changed in the file (`ShowCommit`).
 
 Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit that
-last changed the cursor's line, with blame on and at the same line, following a rename made by
-that commit. An uncommitted line, and a line from the commit that added the file, say so
+last changed the cursor's line, with blame on and at the line's number in that commit
+(`Blamed::line`), following a rename made by it. An uncommitted line, and a line from the commit that added the file, say so
 instead.
 
 Go > Pull Request of Line (`PullOfLine`, and the context menus of a code view and a diff) opens the

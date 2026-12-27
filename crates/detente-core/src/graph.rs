@@ -26,6 +26,8 @@ pub struct Commit {
     pub time: i64,
     pub subject: String,
     pub labels: Vec<Label>,
+    /// Whether the history of a shallow clone starts at it: its parents were not fetched.
+    pub cut: bool,
 }
 
 /// How a commit's row is drawn: its own lane, and the lines from the lanes at the top of the
@@ -118,6 +120,7 @@ fn commits(out: &[u8]) -> Vec<Commit> {
                 time: fields.next()?.parse().unwrap_or(0),
                 labels: labels(fields.next()?),
                 subject: fields.next()?.to_owned(),
+                cut: false,
             })
         })
         .collect()
@@ -204,6 +207,12 @@ impl Search {
     }
 }
 
+/// The branch checked out when `state` ([`Repo::graph_state`]) was read; `None` with none.
+pub fn branch_of(state: &str) -> Option<&str> {
+    let (branch, _) = state.lines().next()?.rsplit_once(' ')?;
+    branch.strip_prefix("refs/heads/")
+}
+
 impl Repo {
     /// The newest `count` commits of what is checked out, and with `all` of every branch and
     /// tag, each before its parents.
@@ -272,11 +281,19 @@ impl Repo {
         }
         args.push("--");
         args.extend(paths);
-        Ok(commits(&self.git_long(&args)?))
+        let mut commits = commits(&self.git_long(&args)?);
+        // As a repository's first commit, one whose parents were not fetched is without any.
+        if commits.iter().any(|commit| commit.parents.is_empty()) {
+            let cut = self.shallow();
+            for commit in &mut commits {
+                commit.cut = cut.contains(&commit.hash);
+            }
+        }
+        Ok(commits)
     }
 
     /// What the graph is drawn from: it is another when a branch or tag moved, or another is
-    /// checked out.
+    /// checked out ([`branch_of`]).
     pub fn graph_state(&self) -> Result<String, Error> {
         let refs = self.git(&["for-each-ref", "--format=%(objectname) %(refname)"])?;
         let branch = self
@@ -304,6 +321,7 @@ mod tests {
             time: 0,
             subject: String::new(),
             labels: Vec::new(),
+            cut: false,
         }
     }
 
@@ -489,6 +507,7 @@ mod tests {
 
         let state = repo.graph_state().unwrap();
         assert_eq!(repo.graph_state().unwrap(), state);
+        assert_eq!(branch_of(&state), repo.checked_out().ok().as_deref());
         git(&["switch", "-q", "side"]);
         assert_ne!(repo.graph_state().unwrap(), state);
     }

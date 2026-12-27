@@ -1,8 +1,11 @@
 //! Making, moving, copying, and trashing files of a work tree (WORKSP-18). Paths are from its
 //! root; nothing is staged, and nothing there already is written over.
 
+use std::borrow::Cow;
 use std::io::{Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
+
+use crate::invisible;
 
 /// The path typed as `text`, from the root of the work tree, or why it cannot be one.
 pub fn typed_path(text: &str) -> Result<PathBuf, String> {
@@ -21,6 +24,23 @@ pub fn typed_path(text: &str) -> Result<PathBuf, String> {
         true => Err("no name was given".into()),
         false => Ok(path),
     }
+}
+
+/// The path typed as `text` in place of `old`, as [`typed_path`]. The characters shown by their
+/// numbers in `old` ([`invisible::name`]) are those characters.
+pub fn typed_over(old: &Path, text: &str) -> Result<PathBuf, String> {
+    let Some(name) = old.to_str() else {
+        // What is not text in it is typed as this one, and would be written as this one.
+        return match text.contains(char::REPLACEMENT_CHARACTER) {
+            true => Err("the name has bytes that are not text: type other ones".into()),
+            false => typed_path(text),
+        };
+    };
+    let path = typed_path(text)?;
+    Ok(match (invisible::name(name), path.to_str()) {
+        (Cow::Owned(_), Some(typed)) => invisible::name_shown_as(typed).into(),
+        _ => path,
+    })
 }
 
 /// Whether something is at `path`, a broken symbolic link too.
@@ -284,6 +304,25 @@ mod tests {
         }
         assert!(typed_path("sub/.Git/config").is_err());
         assert!(typed_path(".github/a.yml").is_ok());
+    }
+
+    #[test]
+    fn a_name_with_hidden_characters_keeps_those_left_in_it() {
+        let over = |old: &str, text: &str| typed_over(Path::new(old), text).unwrap();
+        let old = "dir/a\nb.rs ";
+        let shown = invisible::name(old);
+        assert_eq!(over(old, &shown), Path::new(old));
+        assert_eq!(over(old, "dir/a[U+000A]c.rs"), Path::new("dir/a\nc.rs"));
+        assert_eq!(over("a.rs", "a[U+000A].rs"), Path::new("a[U+000A].rs"));
+        assert!(typed_over(Path::new(old), ".git/a[U+000A]").is_err());
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            let old = Path::new(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+            assert!(typed_over(old, &old.display().to_string()).is_err());
+            assert_eq!(typed_over(old, "cafe.txt"), Ok("cafe.txt".into()));
+        }
     }
 
     #[test]

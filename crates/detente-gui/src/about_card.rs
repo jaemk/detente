@@ -11,7 +11,8 @@ use gpui::component::{
 };
 use gpui::{AnyElement, Context, Hsla, SharedString, Window, div, prelude::*};
 
-use crate::chrome::field;
+use crate::chrome::Answers as _;
+use crate::chrome::{field, field_end};
 use crate::diff::GitHub;
 
 /// What the card's buttons do.
@@ -184,7 +185,7 @@ impl AboutCard {
             .label(label)
             .disabled(self.acting)
             .debug_selector(move || named.clone())
-            .on_click(cx.listener(move |this, _, _, cx| this.act(act.clone(), cx)))
+            .on_answer(cx.listener(move |this, _, _, cx| this.act(act.clone(), cx)))
     }
 
     fn milestone(&self, about: &About, cx: &Context<Self>) -> Option<AnyElement> {
@@ -229,7 +230,10 @@ impl AboutCard {
         Some(
             v_flex()
                 .gap_1()
-                .child(field("Milestone", vec![title], cx).children(change))
+                .child({
+                    let change = change.map(|change| change.into_any_element());
+                    field("Milestone", vec![title], cx).child(field_end(change))
+                })
                 .children(list)
                 .into_any_element(),
         )
@@ -261,15 +265,25 @@ impl AboutCard {
         if !about.locked && !about.can_lock {
             return None;
         }
-        let row = |says: &'static str| field("Comments", vec![says.into_any_element()], cx);
+        let row = |says: &'static str, buttons: Vec<AnyElement>| {
+            // On more than one line beside its buttons, when it has to be.
+            let says = div().min_w_0().child(says);
+            field("Comments", vec![says.into_any_element()], cx).child(field_end(buttons))
+        };
         Some(
             match (about.locked, self.locking) {
-                (true, _) => row("locked: only collaborators can comment").children(
-                    (about.can_lock)
-                        .then(|| self.button("unlock", "Unlock", AboutAct::Lock(false), cx)),
-                ),
-                (false, false) => row("open").child(
-                    Button::new("lock")
+                (true, _) => {
+                    let unlock = (about.can_lock).then(|| {
+                        let act = AboutAct::Lock(false);
+                        (self.button("unlock", "Unlock", act, cx)).into_any_element()
+                    });
+                    row(
+                        "locked: only collaborators can comment",
+                        unlock.into_iter().collect(),
+                    )
+                }
+                (false, false) => {
+                    let lock = Button::new("lock")
                         .ghost()
                         .xsmall()
                         .label("Lock")
@@ -278,23 +292,23 @@ impl AboutCard {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.locking = true;
                             cx.notify();
-                        })),
-                ),
-                (false, true) => row("Let only collaborators comment?")
-                    .child(
-                        self.button("confirm-lock", "Lock", AboutAct::Lock(true), cx)
-                            .danger(),
-                    )
-                    .child(
-                        Button::new("keep-unlocked")
-                            .ghost()
-                            .xsmall()
-                            .label("Not yet")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.locking = false;
-                                cx.notify();
-                            })),
-                    ),
+                        }));
+                    row("open", vec![lock.into_any_element()])
+                }
+                (false, true) => {
+                    let lock =
+                        (self.button("confirm-lock", "Lock", AboutAct::Lock(true), cx)).danger();
+                    let keep = Button::new("keep-unlocked")
+                        .ghost()
+                        .xsmall()
+                        .label("Not yet")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.locking = false;
+                            cx.notify();
+                        }));
+                    let buttons = vec![lock.into_any_element(), keep.into_any_element()];
+                    row("Let only collaborators comment?", buttons)
+                }
             }
             .into_any_element(),
         )

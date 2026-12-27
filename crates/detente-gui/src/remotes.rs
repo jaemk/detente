@@ -4,6 +4,8 @@
 use detente_core::git::Repo;
 use detente_core::operation::Started;
 use detente_core::remotes::{From, Join, Kept, Push, Pushed};
+use detente_core::stack::{StackPush, ToPush};
+use detente_core::unsent::listed;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Disableable as _, Sizable as _};
@@ -64,6 +66,8 @@ pub enum Sync {
     /// [`Sync::Pull`] with the changes in its way set aside, and put back after it.
     StashAndPull(Option<Join>),
     Push(Push),
+    /// The branches of a stack, and those the remote does not have yet too when `true`.
+    PushStack(StackPush, bool),
 }
 
 /// What it came to.
@@ -79,7 +83,7 @@ impl Sync {
         match self {
             Sync::Fetch | Sync::FetchFrom(..) => "Fetching...",
             Sync::Pull(_) | Sync::PullFrom(_) | Sync::StashAndPull(_) => "Pulling...",
-            Sync::Push(_) => "Pushing...",
+            Sync::Push(_) | Sync::PushStack(..) => "Pushing...",
         }
     }
 
@@ -98,6 +102,9 @@ impl Sync {
                 .with_changes_aside("pull", |repo| repo.pull(join))
                 .map(Synced::Started),
             Sync::Push(how) => repo.push_branch(how).map(Synced::Pushed),
+            Sync::PushStack(push, new) => (repo.push_stack(&push, new))
+                .map(Started::Done)
+                .map(Synced::Started),
         }
     }
 }
@@ -411,6 +418,79 @@ impl Workspace {
         let label = "Reading the branch...";
         self.with_repo(repo, label, window, cx, Repo::pushes_to, ask_force);
     }
+
+    /// Asks whether to push the branch checked out with those of the stack under it, then does.
+    pub fn ask_push_stack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(repo) = self.git_repo(cx) {
+            let label = "Reading the branches...";
+            self.with_repo(repo, label, window, cx, Repo::stack_to_push, ask_stack);
+        }
+    }
+}
+
+/// Asks whether to push the branches of `push`, or says that there are none.
+fn ask_stack(
+    this: &mut Workspace,
+    push: StackPush,
+    repo: Repo,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let StackPush {
+        top,
+        branches,
+        new,
+        left,
+    } = &push;
+    let left = (!left.is_empty()).then(|| {
+        let (names, are) = (listed(left), if left.len() == 1 { "is" } else { "are" });
+        format!("{names} {are} left out: gone from the remote, or of a pull request")
+    });
+    if branches.is_empty() && new.is_empty() {
+        let said = left.unwrap_or_else(|| format!("{top} and the branches below it are pushed"));
+        return this.tell(said, cx);
+    }
+    let line = |one: &ToPush| {
+        let replaced = match one.replaced {
+            0 => String::new(),
+            count => format!(", replacing {count}"),
+        };
+        format!(
+            "{} to {}: {}{replaced}",
+            one.branch,
+            one.to,
+            commits(one.new)
+        )
+    };
+    let mut detail: Vec<String> = branches.iter().map(line).collect();
+    if !new.is_empty() {
+        detail.push("Not on the remote yet:".into());
+        detail.extend(new.iter().map(line));
+    }
+    detail.extend(left);
+    detail.push("The remote takes all of them, or none.".into());
+    let some = |count: usize| match count {
+        1 => "1 branch".to_owned(),
+        count => format!("{count} branches"),
+    };
+    let title = match branches.len() {
+        0 => format!("Push {} not on the remote yet?", some(new.len())),
+        count => format!("Push {} of the stack?", some(count)),
+    };
+    let of = Of {
+        branch: top.clone(),
+        to: None,
+        from: None,
+    };
+    let answers = match (branches.is_empty(), new.is_empty()) {
+        (true, _) => vec![("Push", Sync::PushStack(push, true))],
+        (_, true) => vec![("Push", Sync::PushStack(push, false))],
+        _ => vec![
+            ("Push", Sync::PushStack(push.clone(), false)),
+            ("Push New Ones Too", Sync::PushStack(push, true)),
+        ],
+    };
+    ask_sync(&title, &detail.join("\n"), answers, (repo, of), window, cx)
 }
 
 fn ask_force(

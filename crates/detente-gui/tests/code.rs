@@ -73,7 +73,8 @@ fn large_files_are_shown_unwrapped_until_wrapped(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let many: String = (0..5_001).map(|n| format!("line {n}\n")).collect();
     std::fs::write(dir.path().join("many.txt"), many).unwrap();
-    std::fs::write(dir.path().join("wide.json"), "[1,".repeat(350_000) + "1]\n").unwrap();
+    let wide = ("1,".repeat(100_000) + "\n").repeat(6);
+    std::fs::write(dir.path().join("wide.json"), &wide).unwrap();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
     let wrapped =
         |view: &Entity<CodeView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.wrapped);
@@ -95,8 +96,8 @@ fn large_files_are_shown_unwrapped_until_wrapped(cx: &mut TestAppContext) {
     view.update_in(cx, |v, window, cx| {
         v.navigate(at("wide.json", 0, 0), window, cx)
     });
-    assert!(!wrapped(&view, cx), "over 1 MiB in one line");
-    assert_eq!(text(&view, cx).len(), 1_050_003, "and shown whole");
+    assert!(!wrapped(&view, cx), "over 1 MiB in a few lines");
+    assert_eq!(text(&view, cx).len(), wide.len(), "and shown whole");
 
     // With the setting off, none is until it is asked to be.
     cx.update(|_, cx| {
@@ -1015,6 +1016,64 @@ fn a_name_without_a_definition_says_so(cx: &mut TestAppContext) {
         assert_eq!(v.status, "no definition of nowhere");
         assert_eq!(v.location, at("main.rs", 1, 6));
     });
+}
+
+/// The mouse on a name with the key for shortcuts held, as while saving by key, looks for its
+/// definition without a word, and leaves another search alone.
+#[gpui::test]
+fn a_name_under_the_mouse_is_looked_up_quietly(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let text = "fn main() {\n    nowhere(helper());\n}\n";
+    std::fs::write(dir.path().join("main.rs"), text).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let place = |cx: &mut VisualTestContext, name: &str| {
+        view.read_with(cx, |v, cx| {
+            let range = text_range(v, name, cx);
+            let drawn = v.editor.read(cx).range_to_bounds(&range);
+            drawn.unwrap().center()
+        })
+    };
+    let held = cx.update(|_, cx| gpui::Modifiers::secondary_key(cx));
+    let rest = std::time::Duration::from_millis(200);
+    view.update(cx, |v, _| v.status = "saved".into());
+    let searches = view.read_with(cx, |v, _| v.search_id);
+    for name in ["nowhere", "fn", "helper"] {
+        let at = place(cx, name);
+        cx.simulate_mouse_move(at, None, held);
+        cx.executor().advance_clock(rest);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                (v.status.as_str(), &v.searching),
+                ("saved", &None),
+                "{name}"
+            );
+            assert_eq!(v.search_id, searches, "{name}");
+        });
+    }
+
+    // One found is gone to by a click, as is one clicked before it was.
+    for _ in 0..2 {
+        let on_name = place(cx, "helper");
+        cx.simulate_click(on_name, held);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+        view.update_in(cx, |v, window, cx| v.go_back(window, cx));
+        cx.run_until_parked();
+    }
+    // Beside a name, on a keyword, or without the key, it only puts the cursor there.
+    let on_name = place(cx, "helper");
+    let beside = on_name + gpui::point(gpui::px(300.), gpui::px(0.));
+    let keyword = place(cx, "fn");
+    let none = gpui::Modifiers::none();
+    for (at, held) in [(beside, held), (keyword, held), (on_name, none)] {
+        cx.simulate_click(at, held);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.location.path, Path::new("main.rs"));
+            assert_eq!(v.searching, None);
+        });
+    }
 }
 
 #[gpui::test]

@@ -26,6 +26,7 @@ mod comments;
 mod complete;
 pub mod conflicts;
 pub mod diff;
+mod edits;
 mod excerpt;
 pub mod files;
 pub mod find_bar;
@@ -415,6 +416,9 @@ actions!(
         /// Ask to push the shown repository's branch in place of what its upstream has
         /// (GITOPS-3).
         ForcePush,
+        /// Ask to push the shown repository's branch with those at the commits below it, as the
+        /// branches of a stack are (GITOPS-3).
+        PushStack,
         /// Run the tests of the pull request in front, else of the shown repository's work tree,
         /// in a tab (REVIEW-12).
         RunTests,
@@ -442,6 +446,8 @@ actions!(
         FixupCommit,
         /// Leave the selected commit out of a rebase.
         DropCommit,
+        /// Move the other branches at the commits of a rebase along, or leave them where they are.
+        MoveBranches,
         /// Move the selected commit of a rebase before the one over it.
         MoveCommitUp,
         /// Move the selected commit of a rebase after the one under it.
@@ -715,11 +721,12 @@ actions!(
     ]
 );
 
-/// Show `path` (from the repository root) in the file tree, opening it when it is a directory
-/// (WORKSP-13): a path bar segment's click.
+/// Show `path` (from the repository's `root`) in the file tree, opening it when it is a directory
+/// (WORKSP-13): a path bar segment's click, and a tab's menu.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct RevealPath {
+    pub root: std::path::PathBuf,
     pub path: std::path::PathBuf,
     pub dir: bool,
 }
@@ -772,19 +779,30 @@ pub struct LimitToCommit {
     pub oid: Option<String>,
 }
 
-/// Show what changed in the work tree since the merge base of `rev` and `HEAD`: Compare With's
-/// choice.
+/// Show what changed in the work tree at `root` since the merge base of `rev` and `HEAD`: Compare
+/// With's choice.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct CompareWithRevision {
+    pub root: std::path::PathBuf,
     pub rev: String,
 }
 
-/// Show what commit `rev` changed in file `path` (its path in that commit), in a diff tab
-/// (NAVIGA-12).
+/// Show what changed in the work tree at `root` since `base`, `HEAD` or `reviewed`: Compare With's
+/// first choices.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ShowChangesSince {
+    pub root: std::path::PathBuf,
+    pub base: &'static str,
+}
+
+/// Show what commit `rev` of the repository at `root` changed in file `path` (its path in that
+/// commit), in a diff tab (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct ShowCommit {
+    pub root: std::path::PathBuf,
     pub rev: String,
     pub path: std::path::PathBuf,
 }
@@ -813,17 +831,19 @@ pub struct OpenRun {
     pub id: u64,
 }
 
-/// Show what commit `rev` changed, in a diff tab (NAVIGA-12).
+/// Show what commit `rev` of the repository at `root` changed, in a diff tab (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct ShowCommitDiff {
+    pub root: std::path::PathBuf,
     pub rev: String,
 }
 
-/// Open the pull request that commit `rev` came from (NAVIGA-12).
+/// Open the pull request that commit `rev` of the repository at `root` came from (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct PullOfCommit {
+    pub root: std::path::PathBuf,
     pub rev: String,
 }
 
@@ -846,17 +866,20 @@ pub struct MoreFileHistory {
     pub skip: usize,
 }
 
-/// List the commits of the checked out branch after the newest `skip` (NAVIGA-12).
+/// List the commits of the branch checked out in the work tree at `root` after the newest `skip`
+/// (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct MoreHistory {
+    pub root: std::path::PathBuf,
     pub skip: usize,
 }
 
-/// Show what changed in file `path` of the work tree since `HEAD`, in a diff tab.
+/// Show what changed in file `path` of the work tree at `root` since `HEAD`, in a diff tab.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct ShowFileChanges {
+    pub root: std::path::PathBuf,
     pub path: std::path::PathBuf,
 }
 
@@ -1259,6 +1282,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("s", SquashCommit, Some(REBASE_CONTEXT)),
         KeyBinding::new("f", FixupCommit, Some(REBASE_CONTEXT)),
         KeyBinding::new("d", DropCommit, Some(REBASE_CONTEXT)),
+        KeyBinding::new("b", MoveBranches, Some(REBASE_CONTEXT)),
         KeyBinding::new("alt-up", MoveCommitUp, Some(REBASE_CONTEXT)),
         KeyBinding::new("alt-down", MoveCommitDown, Some(REBASE_CONTEXT)),
         KeyBinding::new(
@@ -1864,6 +1888,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Pull", PullBranch),
                 MenuItem::action("Push", PushBranch),
                 MenuItem::action("Push with Force...", ForcePush),
+                MenuItem::action("Push Stack...", PushStack),
                 MenuItem::separator(),
                 MenuItem::action("Switch Branch...", SwitchBranch),
                 MenuItem::action("New Branch...", NewBranch),

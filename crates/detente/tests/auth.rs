@@ -83,6 +83,37 @@ fn a_broken_settings_file_is_said_before_reaching_github() {
 }
 
 #[test]
+fn a_github_that_takes_long_is_said_to_be_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&dir)
+        .status();
+    assert!(init.unwrap().success());
+    // It takes the connection, and never answers.
+    let github = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("detente"))
+        .args(["review", "o/n#12"])
+        .current_dir(&dir)
+        .env("DETENTE_CONFIG", dir.path().join("config.toml"))
+        .env("GITHUB_TOKEN", "secret")
+        .env(
+            "ALL_PROXY",
+            format!("http://{}", github.local_addr().unwrap()),
+        )
+        .env_remove("NO_PROXY")
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+    std::io::BufRead::read_line(&mut stderr, &mut said).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(said, "reading pull request o/n#12 from GitHub...\n");
+}
+
+#[test]
 fn a_host_s_token_is_read_from_its_own_table() {
     let dir = tempfile::tempdir().unwrap();
     let config =

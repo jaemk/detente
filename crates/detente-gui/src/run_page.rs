@@ -19,6 +19,7 @@ use gpui::{
     AnyElement, Context, Entity, FocusHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 
+use crate::chrome::Answers as _;
 use crate::diff::{GitHub, check_icon, check_rank, counted, state_color};
 use crate::workspace::{View, Workspace};
 
@@ -317,7 +318,7 @@ impl RunTab {
             .label(label)
             .disabled(self.acting)
             .debug_selector(move || named.clone())
-            .on_click(cx.listener(move |this, _, window, cx| this.press(act, window, cx)))
+            .on_answer(cx.listener(move |this, _, window, cx| this.press(act, window, cx)))
     }
 
     /// `question` with the button that does `act` and one to leave it.

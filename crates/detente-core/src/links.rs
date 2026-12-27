@@ -514,8 +514,7 @@ impl Repo {
         places: &[(Option<String>, PathBuf)],
     ) -> Option<Place> {
         let remote = self.remote_naming(repository);
-        let branch = (self.git(&["symbolic-ref", "--short", "-q", "HEAD"]).ok())
-            .map(|out| String::from_utf8_lossy(&out).trim().to_owned());
+        let branch = self.checked_out().ok();
         let found = places.iter().find_map(|(rev, path)| {
             let Some(rev) = rev else {
                 return Some((None, path));

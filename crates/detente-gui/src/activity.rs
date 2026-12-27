@@ -15,6 +15,7 @@ use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
 
+use crate::chrome::{name_text, path_text};
 use crate::code::style_color;
 use crate::reopen::Reopen;
 use crate::workspace::{SideTab, Workspace};
@@ -300,18 +301,13 @@ struct Shown {
 
 impl Activity {
     fn shown(&self) -> Shown {
-        let part = |part: Option<&std::ffi::OsStr>| {
-            part.map_or_else(String::new, |part| part.to_string_lossy().into_owned())
-        };
         let path = self.path.as_deref();
         let place = |lines: Option<Lines>| {
-            let name = part(path.and_then(|path| path.file_name()));
+            let name = path.map(name_text).unwrap_or_default();
             lines.map_or(name.clone(), |lines| format!("{name}:{lines}"))
         };
-        let folder = part(
-            path.and_then(|path| path.parent())
-                .map(|dir| dir.as_os_str()),
-        );
+        let folder = path.and_then(|path| path.parent());
+        let folder = folder.map(path_text).unwrap_or_default();
         let (icon, what, detail) = match &self.did {
             Did::Opened { lines } => {
                 let what = place(*lines);

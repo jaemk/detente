@@ -1,7 +1,7 @@
 //! A pull request's conversation in the workspace's side panel: checks, reviewers, labels, and
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
-use crate::chrome::PathText;
+use crate::chrome::{Answers as _, PathText};
 use detente_core::github::{Check, Event, PullRequest, PullState, ReviewThread, Reviewer};
 use detente_core::outbox::{Sending, Write};
 use detente_core::recent::Section;
@@ -11,6 +11,7 @@ use gpui::component::spinner::Spinner;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px};
@@ -219,12 +220,15 @@ impl DiffView {
         let posted = body.clone();
         let write = Write::Comment { body: body.clone() };
         let sending = Sending::new(write.clone(), &pull);
-        let sent = crate::busy::spawn("Posting comment...", cx, async move {
+        let sent = crate::busy::change("Posting comment...", cx, async move {
             let mut client = connect.client()?;
             let sent = client.add_comment(&pull, &posted);
             sending.made(sent, &mut client)
         });
+        // What ends it follows the comment.
+        let ends = ending.map(|_| crate::busy::changing("Posting comment...", cx));
         cx.spawn_in(window, async move |this, cx| {
+            let _ends = ends;
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
@@ -243,12 +247,8 @@ impl DiffView {
                             };
                             cx.emit(crate::activity::UserDid { path: None, did });
                         }
-                        // Emptied only while it holds what was posted, not what was typed since.
-                        if this.comment_text(cx).trim() == body {
-                            this.pr
-                                .comment
-                                .update(cx, |state, cx| state.set_value("", window, cx));
-                        }
+                        // What was typed since stays.
+                        crate::comments::take_sent(&this.pr.comment, &body, window, cx);
                         this.pr.timeline_scroll.scroll_to_bottom();
                         if let Some(ending) = ending {
                             let why = "the comment is not sent yet";
@@ -315,11 +315,14 @@ impl DiffView {
             _ => false,
         });
         if let Some(item) = item {
+            // The cursor is at the end it shows at, which stays in view with it.
+            self.cursor = match &self.items[item] {
+                Item::Outdated(_) => self.diff.rows.len().saturating_sub(1),
+                _ => 0,
+            };
             self.reveal_item_later(item, window);
         }
-        self.pr.at_thread = (self.pull.as_ref())
-            .and_then(|p| p.threads.get(index))
-            .map(|t| (t.id.clone(), path, self.cursor));
+        self.stay_at_thread(index);
         window.focus(&self.focus, cx);
         cx.notify();
         Ok(())
@@ -511,20 +514,42 @@ impl DiffView {
         self.report(result, cx);
     }
 
-    /// The thread the cursor is on: the first of those whose lines hold it, else the one last
-    /// gone to while the cursor is still where that left it, as for one with no line.
+    /// The thread the cursor is on: the one last gone to or clicked while the cursor is still
+    /// where that left it, else of those whose lines hold it the first that is not resolved, or
+    /// the first.
     pub(super) fn thread_at_cursor(&self) -> Result<usize, String> {
-        let on_line = (self.threads().into_iter())
-            .find(|(_, rows)| rows.as_ref().is_some_and(|r| r.contains(&self.cursor)))
-            .map(|(index, _)| index);
-        let gone_to = || {
-            let (id, path, cursor) = self.pr.at_thread.as_ref()?;
-            let there = path == self.path() && *cursor == self.cursor;
-            there.then(|| self.thread_index(id).ok()).flatten()
+        let on_line = || {
+            let threads = &self.pull.as_ref()?.threads;
+            (self.threads().into_iter())
+                .filter(|(_, rows)| rows.as_ref().is_some_and(|r| r.contains(&self.cursor)))
+                .map(|(index, _)| index)
+                .min_by_key(|&index| threads[index].resolved)
         };
-        on_line
-            .or_else(gone_to)
+        self.thread_gone_to()
+            .or_else(on_line)
             .ok_or("no thread at the cursor".into())
+    }
+
+    /// The thread last gone to or clicked, while the cursor is still where that left it.
+    fn thread_gone_to(&self) -> Option<usize> {
+        let (id, path, cursor) = self.pr.at_thread.as_ref()?;
+        let there = path == self.path() && *cursor == self.cursor;
+        there.then(|| self.thread_index(id).ok()).flatten()
+    }
+
+    /// Whether thread `index`, on `rows`, is the one at the cursor.
+    pub(super) fn is_at_cursor(&self, index: usize, rows: Option<&Range<usize>>) -> bool {
+        let may_be = match self.thread_gone_to() {
+            Some(gone_to) => gone_to == index,
+            None => rows.is_some_and(|r| r.contains(&self.cursor)),
+        };
+        may_be && self.thread_at_cursor() == Ok(index)
+    }
+
+    /// Has the keys act on thread `index` while the cursor stays where it is.
+    pub(super) fn stay_at_thread(&mut self, index: usize) {
+        let thread = self.pull.as_ref().and_then(|p| p.threads.get(index));
+        self.pr.at_thread = thread.map(|t| (t.id.clone(), PathBuf::from(&t.path), self.cursor));
     }
 
     /// Opens the reply box of the thread at the cursor, showing a resolved one in full
@@ -546,6 +571,8 @@ impl DiffView {
         let index = self.thread_at_cursor()?;
         let thread = self.pull.as_ref().and_then(|p| p.threads.get(index));
         let resolved = thread.is_some_and(|t| t.resolved);
+        // Pressed again it takes that back, though another on the line is not resolved.
+        self.stay_at_thread(index);
         self.set_resolved(index, !resolved, cx)
     }
 
@@ -664,11 +691,9 @@ impl DiffView {
             theme.success,
             theme.foreground,
         );
-        let at = match (thread.line.or(thread.original_line), under_file) {
-            (Some(line), true) => format!("line {line}"),
-            (None, true) => "the file".into(),
-            (Some(line), false) => format!("{}:{line}", thread.path),
-            (None, false) => thread.path.clone(),
+        let at = match under_file {
+            true => thread.lines().unwrap_or("the file".into()),
+            false => thread.place(),
         };
         let (state, color) = match (thread.resolved, thread.outdated) {
             (true, _) => ("resolved", muted),
@@ -705,7 +730,10 @@ impl DiffView {
                     .when(pending, |d| {
                         d.child(crate::chrome::chip("pending", warning))
                     })
-                    .children(crate::outbox::chip(&thread.id, cx))
+                    // A reply that waits marks its thread as the thread's own wait does.
+                    .children(crate::outbox::chip(&thread.id, cx).or_else(|| {
+                        (thread.comments.iter()).find_map(|c| crate::outbox::chip(&c.id, cx))
+                    }))
                     .child(crate::chrome::chip(state, color)),
             )
             .when(!open, |d| {
@@ -1469,7 +1497,11 @@ impl DiffView {
             let edited = self.pr.editing.as_ref().map(|(id, _)| id.as_str());
             let typed = asked || (comment.as_ref()).is_some_and(|said| edited == Some(said.id));
             let led_to = self.pr.led_to.as_ref();
-            let kept = typed || !carded || crate::comments::LedTo::is(led_to, item);
+            // The one a link led to, when it is in the row.
+            let led = row
+                .iter()
+                .find(|item| crate::comments::LedTo::is(led_to, item));
+            let kept = typed || !carded || led.is_some();
             let height = item.body().map(str::to_owned);
             let why = asked.then(|| self.dismiss_box(cx));
             let dismiss = review.filter(|_| !asked).map(|id| {
@@ -1525,7 +1557,7 @@ impl DiffView {
                 })
                 .map(|d| {
                     let scroll = &self.pr.timeline_scroll;
-                    crate::comments::LedTo::mark(led_to, item, d, scroll, cx)
+                    crate::comments::LedTo::mark(led_to, led.unwrap_or(item), d, scroll, cx)
                 })
                 .child(
                     h_flex()
@@ -1573,7 +1605,20 @@ impl DiffView {
                 }))
                 .map(|d| match comment {
                     Some(said) => {
-                        let extra = quote.into_iter().chain(dismiss);
+                        let node = said.id.to_string();
+                        let post = crate::outbox::is_reply(&node, cx).then(|| {
+                            Button::new(("post-reply", i))
+                                .ghost()
+                                .xsmall()
+                                .label("Post as a comment")
+                                .tooltip("Its thread is gone: post it on the pull request instead")
+                                .debug_selector(move || format!("post-reply-{i}"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let result = crate::outbox::post_as_comment(&node, cx);
+                                    this.report(result, cx);
+                                }))
+                        });
+                        let extra = quote.into_iter().chain(dismiss).chain(post);
                         let footer = self.comment_footer(&said, true, extra, cx);
                         d.child(div().pl(px(26.)).child(footer))
                     }
@@ -1613,6 +1658,12 @@ impl DiffView {
         Some(
             side_section(v_flex().id("conversation"))
                 .debug_selector(|| "conversation".into())
+                // Escape with nothing else to close, from a button or a box in the panel.
+                .on_action(cx.listener(|this, _: &crate::DismissNotice, _, cx| {
+                    if !this.close_choices(cx) {
+                        cx.propagate();
+                    }
+                }))
                 .child(
                     v_flex()
                         .id("timeline")
@@ -1687,7 +1738,7 @@ impl DiffView {
             });
             return vec![button.ghost().label("Close with comment").on_click(ask)];
         }
-        let end = button.on_click(cx.listener(move |this, _, window, cx| {
+        let end = button.on_answer(cx.listener(move |this, _, window, cx| {
             let result = this.post_comment_and(Some(ending), window, cx);
             this.pressed(END, result, cx);
         }));

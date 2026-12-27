@@ -760,6 +760,46 @@ fn keys_meant_for_another_box_answer_no_question(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| ws.read(cx).notice.clone()), None);
 }
 
+/// What the agent adds waits behind a section of the side panel that is being written in.
+#[gpui::test]
+fn a_question_leaves_the_box_written_in_where_it_is(cx: &mut TestAppContext) {
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = window(cx);
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    let front = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.read(cx).side_front())
+    };
+    assert_eq!(front(vcx), Some(SideTab::Messages));
+    vcx.simulate_input("wa");
+    run(vcx, ask(vec![choice("a", None)], false, false)).unwrap();
+    assert_eq!(front(vcx), Some(SideTab::Messages));
+    vcx.simulate_input("it");
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    let sent = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    assert_eq!(sent[0].note, "wait");
+
+    // One that comes while nothing is written there takes the front.
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_side_tab(SideTab::Activity, cx)));
+    assert_eq!(front(vcx), Some(SideTab::Activity));
+    run(vcx, ask(vec![choice("b", None)], false, false)).unwrap();
+    assert_eq!(front(vcx), Some(SideTab::Question));
+}
+
 #[gpui::test]
 fn open_questions_are_stepped_through(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

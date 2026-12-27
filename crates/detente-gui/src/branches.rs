@@ -44,12 +44,11 @@ pub enum Choice {
     DeleteTag(String),
     /// Check out this commit, and no branch.
     Detach(String),
-    /// Start this operation with this branch or commit (GITOPS-5), if this branch, or none, is still
-    /// what is checked out, when that was said.
-    Start(Operation, String, Option<Option<String>>),
-    /// [`Choice::Start`] with the changes in its way set aside, and put back after it, if this
-    /// branch, or none, is still what is checked out.
-    StashAndStart(Operation, String, Option<String>),
+    /// Do one of [`Choice::Switch`], [`Choice::Create`], and [`Choice::Detach`], leaving the
+    /// commits up to this one, which are on no branch.
+    Leave(String, Box<Choice>),
+    /// Start this operation with this branch or commit (GITOPS-5).
+    Start(Operation, String, On),
     /// List the commits from this one on, to rebase them as they are edited.
     Edit(String),
     /// Set the changes aside, as this message.
@@ -65,11 +64,28 @@ pub enum Choice {
 }
 
 /// What an operation is started on.
-struct On {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct On {
     /// The branch, or none, that has to be what is checked out still, when that matters.
-    still: Option<Option<String>>,
-    /// Whether the changes in its way are set aside.
-    stash: bool,
+    pub still: Option<Option<String>>,
+    /// Whether the changes in its way are set aside, and put back after it.
+    pub stash: bool,
+    /// Whether a rebase moves the other branches at its commits along, once that was asked.
+    pub along: Option<bool>,
+}
+
+/// What starting an operation came to.
+enum Begun {
+    Started(Started),
+    /// Nothing yet: these branches are at the commits to rebase.
+    Under(Vec<String>),
+}
+
+/// What checking something out came to.
+enum Out {
+    Switched(Switched),
+    /// Nothing yet: this many commits, up to this one, are on no branch.
+    Leaves(String, usize),
 }
 
 /// The entry that makes `choice` in `repo`.
@@ -116,6 +132,22 @@ const STASHING: &str = "Stashing the changes...";
 pub(crate) const SWITCH_LOSES: &str =
     "Switching would overwrite some of them. Git > Stashes... brings them back.";
 
+/// What is asked before `to` is checked out when that leaves `count` commits on no branch
+/// (`Repo::leaves`).
+pub(crate) fn leave_question(count: usize, to: &str) -> (String, String) {
+    let (made, are) = match count {
+        1 => ("It was made", "It is"),
+        _ => ("They were made", "They are"),
+    };
+    (
+        format!("Leave {} on no branch?", crate::remotes::commits(count)),
+        format!(
+            "{made} with no branch checked out. {are} not listed any more once {to} is, and git \
+             deletes such commits in time."
+        ),
+    )
+}
+
 /// What is asked when changes that are not committed keep git from `doing` something: whether to
 /// set them aside for it, which is `yes`.
 pub(crate) fn stash_first(doing: &str, yes: &'static str) -> (String, String, &'static str) {
@@ -125,6 +157,21 @@ pub(crate) fn stash_first(doing: &str, yes: &'static str) -> (String, String, &'
          it stops for conflicts."
             .into(),
         yes,
+    )
+}
+
+/// What is said over the question whether to move `count` branches along.
+fn move_along(count: usize) -> String {
+    let (are, stay) = match count {
+        1 => ("It is at a commit", "Left, it keeps the commit it is at."),
+        _ => (
+            "They are at commits",
+            "Left, they keep the commits they are at.",
+        ),
+    };
+    format!(
+        "{are} to rebase, as the branches of a stack are. {stay} `git config rebase.updateRefs \
+         true` always moves such branches, `false` never does."
     )
 }
 
@@ -309,8 +356,10 @@ impl Workspace {
                             Pick::Switch => Choice::Switch(b),
                             Pick::Rename => Choice::AskRename(b.name),
                             Pick::Delete => Choice::Delete(b.name, 0),
-                            Pick::Merge => Choice::Start(Operation::Merge, b.rev(), None),
-                            Pick::Rebase => Choice::Start(Operation::Rebase, b.rev(), None),
+                            Pick::Merge => Choice::Start(Operation::Merge, b.short, On::default()),
+                            Pick::Rebase => {
+                                Choice::Start(Operation::Rebase, b.short, On::default())
+                            }
                         };
                         entry(&repo, choice, rev, doc)
                     })
@@ -440,32 +489,10 @@ impl Workspace {
                 folder: Some(folder),
                 ..
             }) => self.show_in_window(folder, cx),
-            Choice::Switch(ref branch) => {
-                let branch = branch.clone();
-                let label = format!("Switching to {}...", branch.name);
-                let work = move |repo: &Repo| repo.switch_to(&branch);
-                self.with_repo(
-                    repo,
-                    label,
-                    window,
-                    cx,
-                    work,
-                    |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
-                );
+            Choice::Switch(_) | Choice::Create(..) | Choice::Detach(_) => {
+                self.check_out(choice, None, repo, window, cx)
             }
-            Choice::Create(ref name, ref from) => {
-                let (name, from) = (name.clone(), from.clone());
-                let label = format!("Switching to {name}...");
-                let work = move |repo: &Repo| repo.create_branch(&name, from.as_deref());
-                self.with_repo(
-                    repo,
-                    label,
-                    window,
-                    cx,
-                    work,
-                    |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
-                );
-            }
+            Choice::Leave(at, choice) => self.check_out(*choice, Some(at), repo, window, cx),
             Choice::AskRename(from) => {
                 let (read, text) = (repo.clone(), from.clone());
                 self.palette_read(
@@ -576,30 +603,7 @@ impl Workspace {
                 let work = move |repo: &Repo| repo.delete_tag(&name);
                 self.with_repo(repo, "Deleting the tag...", window, cx, work, Self::did);
             }
-            Choice::Detach(ref rev) => {
-                let rev = rev.clone();
-                let label = format!("Checking out {}...", crate::short_rev(&rev));
-                let work = move |repo: &Repo| repo.switch_detached(&rev);
-                self.with_repo(
-                    repo,
-                    label,
-                    window,
-                    cx,
-                    work,
-                    |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
-                );
-            }
-            Choice::Start(op, rev, on) => {
-                let on = On {
-                    still: on,
-                    stash: false,
-                };
-                self.start(op, rev, on, repo, window, cx)
-            }
-            Choice::StashAndStart(op, rev, on) => {
-                let still = Some(on);
-                self.start(op, rev, On { still, stash: true }, repo, window, cx)
-            }
+            Choice::Start(op, rev, on) => self.start(op, rev, on, repo, window, cx),
             Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
             Choice::Stash(message) => self.stash(message, None, repo, window, cx),
             Choice::StashThen(message, next) => self.stash(message, Some(*next), repo, window, cx),
@@ -633,7 +637,9 @@ impl Workspace {
                 self.palette_show(entries, "What to do with the stash", "", window, cx);
             }
             // From the commit they were made on, its first parent.
-            Choice::ShowStash(stash) => self.show_commit(stash.oid, None, window, cx),
+            Choice::ShowStash(stash) => {
+                self.show_commit(repo.root().to_path_buf(), stash.oid, None, window, cx)
+            }
             Choice::ApplyStash(stash, drop) => {
                 let work = move |repo: &Repo| repo.apply_stash(&stash.oid, drop);
                 self.with_repo(
@@ -705,7 +711,7 @@ impl Workspace {
     }
 
     /// Shows `folder`, which has the branch to switch to, in a window.
-    fn show_in_window(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn show_in_window(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let shown = cx.update(|cx| crate::start::show_folder(folder, cx));
             if let Err(error) = shown.await {
@@ -763,10 +769,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answers = [yes, "Cancel"];
-        let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+        self.ask_choices(title, detail, vec![(yes, choice)], repo, window, cx)
+    }
+
+    /// Asks `title`, and does the choice that goes with the answer in `repo`.
+    fn ask_choices(
+        &mut self,
+        title: String,
+        detail: String,
+        answers: Vec<(&'static str, Choice)>,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut labels: Vec<&str> = answers.iter().map(|(label, _)| *label).collect();
+        labels.push("Cancel");
+        let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &labels, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(0) {
+            let chosen = answer.await.ok().and_then(|n| answers.into_iter().nth(n));
+            if let Some((_, choice)) = chosen {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.git_choice(choice, repo, window, cx)
                 });
@@ -818,8 +839,9 @@ impl Workspace {
         self.with_repo(repo, STASHING, window, cx, work, done)
     }
 
-    /// Starts `op` with `rev` `on` what it was asked for, asking whether to set changes in its way
-    /// aside, or doing so when that was the answer.
+    /// Starts `op` with `rev` `on` what it was asked for. Asks whether a rebase moves the branches
+    /// at its commits along, and whether to set changes in its way aside, and does what was
+    /// answered.
     fn start(
         &mut self,
         op: Operation,
@@ -838,38 +860,79 @@ impl Workspace {
         };
         let of = rev.clone();
         self.forget_failure();
-        let start = move |repo: &Repo| repo.start_operation(op, &of);
-        let stash = on.stash;
+        let On {
+            still,
+            stash,
+            along,
+        } = on;
+        let start = move |repo: &Repo| match along {
+            Some(along) => repo.rebase_onto(&of, along),
+            None => repo.start_operation(op, &of),
+        };
+        let onto = (op == Operation::Rebase && along.is_none()).then(|| rev.clone());
         let work = async move {
-            let checked = match &on.still {
-                Some(branch) => repo.still_on(branch.as_deref()),
-                None => Ok(()),
+            let begin = || {
+                if let Some(branch) = &still {
+                    repo.still_on(branch.as_deref())?;
+                }
+                let under = onto.map(|onto| repo.could_move_along(&onto));
+                if let Some(Ok(under)) = under
+                    && !under.is_empty()
+                {
+                    return Ok(Begun::Under(under));
+                }
+                let done = match stash {
+                    true => repo.with_changes_aside(op.command(), start),
+                    false => start(&repo),
+                };
+                done.map(Begun::Started)
             };
             let now = repo.checked_out().ok();
-            let done = checked.and_then(|()| match stash {
-                true => repo.with_changes_aside(op.command(), start),
-                false => start(&repo),
-            });
-            (done.map(|done| (done, now)), repo)
+            (begin().map(|done| (done, now)), repo)
         };
         let working = match stash {
             true => crate::busy::steps(label, false, cx, work, |(done, _)| {
-                matches!(done, Ok((Started::Done(_), _)))
+                matches!(done, Ok((Begun::Started(Started::Done(_)), _)))
             }),
             false => crate::busy::spawn(label, cx, work),
         };
         self.once_worked(
             working,
-            |(done, _)| late(done),
+            |(done, _)| match done {
+                Begun::Started(done) => late(done),
+                Begun::Under(_) => late(&Started::WouldLose),
+            },
             window,
             cx,
-            move |this, (done, on), repo, window, cx| {
-                if done != Started::WouldLose {
-                    return this.started(done, repo, window, cx);
+            move |this, (done, now), repo, window, cx| {
+                let again = |stash, along| {
+                    let still = Some(now.clone());
+                    let on = On {
+                        still,
+                        stash,
+                        along,
+                    };
+                    Choice::Start(op, rev.clone(), on)
+                };
+                match done {
+                    Begun::Started(Started::WouldLose) => {
+                        let (title, detail, yes) = stash_first(op.command(), yes);
+                        let answers = vec![(yes, again(true, along))];
+                        this.ask_choices(title, detail, answers, repo, window, cx)
+                    }
+                    Begun::Started(done) => this.started(done, repo, window, cx),
+                    Begun::Under(under) => {
+                        let title = format!("Move {} along?", detente_core::unsent::listed(&under));
+                        let (detail, answers) = (
+                            move_along(under.len()),
+                            vec![
+                                ("Move Along", again(stash, Some(true))),
+                                ("Leave", again(stash, Some(false))),
+                            ],
+                        );
+                        this.ask_choices(title, detail, answers, repo, window, cx)
+                    }
                 }
-                let (title, detail, yes) = stash_first(op.command(), yes);
-                let again = (Choice::StashAndStart(op, rev, on), repo);
-                this.ask_choice(title, detail, yes, again, window, cx)
             },
         );
     }
@@ -919,11 +982,74 @@ impl Workspace {
         self.tell_done(said, cx);
     }
 
+    /// Does `choice`, one of [`Choice::Switch`], [`Choice::Create`], and [`Choice::Detach`]. Asks
+    /// first when that leaves commits on no branch, unless those are the ones up to `known`.
+    fn check_out(
+        &mut self,
+        choice: Choice,
+        known: Option<String>,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let to = match &choice {
+            Choice::Switch(branch) => branch.name.clone(),
+            Choice::Create(name, _) => name.clone(),
+            Choice::Detach(rev) => crate::short_rev(rev),
+            _ => return,
+        };
+        let (doing, left) = (choice.clone(), known.clone());
+        let work = move |repo: &Repo| {
+            let rev = match &doing {
+                Choice::Switch(branch) => Some(&branch.short),
+                Choice::Detach(rev) => Some(rev),
+                // One made where they are has them.
+                Choice::Create(_, from) => from.as_ref(),
+                _ => None,
+            };
+            let leaves = rev.and_then(|rev| repo.leaves(rev));
+            if let Some((at, count)) = leaves.filter(|(at, _)| left.as_ref() != Some(at)) {
+                return Ok(Out::Leaves(at, count));
+            }
+            let done = match &doing {
+                Choice::Switch(branch) => repo.switch_to(branch),
+                Choice::Create(name, from) => repo.create_branch(name, from.as_deref()),
+                Choice::Detach(rev) => repo.switch_detached(rev),
+                _ => return Err("nothing to check out".into()),
+            };
+            done.map(Out::Switched)
+        };
+        let label = format!("Switching to {to}...");
+        let done =
+            move |this: &mut Self, out, repo, window: &mut Window, cx: &mut Context<Self>| {
+                let (at, count) = match out {
+                    Out::Leaves(at, count) => (at, count),
+                    Out::Switched(done) => {
+                        let choice = match known {
+                            Some(at) => Choice::Leave(at, Box::new(choice)),
+                            None => choice,
+                        };
+                        return this.switched(done, (choice, to), repo, window, cx);
+                    }
+                };
+                let (title, detail) = leave_question(count, &to);
+                let them = if count == 1 { "it" } else { "them" };
+                let detail = format!(
+                    "{detail} New Branch... keeps {them}, up to {}.",
+                    crate::short_rev(&at)
+                );
+                let leave = Choice::Leave(at.clone(), Box::new(choice));
+                let answers = vec![("New Branch...", Choice::NameAt(at)), ("Leave", leave)];
+                this.ask_choices(title, detail, answers, repo, window, cx)
+            };
+        self.with_repo(repo, label, window, cx, work, done)
+    }
+
     /// Says what a switch did, or when changes stand in its way, offers to stash them first.
     fn switched(
         &mut self,
         done: Switched,
-        choice: Choice,
+        (choice, to): (Choice, String),
         repo: Repo,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -934,25 +1060,17 @@ impl Workspace {
                 self.tell_done(said, cx)
             }
             Switched::InFolder(folder) => self.show_in_window(folder, cx),
-            Switched::WouldLose => {
-                let to = match &choice {
-                    Choice::Switch(branch) => branch.name.clone(),
-                    Choice::Create(name, _) => name.clone(),
-                    Choice::Detach(rev) => crate::short_rev(rev),
-                    _ => String::new(),
-                };
-                self.ask_choice(
-                    format!("Stash your changes and switch to {to}?"),
-                    SWITCH_LOSES.into(),
-                    "Stash and Switch",
-                    (
-                        Choice::StashThen(format!("before switching to {to}"), Box::new(choice)),
-                        repo,
-                    ),
-                    window,
-                    cx,
-                )
-            }
+            Switched::WouldLose => self.ask_choice(
+                format!("Stash your changes and switch to {to}?"),
+                SWITCH_LOSES.into(),
+                "Stash and Switch",
+                (
+                    Choice::StashThen(format!("before switching to {to}"), Box::new(choice)),
+                    repo,
+                ),
+                window,
+                cx,
+            ),
         }
     }
 }

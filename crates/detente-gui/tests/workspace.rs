@@ -4531,6 +4531,7 @@ fn the_shown_file_and_path_parts_are_revealed_in_the_tree(cx: &mut TestAppContex
     // directories stay closed.
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.collapse_file_tree(cx)));
     let reveal = detente_gui::RevealPath {
+        root: detente_core::git::Repo::discover(d).unwrap().root().into(),
         path: "src".into(),
         dir: true,
     };
@@ -4916,7 +4917,17 @@ fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert!(panes_shown(cx)[0].0[0].starts_with("diff"));
+    // A second window on the folder shows its changes, and leaves the first's tabs as they are.
+    let second = open_folder(cx, None);
+    let shows = second.workspace.read_with(cx, |ws, cx| {
+        let views = ws.tabs().map(|tab| tab.view.diff().is_some());
+        (views.collect::<Vec<_>>(), ws.views(cx).len())
+    });
+    assert_eq!(shows, (vec![true], 1));
     close(cx, &window);
+    let kept_first = saved();
+    close(cx, &second);
+    assert_eq!(saved(), kept_first);
     let now = saved().unwrap();
     // The shares stay, though not to the pixel: a window can open a little wider.
     let share = |sizes: &[u32]| f64::from(sizes[0]) / f64::from(sizes.iter().sum::<u32>());
@@ -5837,6 +5848,23 @@ fn tabs_with_one_name_show_their_directories() {
     );
 }
 
+#[test]
+fn tabs_of_pull_requests_of_several_repositories_name_them() {
+    use detente_core::github::Repository;
+    use detente_gui::workspace::pull_hints;
+    let of = |owner: &str, name: &str| Some(Repository::new(owner, name));
+    let some = |hint: &str| Some(hint.to_owned());
+    let one = [of("acme", "shop"), None, of("acme", "shop")];
+    assert_eq!(pull_hints(&one), [None, None, None]);
+    let two = [of("acme", "shop"), None, of("acme", "tools")];
+    assert_eq!(pull_hints(&two), [some("shop"), None, some("tools")]);
+    let fork = [of("acme", "shop"), of("ann", "shop"), of("acme", "tools")];
+    assert_eq!(
+        pull_hints(&fork),
+        [some("acme/shop"), some("ann/shop"), some("tools")]
+    );
+}
+
 #[gpui::test]
 fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppContext) {
     use detente_gui::start::RecentFolders;
@@ -6190,6 +6218,13 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
     // its other tab stays.
     open_from_tree(vcx, "a.rs", true);
     assert_eq!(panes(vcx), [vec!["a.rs"], vec!["a.rs"], vec!["b.rs"]]);
+
+    // A repository within, as a submodule is, in a window of its own.
+    git(dir.path(), &["init", "-q", "sub"]);
+    std::fs::write(dir.path().join("sub/s.rs"), "s\n").unwrap();
+    assert_eq!(vcx.cx.windows().len(), 1);
+    open_from_tree(vcx, "sub", false);
+    assert_eq!(vcx.cx.windows().len(), 2);
 }
 
 #[gpui::test]
@@ -6414,6 +6449,7 @@ fn the_blame_column_says_each_run_s_commit_and_that_of_the_first_line_in_view() 
         summary: "s".into(),
         path: "a".into(),
         previous: None,
+        line: 0,
         or_earlier: false,
     };
     let (old, new, mid) = (line("a", 1), line("b", 9), line("c", 5));
@@ -6524,6 +6560,34 @@ fn blame_before_opens_the_file_before_the_line_s_commit(cx: &mut TestAppContext)
     );
     assert_eq!(text, "one\ntwo\nthree\n");
     assert!(blaming);
+}
+
+#[gpui::test]
+fn blame_before_goes_to_the_line_as_its_commit_has_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for text in ["one\nTWO\nthree\n", "a\nb\none\nTWO\nthree\n"] {
+        std::fs::write(d.join("a.rs"), text).unwrap();
+        git(d, &["commit", "-qam", text]);
+    }
+    run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(Lines { start: 4, end: 4 })),
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::BlameBefore);
+    vcx.run_until_parked();
+    let (text, line) = vcx.update(|_, cx| {
+        let view = w.workspace.read(cx).active_view().unwrap();
+        let editor = view.code().unwrap().read(cx).editor.read(cx);
+        (editor.text().to_string(), editor.cursor_position().line)
+    });
+    assert_eq!((text.as_str(), line), ("one\ntwo\nthree\n", 1));
 }
 
 #[gpui::test]
@@ -6839,6 +6903,40 @@ fn a_file_that_is_not_text_is_named_and_never_written(cx: &mut TestAppContext) {
     assert_eq!(text, "now text\n");
 }
 
+#[gpui::test]
+fn a_file_with_a_very_long_line_is_shown_once_asked_for(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let long = "x".repeat((1 << 18) + 1);
+    std::fs::write(d.join("long.json"), &long).unwrap();
+    std::fs::write(d.join("lines"), "x\n".repeat(1 << 18)).unwrap();
+    run(cx, Target::Focused, open(d, "long.json", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = w.workspace.read(cx).active_view().unwrap().code().unwrap();
+            let view = view.read(cx);
+            let why = view.unreadable.as_ref().map(|u| u.message.clone());
+            (why, view.editor.read(cx).text().len())
+        })
+    };
+    let why = "A line of this file has 256.0 KB, so it is not shown. Each key takes seconds in such \
+               a line.";
+    assert_eq!(shown(vcx), (Some(why.into()), 0));
+    let button = vcx.debug_bounds("unreadable-show").expect("a button");
+    vcx.simulate_click(button.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), (None, long.len()));
+    // As many bytes in lines of their own are shown.
+    let many = open(d, "lines", None, None);
+    run(vcx, Target::Focused, many).unwrap();
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx).0, None);
+}
+
 /// A transparent PNG one pixel wide and high.
 const PNG: [u8; 67] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -7080,7 +7178,7 @@ fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
     let d = dir.path();
-    // A repository inside the work tree is marked, and never listed.
+    // A repository inside the work tree is listed as one row.
     std::fs::create_dir(d.join("nested")).unwrap();
     git(&d.join("nested"), &["init", "-q"]);
     std::fs::write(d.join("nested/n.rs"), "n\n").unwrap();
@@ -7101,6 +7199,8 @@ fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
             rows.iter().map(|r| r.name.clone()).collect()
         })
     };
+    assert_eq!(rows(vcx), ["a.rs", "b.rs", "nested"]);
+    std::fs::remove_dir_all(d.join("nested")).unwrap();
     assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
 
     std::fs::write(d.join("made.rs"), "m\n").unwrap();
@@ -7440,6 +7540,7 @@ fn a_changed_line_leads_to_its_file_s_diff(cx: &mut TestAppContext) {
     let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.dispatch_action(detente_gui::ShowFileChanges {
+        root: detente_core::git::Repo::discover(d).unwrap().root().into(),
         path: "a.rs".into(),
     });
     vcx.run_until_parked();
@@ -7561,4 +7662,120 @@ fn vim_edits_and_splits_files(cx: &mut TestAppContext) {
     ex("e b.rs", vcx);
     let (_, path, rev) = shown(vcx);
     assert_eq!((path.as_str(), rev.as_deref()), ("b.rs", Some("HEAD")));
+}
+
+/// Whether the view of id `view` has the keys.
+fn has_keys(ws: &Entity<Workspace>, vcx: &mut VisualTestContext, view: u64) -> bool {
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let tab = ws.read(cx).tabs().find(|tab| tab.id == view).unwrap();
+        tab.view.focus_handle(cx).contains_focused(window, cx)
+    })
+}
+
+/// What is over the window, or a box in it, keeps the keys as tabs come and go under it.
+#[gpui::test]
+fn the_keys_stay_where_they_are_as_tabs_come_and_go(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::prompts::init(cx);
+    });
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    for file in ["a.rs", "b.rs"] {
+        run(cx, Target::Focused, open(d, file, None, None)).unwrap();
+    }
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let focused = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.focused(cx))
+    };
+
+    // A box of the view in front, when another tab closes.
+    vcx.simulate_keystrokes(&format!("{}-f", detente_gui::SECONDARY));
+    let find = focused(vcx);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close(1, window, cx)))
+        .unwrap();
+    assert!(find.is_some() && focused(vcx) == find);
+
+    // The palette, which gives them to what is shown then.
+    vcx.dispatch_action(detente_gui::CommandPalette);
+    vcx.simulate_input("zo");
+    run(vcx, Target::Focused, open(d, "c.rs", None, None)).unwrap();
+    vcx.simulate_input("om");
+    let typed = vcx.update(|_, cx| ws.read(cx).palette.as_ref().map(|p| p.text(cx)));
+    assert_eq!(typed.as_deref(), Some("zoom"));
+    vcx.simulate_keystrokes("escape");
+    assert!(has_keys(&ws, vcx, 3));
+
+    // A question, answered by the key pressed for it.
+    let mut answer = vcx.update(|window, cx| {
+        let level = gpui::PromptLevel::Info;
+        window.prompt(level, "Now?", None, &["Yes", "Cancel"], cx)
+    });
+    vcx.run_until_parked();
+    run(vcx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(answer.try_recv(), Ok(Some(0)));
+    assert!(has_keys(&ws, vcx, 4));
+}
+
+/// Enter, the key for a question's first answer, does not lose what was written.
+#[gpui::test]
+fn enter_keeps_text_that_was_not_sent(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::prompts::init(cx);
+    });
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| (w.workspace).update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.simulate_input("look");
+    for (keys, left) in [("enter", 1), ("right enter", 0)] {
+        assert!(!vcx.simulate_close());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        assert_eq!(vcx.read(|cx| cx.windows().len()), left, "{keys}");
+    }
+}
+
+/// A choice of a list of commits is of the repository listed, whichever one is shown by then.
+#[gpui::test]
+fn a_commit_chosen_is_of_the_repository_listed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (one, two) = (repo(), repo());
+    let own = detente_core::git::Repo::discover(one.path()).unwrap();
+    run(cx, Target::Focused, open(one.path(), "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let list: [(Box<dyn gpui::Action>, &str); 3] = [
+        (Box::new(detente_gui::ShowHistory), "one"),
+        (Box::new(detente_gui::FileHistory), "one"),
+        (Box::new(detente_gui::CompareWith), "commit"),
+    ];
+    for (n, (ask, typed)) in list.into_iter().enumerate() {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_view(Some(1), None, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.dispatch_action(ask, cx));
+        vcx.run_until_parked();
+        run(vcx, Target::Focused, open(two.path(), "b.rs", None, None)).unwrap();
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        let root = vcx.update(|_, cx| {
+            let diff = ws.read(cx).active_view().and_then(View::diff);
+            diff.map(|diff| diff.read(cx).repo().root().to_path_buf())
+        });
+        assert_eq!(root.as_deref(), Some(own.root()), "{n}");
+    }
 }

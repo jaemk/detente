@@ -33,6 +33,8 @@ pub struct Changed {
     pub deletions: usize,
     /// Whether git finds the file binary, on either side.
     pub binary: bool,
+    /// Whether it is text that its `diff` attribute (`-diff`, `binary`) keeps out of diffs.
+    pub left_out: bool,
     /// Whether the file is generated, vendored, or a lock file (REVIEW-3): by the work tree's
     /// `linguist-generated` or `linguist-vendored` attribute, else by its name.
     pub generated: bool,
@@ -70,19 +72,11 @@ impl Repo {
         let rev = rev.map(|rev| self.revision("diff", rev)).transpose()?;
         // A path, not a pattern: `:gen` or `app/[id]` are names.
         let scope = scope.map(|s| format!(":(literal){}", s.to_string_lossy()));
-        let mut args = vec!["diff", "--raw", "-z", "-M", base];
-        args.extend(rev);
-        args.push("--");
-        args.extend(scope.as_deref());
-        let mut numstat = vec!["diff", "--numstat", "-z", "-M", base];
-        numstat.extend(rev);
-        numstat.push("--");
-        numstat.extend(scope.as_deref());
+        let revs: Vec<&str> = [base].into_iter().chain(rev).collect();
+        let scope = scope.as_deref();
         let mut changed = match rev {
-            Some(_) => self.diffed(&numstat, &args, &[])?,
-            None => {
-                self.with_untracked(scope.as_deref(), |env| self.diffed(&numstat, &args, env))?
-            }
+            Some(_) => self.diffed(&revs, scope, &[])?,
+            None => self.with_untracked(scope, |env| self.diffed(&revs, scope, env))?,
         };
         changed.sort_by(|a, b| a.path.cmp(&b.path));
         self.mark_generated(&mut changed)?;
@@ -154,40 +148,22 @@ impl Repo {
         })
     }
 
-    /// The files `git names` lists with the line counts of `git numstat`, run with `env`.
+    /// The files that differ between `revs` (or one and the work tree) within the pathspec
+    /// `scope`, diffed with `env`.
     fn diffed(
         &self,
-        numstat: &[&str],
-        names: &[&str],
+        revs: &[&str],
+        scope: Option<&str>,
         env: &[(&str, &Path)],
     ) -> Result<Vec<Changed>, Error> {
-        // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file. A renamed
-        // file's path is empty, and its old and new paths are the next two records.
-        let mut counts: HashMap<PathBuf, (usize, usize, bool)> = HashMap::new();
-        let out = self.git_with(numstat, env, b"")?;
-        let mut records = out.split(|b| *b == 0);
-        while let Some(record) = records.next() {
-            let text = String::from_utf8_lossy(record);
-            let mut parts = text.splitn(3, '\t');
-            if let (Some(added), Some(deleted), Some(path)) =
-                (parts.next(), parts.next(), parts.next())
-            {
-                let binary = added == "-" && deleted == "-";
-                let count = (
-                    added.parse().unwrap_or(0),
-                    deleted.parse().unwrap_or(0),
-                    binary,
-                );
-                let path = match path.is_empty() {
-                    true => records.nth(1).map(String::from_utf8_lossy),
-                    false => Some(path.into()),
-                };
-                if let Some(path) = path {
-                    counts.insert(PathBuf::from(path.as_ref()), count);
-                }
-            }
-        }
-        let out = self.git_with(names, env, b"")?;
+        let args = |kind| {
+            let revs = revs.iter().copied();
+            let args = ["diff", kind, "-z", "-M"].into_iter().chain(revs);
+            args.chain(["--"]).chain(scope).collect::<Vec<_>>()
+        };
+        let counts = line_counts(&self.git_with(&args("--numstat"), env, b"")?);
+        let names = args("--raw");
+        let out = self.git_with(&names, env, b"")?;
         let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
         let mut changed = Vec::new();
         let path = |bytes: &[u8]| PathBuf::from(String::from_utf8_lossy(bytes).into_owned());
@@ -222,26 +198,70 @@ impl Repo {
                 additions,
                 deletions,
                 binary,
+                left_out: false,
                 generated: false,
                 mode,
             });
         }
+        self.mark_left_out(&mut changed, revs, env)?;
         Ok(changed)
     }
 
-    /// Sets `generated` on each of `files` by its attributes, else its name.
-    fn mark_generated(&self, files: &mut [Changed]) -> Result<(), Error> {
-        let mut attributes: HashMap<String, bool> = HashMap::new();
-        for chunk in files.chunks(500) {
-            let mut args = vec![
-                "check-attr".to_string(),
-                "-z".into(),
-                "linguist-generated".into(),
-                "linguist-vendored".into(),
-                "--".into(),
-            ];
-            args.extend(chunk.iter().map(|f| f.path.to_string_lossy().into_owned()));
+    /// Of `files`, which differ between `revs`, tells those that are text left out of diffs from
+    /// the binary ones, and counts their lines.
+    fn mark_left_out(
+        &self,
+        files: &mut [Changed],
+        revs: &[&str],
+        env: &[(&str, &Path)],
+    ) -> Result<(), Error> {
+        let binary = files.iter().filter(|f| f.binary);
+        let left_out = self.attributes(&["diff"], binary.map(|f| f.path.as_path()))?;
+        let mut left_out: Vec<&mut Changed> = (files.iter_mut())
+            .filter(|f| left_out.contains_key(&*f.path.to_string_lossy()))
+            .collect();
+        if left_out.is_empty() {
+            return Ok(());
+        }
+        // With the attributes of a tree without files, git goes by what is in the files.
+        let source = format!("--attr-source={}", self.empty_tree());
+        for chunk in left_out.chunks_mut(CHUNK) {
+            let mut args: Vec<String> = [&source, "diff", "--numstat", "-z", "-M"]
+                .map(str::to_owned)
+                .into();
+            args.extend(revs.iter().map(|rev| (*rev).to_owned()));
+            args.push("--".into());
+            let paths = (chunk.iter()).flat_map(|f| [Some(&f.path), f.from.as_ref()]);
+            args.extend((paths.flatten()).map(|p| format!(":(literal){}", p.to_string_lossy())));
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            // git before 2.41 has no such option: they stay binary.
+            let Ok(out) = self.git_with(&args, env, b"") else {
+                return Ok(());
+            };
+            let counts = line_counts(&out);
+            for file in chunk {
+                if let Some((additions, deletions, false)) = counts.get(&file.path) {
+                    (file.additions, file.deletions) = (*additions, *deletions);
+                    (file.binary, file.left_out) = (false, true);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Of `paths`, those with one of the attributes `names` set or unset: whether any is set.
+    fn attributes<'a>(
+        &self,
+        names: &[&str],
+        paths: impl Iterator<Item = &'a Path>,
+    ) -> Result<HashMap<String, bool>, Error> {
+        let mut attributes: HashMap<String, bool> = HashMap::new();
+        let paths: Vec<_> = paths.map(Path::to_string_lossy).collect();
+        for chunk in paths.chunks(CHUNK) {
+            let mut args = vec!["check-attr", "-z"];
+            args.extend(names);
+            args.push("--");
+            args.extend(chunk.iter().map(|path| &**path));
             let out = self.git(&args)?;
             // `path NUL attribute NUL value NUL` for each path and attribute.
             let fields: Vec<String> = out
@@ -260,6 +280,13 @@ impl Repo {
                 }
             }
         }
+        Ok(attributes)
+    }
+
+    /// Sets `generated` on each of `files` by its attributes, else its name.
+    fn mark_generated(&self, files: &mut [Changed]) -> Result<(), Error> {
+        let names = ["linguist-generated", "linguist-vendored"];
+        let attributes = self.attributes(&names, files.iter().map(|f| f.path.as_path()))?;
         for file in files {
             let path = file.path.to_string_lossy();
             file.generated = attributes
@@ -269,6 +296,36 @@ impl Repo {
         }
         Ok(())
     }
+}
+
+/// The most paths given to one git command.
+const CHUNK: usize = 500;
+
+/// The lines added to and removed from each file by its path, and whether git finds it binary, as
+/// `git diff --numstat -z` printed them.
+fn line_counts(numstat: &[u8]) -> HashMap<PathBuf, (usize, usize, bool)> {
+    // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file. A renamed file's
+    // path is empty, and its old and new paths are the next two records.
+    let mut counts = HashMap::new();
+    let mut records = numstat.split(|b| *b == 0);
+    while let Some(record) = records.next() {
+        let text = String::from_utf8_lossy(record);
+        let mut parts = text.splitn(3, '\t');
+        if let (Some(added), Some(deleted), Some(path)) = (parts.next(), parts.next(), parts.next())
+        {
+            let binary = added == "-" && deleted == "-";
+            let count = |n: &str| n.parse().unwrap_or(0);
+            let path = match path.is_empty() {
+                true => records.nth(1).map(String::from_utf8_lossy),
+                false => Some(path.into()),
+            };
+            if let Some(path) = path {
+                let path = PathBuf::from(path.as_ref());
+                counts.insert(path, (count(added), count(deleted), binary));
+            }
+        }
+    }
+    counts
 }
 
 /// Lock files, and files under vendored or generated directories or with minified names.
@@ -1159,6 +1216,46 @@ mod tests {
             list(None),
             [renamed, ("other.rs".to_string(), None, Status::Added, 1, 0)]
         );
+    }
+
+    #[test]
+    fn text_left_out_of_diffs_is_not_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        let text = "one\ntwo\nthree\nfour\nfive\nsix\n";
+        std::fs::write(d.join(".gitattributes"), "*.lock -diff\n*.dat binary\n").unwrap();
+        for file in ["a.lock", "moves.lock"] {
+            std::fs::write(d.join(file), text).unwrap();
+        }
+        std::fs::write(d.join("real.dat"), b"\0one").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+
+        std::fs::write(d.join("a.lock"), text.replace("two", "2")).unwrap();
+        std::fs::rename(d.join("moves.lock"), d.join("moved.lock")).unwrap();
+        std::fs::write(d.join("moved.lock"), format!("{text}seven\n")).unwrap();
+        std::fs::write(d.join("real.dat"), b"\0two").unwrap();
+        std::fs::write(d.join("text.dat"), "new\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let listed = |base, rev| {
+            let changed = repo.changed(base, rev, None).unwrap().into_iter();
+            let of = |c: Changed| {
+                let path = c.path.display().to_string();
+                (path, c.additions, c.deletions, c.binary, c.left_out)
+            };
+            changed.map(of).collect::<Vec<_>>()
+        };
+        let changed = [
+            ("a.lock".to_owned(), 1, 1, false, true),
+            ("moved.lock".to_owned(), 1, 0, false, true),
+            ("real.dat".to_owned(), 0, 0, true, false),
+            ("text.dat".to_owned(), 1, 0, false, true),
+        ];
+        assert_eq!(listed("HEAD", None), changed);
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "two"]);
+        assert_eq!(listed("HEAD~1", Some("HEAD")), changed);
     }
 
     #[test]

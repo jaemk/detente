@@ -1476,6 +1476,10 @@ fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
                         "comments": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
                     }}}}));
                 }
+                if query.contains("... on IssueComment { body }") {
+                    let comment = comments.iter().find(|c| vars["id"] == c.0).unwrap();
+                    return Ok(json!({"data": {"node": {"body": comment.1}}}));
+                }
                 if !query.contains("mutation") {
                     return Ok(
                         json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
@@ -1716,7 +1720,7 @@ fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     });
     assert_eq!(
         error.as_deref(),
-        Some("the comment being edited was deleted")
+        Some("the comment being edited was deleted: what you wrote is in the box to comment in")
     );
 }
 
@@ -1791,6 +1795,9 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                              "createdAt": "2026-12-02T00:00:00Z", "author": {"login": "bob"},
                              "body": "Same here", "url": "c1"}]},
                     }}}}));
+                }
+                if query.contains("... on Issue { title body }") {
+                    return Ok(json!({"data": {"node": {"title": "Crash", "body": TASK}}}));
                 }
                 if query.contains("node(id: $id) { ... on PullRequest { body }") {
                     return Ok(json!({"data": {"node": {"body": TASK}}}));
@@ -2097,6 +2104,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     // Those it has are not offered, and the box over the others narrows them.
     click(vcx, "add-label");
     assert!(vcx.debug_bounds("pick-L1").is_none());
+    assert!(vcx.debug_bounds("picked-L1").is_some(), "it stays, marked");
     vcx.simulate_input("x");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pick-L2").is_none());
@@ -2156,7 +2164,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     vcx.update(|window, cx| {
         title.update(cx, |state, cx| state.set_value("Boom", window, cx));
         description.update(cx, |state, cx| state.set_value("Why", window, cx));
-        ws.update(cx, |ws, cx| ws.save_issue_texts(cx));
+        ws.update(cx, |ws, cx| ws.save_issue_texts(window, cx));
     });
     vcx.run_until_parked();
     let error = |vcx: &mut VisualTestContext| {
@@ -2804,6 +2812,13 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     // Those of a repository are together.
     let listed = |of: &[&str]| of.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     assert_eq!(ids(vcx), (listed(&["1", "2", "3", "9"]), 4, None));
+    // It has the keys, at the first one.
+    let cursor = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().cursor)
+    };
+    assert_eq!(cursor(vcx), Some(0));
+    vcx.simulate_keystrokes("down down");
+    assert_eq!(cursor(vcx), Some(2));
     assert!(vcx.debug_bounds("finish-group-0").is_some());
     assert!(vcx.debug_bounds("finish-group-3").is_none(), "one alone");
 
@@ -2814,6 +2829,7 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     assert_eq!(vcx.opened_url().as_deref(), Some(page));
     assert!(vcx.debug_bounds("unread-0").is_none(), "read");
     assert!(vcx.debug_bounds("unread-1").is_some());
+    assert_eq!(cursor(vcx), Some(0), "the keys are at it");
     let thread = |id: &str| format!("/notifications/threads/{id}");
     let sent = |told: &Mutex<Vec<_>>| std::mem::take(&mut *told.lock().unwrap());
     assert_eq!(sent(&told), [(RestMethod::Patch, thread("1"))]);
@@ -2834,6 +2850,12 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     assert_eq!(sent(&told), [(RestMethod::Delete, thread("1"))]);
     *refuses.lock().unwrap() = false;
 
+    // One of a repository that is in no folder here is offered to be cloned.
+    click(vcx, "notice-2");
+    let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    let notice = notice.unwrap_or_default();
+    assert!(notice.contains("o/other is in no folder"), "{notice}");
+
     // Listing again reads them again, but for one taken out that GitHub still lists.
     let refresh = |vcx: &mut VisualTestContext| {
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
@@ -2843,20 +2865,17 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     refresh(vcx);
     assert_eq!(ids(vcx), (listed(&["1", "3", "9"]), 3, None));
 
-    // With the keys: the one they are at, which stay where it was.
-    let cursor = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().cursor)
-    };
-    vcx.update(|window, cx| {
-        let focus = ws.read(cx).pull_list.as_ref().unwrap().focus.clone();
-        window.focus(&focus, cx);
-    });
+    // With the keys: the one they are at. They stay at it when it is back, and where it was.
+    *refuses.lock().unwrap() = true;
+    vcx.simulate_keystrokes("down down down up e");
     vcx.run_until_parked();
-    vcx.simulate_keystrokes("e");
-    assert_eq!(ids(vcx).1, 3, "none is chosen yet");
-    vcx.simulate_keystrokes("down down down e");
+    let error = Some("no connection".to_owned());
+    assert_eq!(ids(vcx), (listed(&["1", "3", "9"]), 3, error));
+    assert_eq!(cursor(vcx), Some(1));
+    *refuses.lock().unwrap() = false;
+    vcx.simulate_keystrokes("down e");
     vcx.run_until_parked();
-    assert_eq!(ids(vcx).0, listed(&["1", "3"]));
+    assert_eq!(ids(vcx), (listed(&["1", "3"]), 2, None));
     assert_eq!(cursor(vcx), Some(1));
 
     // All of a repository, one after the other.

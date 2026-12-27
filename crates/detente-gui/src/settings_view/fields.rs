@@ -208,8 +208,8 @@ impl Adding {
 }
 
 impl SettingsView {
-    /// Gives each box the file's text when that changed, unless it is being typed in, and makes
-    /// and drops those of entries added and taken out.
+    /// Gives each box the file's text when that changed, unless something was typed in it, and
+    /// makes and drops those of entries added and taken out.
     pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = crate::settings::settings(cx);
         let mut was = std::mem::take(&mut self.fields);
@@ -218,8 +218,11 @@ impl SettingsView {
             if let Some(at) = was.iter().position(|field| field.what == what) {
                 let mut field = was.swap_remove(at);
                 if field.known != text {
-                    let typing = gpui::Focusable::focus_handle(field.input.read(cx), cx);
-                    if !typing.is_focused(window) {
+                    let input = field.input.read(cx);
+                    let focus = gpui::Focusable::focus_handle(input, cx);
+                    // Left as it was, going to another box would write it over the file's.
+                    let typed = input.value().trim() != field.known.trim();
+                    if !(typed && focus.is_focused(window)) {
                         field.error = None;
                         let text = text.clone();
                         (field.input).update(cx, |input, cx| input.set_value(text, window, cx));

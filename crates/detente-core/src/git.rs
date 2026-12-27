@@ -1,5 +1,6 @@
 //! Repository access through the `git` executable (ARCH-2).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -66,13 +67,15 @@ impl Error {
         .any(|why| self.message.contains(why))
     }
 
-    /// The error `git show REV:FILE` gave, naming `file` and `rev` plainly when one is missing.
+    /// The error `git cat-file blob REV:FILE` gave, naming `file` and `rev` plainly when one is missing.
     pub(crate) fn unread_at(self, rev: &str, file: impl fmt::Display) -> Error {
         let is = |what: &str| self.message.contains(what);
         if is("invalid object name") {
             Error::unread(file, format!("no revision {rev}"))
         } else if is("does not exist in") || is("exists on disk, but not in") {
             Error::unread(file, format!("no such file in {rev}"))
+        } else if is(": bad file") {
+            Error::unread(file, format!("not a file in {rev}"))
         } else {
             self
         }
@@ -94,6 +97,15 @@ impl std::error::Error for Error {}
 /// The ref holding the last review snapshot (WORKSP-9).
 /// Under `refs/worktree/`, each linked work tree of a repository has its own.
 pub const REVIEWED_REF: &str = "refs/worktree/detente/reviewed";
+
+/// The message of the error for a file whose name git gave is not UTF-8.
+pub const LOST_NAME: &str = "its name is not UTF-8, for git in a shell only";
+
+/// Whether the name git gave for `path` was not UTF-8: it is not where that says, and another file
+/// can be.
+pub(crate) fn has_lost_name(path: &Path) -> bool {
+    path.to_string_lossy().contains(char::REPLACEMENT_CHARACTER)
+}
 
 /// The message of the error for a file read as text that is not UTF-8.
 pub const NOT_TEXT: &str = "not UTF-8 text";
@@ -268,6 +280,27 @@ pub(crate) fn short(oid: &str) -> &str {
     oid.get(..7).unwrap_or(oid)
 }
 
+/// What a work tree has, each from its root and sorted.
+#[derive(Debug, Default)]
+pub struct WorkTreeFiles {
+    /// The files, and the submodules.
+    pub files: Vec<PathBuf>,
+    /// The directories that are repositories of their own: submodules, and others not added.
+    pub repositories: Vec<PathBuf>,
+}
+
+/// The path git printed as `bytes`.
+fn path_of(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// The paths git printed as `out`, each ended by a NUL.
+fn paths_in(out: &[u8]) -> impl Iterator<Item = PathBuf> + '_ {
+    (out.split(|b| *b == 0))
+        .filter(|path| !path.is_empty())
+        .map(path_of)
+}
+
 /// A commit, as [`Repo::commit`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
@@ -280,6 +313,8 @@ pub struct Commit {
     pub time: i64,
     /// The whole message, without trailing blank lines.
     pub message: String,
+    /// Whether the history of a shallow clone starts at it, so that all its files are as added.
+    pub cut: bool,
 }
 
 impl Commit {
@@ -297,6 +332,7 @@ impl Commit {
             author: author.to_owned(),
             time: time.parse().ok()?,
             message: parts.next()?.trim_end().to_owned(),
+            cut: false,
         })
     }
 
@@ -339,15 +375,26 @@ pub fn is_parent_of(base: &str, rev: &str) -> bool {
 impl Repo {
     /// The work tree containing `dir`.
     pub fn discover(dir: &Path) -> Result<Repo, Error> {
-        let out = run(dir, &["rev-parse", "--show-toplevel"]).map_err(|error| {
-            match error.message.contains("not a git repository") {
-                true => Error {
-                    command: String::new(),
-                    message: "not in a git repository".into(),
-                },
-                false => error,
-            }
-        })?;
+        let args = ["rev-parse", "--show-toplevel"];
+        let mut git = git_command();
+        let out = output(git.args(args).current_dir(dir), None);
+        let out = out.map_err(|e| not_run(dir, "rev-parse", &e))?;
+        if String::from_utf8_lossy(&out.stderr).contains(NO_REPOSITORY) {
+            return Err(Error {
+                command: String::new(),
+                message: "not in a git repository".into(),
+            });
+        }
+        if String::from_utf8_lossy(&out.stderr).contains("must be run in a work tree") {
+            return Err(Error {
+                command: String::new(),
+                message:
+                    "a bare repository, or a `.git` folder, has no files to show: open a work \
+                          tree of it (`git worktree add`)"
+                        .into(),
+            });
+        }
+        let out = finish(dir, args.join(" "), out)?;
         let root = String::from_utf8_lossy(&out).trim_end().to_owned();
         Ok(Repo {
             root: PathBuf::from(root),
@@ -469,7 +516,9 @@ impl Repo {
                 rev,
             ])
             .ok()?;
-        Commit::read(&String::from_utf8_lossy(&out))
+        let mut commit = Commit::read(&String::from_utf8_lossy(&out))?;
+        commit.cut = self.shallow().contains(&commit.id);
+        Some(commit)
     }
 
     /// The local and remote-tracking branches, most recently committed to first; a remote's
@@ -545,9 +594,8 @@ impl Repo {
             into,
             from,
         ];
-        let out = git_command()
+        let out = git_at(&self.root)
             .args(args)
-            .current_dir(&self.root)
             .stdin(Stdio::null())
             .output()
             .map_err(|e| not_run(&self.root, "merge-tree", &e))?;
@@ -654,42 +702,56 @@ impl Repo {
     /// The files of the work tree (tracked, and untracked but not ignored), or of the commit
     /// `rev`, sorted, relative to the root.
     pub fn files(&self, rev: Option<&str>) -> Result<Vec<PathBuf>, Error> {
-        // A repository inside the work tree, not added, is listed as its directory (`sub/`).
-        let paths = |out: Vec<u8>| -> std::collections::BTreeSet<PathBuf> {
-            out.split(|b| *b == 0)
-                .filter(|p| !p.is_empty() && !p.ends_with(b"/"))
-                .map(|p| PathBuf::from(String::from_utf8_lossy(p).into_owned()))
-                .collect()
+        let Some(rev) = rev else {
+            return Ok(self.files_and_repositories()?.files);
         };
-        match rev {
-            None => {
-                let args = [
-                    "ls-files",
-                    "-z",
-                    "-t",
-                    "--cached",
-                    "--others",
-                    "--exclude-standard",
-                ];
-                // Each entry tagged (`H path`); `S` ones are outside a sparse checkout, not in
-                // the work tree.
-                let listed: Vec<u8> = (self.git(&args)?.split(|b| *b == 0))
-                    .filter(|e| !e.starts_with(b"S "))
-                    .flat_map(|e| e.get(2..).unwrap_or_default().iter().copied().chain([0]))
-                    .collect();
-                let mut files = paths(listed);
-                // Tracked files removed from the work tree are not there to open.
-                for gone in paths(self.git(&["ls-files", "-z", "--deleted"])?) {
-                    files.remove(&gone);
-                }
-                Ok(files.into_iter().collect())
+        let rev = self.revision("ls-tree", rev)?;
+        let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev];
+        let files: BTreeSet<PathBuf> = paths_in(&self.git(&args)?).collect();
+        Ok(files.into_iter().collect())
+    }
+
+    /// The files of the work tree, as [`Self::files`], and the repositories in it.
+    pub fn files_and_repositories(&self) -> Result<WorkTreeFiles, Error> {
+        let args = [
+            "ls-files",
+            "-z",
+            "-t",
+            "--stage",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ];
+        let out = self.git(&args)?;
+        let (mut files, mut repositories) = (BTreeSet::new(), BTreeSet::new());
+        // Each entry tagged: `? path` when it is not tracked, else `H mode blob stage<TAB>path`.
+        // `S` ones are outside a sparse checkout, not in the work tree.
+        for entry in out.split(|b| *b == 0) {
+            let (tag, entry) = entry.split_at_checked(2).unwrap_or_default();
+            let path = match tag {
+                b"" | b"S " => continue,
+                b"? " => entry,
+                _ => entry.splitn(2, |b| *b == b'\t').nth(1).unwrap_or_default(),
+            };
+            // One not added is listed as its directory (`sub/`), and is no file of this one.
+            let nested = tag == b"? " && path.ends_with(b"/");
+            let path = path_of(path.strip_suffix(b"/").unwrap_or(path));
+            if nested || entry.starts_with(b"160000 ") && tag != b"? " {
+                repositories.insert(path.clone());
             }
-            Some(rev) => {
-                let rev = self.revision("ls-tree", rev)?;
-                let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev];
-                Ok(paths(self.git(&args)?).into_iter().collect())
+            if !nested {
+                files.insert(path);
             }
         }
+        // Tracked files removed from the work tree are not there to open.
+        for gone in paths_in(&self.git(&["ls-files", "-z", "--deleted"])?) {
+            files.remove(&gone);
+            repositories.remove(&gone);
+        }
+        Ok(WorkTreeFiles {
+            files: files.into_iter().collect(),
+            repositories: repositories.into_iter().collect(),
+        })
     }
 
     /// The work tree's changed files, from the root, each with a mark: `M` modified, `A` added,
@@ -1057,14 +1119,15 @@ impl Repo {
     pub fn add(&self, path: &Path) -> Result<(), Error> {
         // The path as it is, not a pattern: `[id].tsx` is not `i.tsx` or `d.tsx`.
         let path = path.to_string_lossy();
-        self.git(&["--literal-pathspecs", "add", "--", &path])
-            .map(drop)
+        let add = ["-c", NOT_SPARSE, "--literal-pathspecs", "add", "--", &path];
+        self.git(&add).map(drop)
     }
 }
 
 impl Repo {
     /// Runs `run` with the environment that makes git use a copy of the index, removed after,
-    /// so that what `run` stages leaves the index as it was.
+    /// so that what `run` stages leaves the index as it was. It can stage files outside a sparse
+    /// checkout too ([`NOT_SPARSE`]).
     pub(crate) fn with_index_copy<T>(
         &self,
         run: impl FnOnce(&[(&str, &Path)]) -> Result<T, Error>,
@@ -1085,7 +1148,20 @@ impl Repo {
                 }),
             false => Ok(()),
         };
-        let out = copied.and_then(|()| run(&[("GIT_INDEX_FILE", scratch.as_path())]));
+        // A setting after those the environment has.
+        let set = std::env::var("GIT_CONFIG_COUNT").ok();
+        let set: usize = set.and_then(|set| set.parse().ok()).unwrap_or(0);
+        let (key, value) = NOT_SPARSE.split_once('=').unwrap_or_default();
+        let count = (set + 1).to_string();
+        let [key_name, value_name] =
+            ["KEY", "VALUE"].map(|part| format!("GIT_CONFIG_{part}_{set}"));
+        let env = [
+            ("GIT_INDEX_FILE", scratch.as_path()),
+            ("GIT_CONFIG_COUNT", Path::new(&count)),
+            (key_name.as_str(), Path::new(key)),
+            (value_name.as_str(), Path::new(value)),
+        ];
+        let out = copied.and_then(|()| run(&env));
         let _ = std::fs::remove_file(&scratch);
         out
     }
@@ -1158,10 +1234,10 @@ impl Repo {
         input: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let command = args.join(" ");
-        let mut git = git_command();
-        let git = (git.args(args).current_dir(&self.root)).envs(env.iter().copied());
+        let mut git = git_at(&self.root);
+        let git = git.args(args).envs(env.iter().copied());
         let out = output(git, Some(input)).map_err(|e| not_run(&self.root, &command, &e))?;
-        finish(command, out)
+        finish(&self.root, command, out)
     }
 
     /// The text of each of `paths` in revision `rev`, or in the work tree when `None`; `None`
@@ -1229,6 +1305,12 @@ const QUIET: [(&str, &str); 4] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
 ];
 
+/// The setting for `git add` to take files outside a sparse checkout, which are in the work tree
+/// when a merge conflicts in them or they were made there: it refuses all it is given for one, and
+/// has an option for it only since 2.34. With a sparse index, 2.53 crashes on any new file (`add
+/// -N`). What is not in the work tree stays known as that.
+const NOT_SPARSE: &str = "core.sparseCheckout=false";
+
 /// Variables naming a repository that a parent process (a git hook, say) may have set: git
 /// would use them over the directory it runs in.
 const REPOSITORY_ENV: [&str; 6] = [
@@ -1250,6 +1332,18 @@ fn git_command() -> Command {
     command
 }
 
+/// A `git` command in `dir`, a repository's folder, or one to make a repository in. git does not
+/// look for a repository above it: when the one there is gone (`git worktree remove`), what is
+/// asked of it is not done to one it was in.
+fn git_at(dir: &Path) -> Command {
+    let mut command = git_command();
+    command.current_dir(dir);
+    if let Some(above) = dir.parent().filter(|above| above.is_absolute()) {
+        command.env("GIT_CEILING_DIRECTORIES", above);
+    }
+    command
+}
+
 /// Runs `git args`, a `--quiet` `clone`, `fetch`, or `push`, in `dir`. Its error has what a hook
 /// printed too, on its output or not. As part of a [`Wait`] its progress is said there, and it is
 /// ended when that is cancelled. A `pull` writes its `steps` to that file, and is only ended
@@ -1259,9 +1353,12 @@ fn transfer(dir: &Path, args: &[&str], steps: Option<&Path>) -> Result<(), Error
     let Some(wait) = Wait::current() else {
         let out = quiet(dir, args, steps).map_err(|e| not_run(dir, &command, &e))?;
         let message = said_in_all(&out.stdout, &String::from_utf8_lossy(&out.stderr));
-        return finish(command, out)
-            .map(drop)
-            .map_err(|e| Error { message, ..e });
+        return finish(dir, command, out).map(drop).map_err(|e| {
+            match e.message.contains(NO_REPOSITORY) {
+                true => e,
+                false => Error { message, ..e },
+            }
+        });
     };
     let failed = |message: String| Error {
         command: command.clone(),
@@ -1399,13 +1496,13 @@ fn read_progress(stderr: impl Read, wait: &Wait) -> String {
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
     let out = quiet(dir, args, None).map_err(|e| not_run(dir, &command, &e))?;
-    finish(command, out)
+    finish(dir, command, out)
 }
 
 /// What `git args` in `dir` came to, which writes its `steps` there ([`STEPS`]).
 fn quiet(dir: &Path, args: &[&str], steps: Option<&Path>) -> std::io::Result<Output> {
-    let mut git = git_command();
-    let git = (git.args(args).current_dir(dir)).envs(steps.map(|steps| (STEPS, steps)));
+    let mut git = git_at(dir);
+    let git = git.args(args).envs(steps.map(|steps| (STEPS, steps)));
     output(git, None)
 }
 
@@ -1474,11 +1571,24 @@ impl Printed {
 
 /// A pipe a command prints to, read up to what is in it once the command `ended`: what that
 /// started, as a hook does in the background, can keep it open for as long as it runs.
-struct UntilEnded<R> {
+pub(crate) struct UntilEnded<R> {
     from: R,
     ended: Arc<AtomicBool>,
     /// How much is still read then: more than a pipe holds, should what is left go on printing.
     rest: usize,
+}
+
+impl<R: Read> UntilEnded<R> {
+    pub(crate) fn new(from: R, ended: Arc<AtomicBool>) -> Self {
+        let rest = 1 << 20;
+        UntilEnded { from, ended, rest }
+    }
+
+    /// Reads the rest away: what is left running would be killed for printing to a pipe that
+    /// nothing reads.
+    pub(crate) fn drain(mut self) {
+        let _ = std::io::copy(&mut self.from, &mut std::io::sink());
+    }
 }
 
 impl<R: Send + 'static> UntilEnded<R>
@@ -1493,16 +1603,11 @@ where
         read: impl FnOnce(&mut dyn Read) -> Vec<u8> + Send + 'static,
     ) -> Receiver<Vec<u8>> {
         let (send, kept) = std::sync::mpsc::channel();
-        let from = from.map(|from| UntilEnded {
-            from,
-            ended: ended.clone(),
-            rest: 1 << 20,
-        });
+        let from = from.map(|from| UntilEnded::new(from, ended.clone()));
         std::thread::spawn(move || {
             if let Some(mut from) = from {
                 let _ = send.send(read(&mut from));
-                // What is left would be killed for printing to a pipe nothing reads.
-                let _ = std::io::copy(&mut from.from, &mut std::io::sink());
+                from.drain();
             }
         });
         kept
@@ -1546,10 +1651,8 @@ impl<R: Read> Read for UntilEnded<R> {
 /// A `git` command in `dir` with a process group of its own, for [`end`] to end what it starts
 /// with it: the `fetch` of a pull, `ssh`, a hook.
 fn git_in_group(dir: &Path) -> Command {
-    let mut command = git_command();
-    (command.current_dir(dir))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut command = git_at(dir);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     // ssh would ask for a passphrase on the terminal the app was started in, if any, which stops
@@ -1633,7 +1736,7 @@ fn run_long(dir: &Path, args: &[&str], input: &[u8], wait: &Wait) -> Result<Vec<
         stdout,
         stderr,
     };
-    finish(command, out)
+    finish(dir, command, out)
 }
 
 /// The error for `git command`, which could not be started in `dir`: the folder may be gone, or
@@ -1655,21 +1758,99 @@ fn not_run(dir: &Path, command: &str, error: &std::io::Error) -> Error {
     }
 }
 
-/// The output of `git command`, or its error when it failed.
-fn finish(command: String, out: Output) -> Result<Vec<u8>, Error> {
+/// What git says where there is no repository.
+const NO_REPOSITORY: &str = "not a git repository";
+
+/// The output of `git command` in `dir`, or its error when it failed.
+fn finish(dir: &Path, command: String, out: Output) -> Result<Vec<u8>, Error> {
     if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(Error {
-            command,
-            message: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        })
+        return Ok(out.stdout);
     }
+    let message = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    // Only for one that is gone since: it was one when it was opened.
+    if message.contains(NO_REPOSITORY) && !dir.join(".git").exists() {
+        return Err(Error {
+            command: String::new(),
+            message: format!("{} is {NO_REPOSITORY} any more", dir.display()),
+        });
+    }
+    if let Some(lock) = locked_by(&message) {
+        return Err(Error {
+            command: String::new(),
+            message: format!(
+                "another git command is at work here. When none is, one that was ended left {lock} \
+                 behind: delete it"
+            ),
+        });
+    }
+    Err(Error { command, message })
+}
+
+/// The file git says is there already, which keeps two commands from writing at once.
+fn locked_by(message: &str) -> Option<&str> {
+    let (_, after) = message.split_once("Unable to create '")?;
+    let (lock, _) = after.split_once("': File exists")?;
+    lock.ends_with(".lock").then_some(lock)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lock_left_behind_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().canonicalize().unwrap();
+        run(&d, &["init", "-q"]).unwrap();
+        std::fs::write(d.join("a"), "1\n").unwrap();
+        let lock = d.join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        let said = run(&d, &["add", "a"]).unwrap_err().to_string();
+        let left = format!(
+            "one that was ended left {} behind: delete it",
+            lock.display()
+        );
+        assert!(said.ends_with(&left), "{said}");
+        std::fs::remove_file(&lock).unwrap();
+        run(&d, &["add", "a"]).unwrap();
+    }
+
+    #[test]
+    fn a_repository_that_is_gone_is_not_the_one_around_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().canonicalize().unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let me = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+            run(dir, &[&me[..], args].concat()).unwrap()
+        };
+        git(&d, &["init", "-q", "-b", "main"]);
+        std::fs::write(d.join(".gitignore"), "in\n").unwrap();
+        std::fs::write(d.join("a"), "1\n").unwrap();
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-qm", "one"]);
+        git(&d, &["worktree", "add", "-q", "-b", "fix", "in/fix"]);
+        let (outer, fix) = (Repo::at(&d), Repo::discover(&d.join("in/fix")).unwrap());
+        assert_eq!(fix.checked_out().unwrap(), "fix");
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        // An editor that saves makes the folder again.
+        git(&d, &["worktree", "remove", "--force", "in/fix"]);
+        std::fs::create_dir_all(fix.root()).unwrap();
+        std::fs::write(fix.root().join("a"), "3\n").unwrap();
+        let gone = format!("{} is not a git repository any more", fix.root().display());
+        assert_eq!(fix.changed_files().unwrap_err().to_string(), gone);
+        let file = crate::staging::ChangedPath {
+            path: "a".into(),
+            old: None,
+        };
+        assert_eq!(fix.stage(&[file]).unwrap_err().to_string(), gone);
+        assert!(fix.stash("mine").unwrap_err().ends_with(&gone));
+        assert!(fix.fetch().is_err());
+        assert_eq!(outer.changed_files().unwrap(), [("a".into(), false)]);
+        // It is found from there still by one that asks which repository this is in.
+        assert_eq!(Repo::discover(fix.root()).unwrap().root(), d);
+        // A folder of one is not cut off from it.
+        assert_eq!(git(&d.join("in"), &["init", "-q", "sub"]), b"");
+    }
 
     #[test]
     fn what_is_missing_is_said_once_and_plainly() {
@@ -1681,6 +1862,11 @@ mod tests {
         let gone = d.join("gone");
         let none = Repo::discover(&gone).map(drop).map_err(said);
         assert_eq!(none, Err(format!("{}: no such folder", gone.display())));
+
+        run(d, &["init", "-q", "--bare", "bare"]).unwrap();
+        let none = Repo::discover(&d.join("bare")).unwrap_err().to_string();
+        assert!(none.starts_with("a bare repository, or a `.git` folder, has no files"));
+        std::fs::remove_dir_all(d.join("bare")).unwrap();
 
         run(d, &["init", "-q", "-b", "main"]).unwrap();
         std::fs::create_dir(d.join("src")).unwrap();
@@ -2547,6 +2733,25 @@ mod tests {
         );
         assert!(repo.files(Some("--all")).is_err());
 
+        // Repositories in it: one not added is listed beside the files, a submodule as one too.
+        git(&["init", "-q", "src/own"]);
+        std::fs::write(d.join("src/own/x.rs"), "x\n").unwrap();
+        std::fs::write(d.join("a\tb"), "x\n").unwrap();
+        let named = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        git(&["init", "-q", "added"]);
+        let first = ["commit", "-q", "--allow-empty", "-m", "one"];
+        git(&[&["-C", "added"][..], &named, &first].concat());
+        git(&["-c", "advice.addEmbeddedRepo=false", "add", "added", "a\tb"]);
+        let found = repo.files_and_repositories().unwrap();
+        let files = [".gitignore", "a\tb", "added", "new.rs", "src/lib.rs"];
+        assert_eq!(names(found.files), files);
+        assert_eq!(names(found.repositories), ["added", "src/own"]);
+        git(&["rm", "-qf", "--cached", "added", "a\tb"]);
+        for path in ["added", "src/own"] {
+            std::fs::remove_dir_all(d.join(path)).unwrap();
+        }
+        std::fs::remove_file(d.join("a\tb")).unwrap();
+
         // Outside a sparse checkout's directories: not in the work tree.
         std::fs::create_dir(d.join("docs")).unwrap();
         std::fs::write(d.join("docs/x.md"), "x\n").unwrap();
@@ -2559,6 +2764,60 @@ mod tests {
             [".gitignore", "new.rs", "src/lib.rs"],
             "docs/x.md is outside it"
         );
+        // One made there is listed, diffed, and in what is marked reviewed, as git's status has it,
+        // whichever way git keeps the index.
+        for sparse_index in ["--no-sparse-index", "--sparse-index"] {
+            git(&["sparse-checkout", "set", "--cone", sparse_index, "src"]);
+            std::fs::create_dir_all(d.join("docs")).unwrap();
+            std::fs::write(d.join("docs/new.md"), "n\n").unwrap();
+            let changed = repo.changed("HEAD", None, None).unwrap();
+            let paths: Vec<String> =
+                (changed.iter().map(|f| f.path.display().to_string())).collect();
+            assert_eq!(
+                paths,
+                ["docs/new.md", "gone.rs", "new.rs"],
+                "{sparse_index}"
+            );
+            let marked = repo.mark_reviewed().unwrap();
+            let held = Command::new("git")
+                .args(["ls-tree", "-r", "--name-only", &marked])
+                .current_dir(d)
+                .output()
+                .unwrap();
+            let held = String::from_utf8(held.stdout).unwrap();
+            let all = [
+                ".gitignore",
+                "docs/new.md",
+                "docs/x.md",
+                "new.rs",
+                "src/lib.rs",
+            ];
+            assert_eq!(held.lines().collect::<Vec<_>>(), all, "{sparse_index}");
+        }
+        // As is one that conflicts there resolved.
+        std::fs::remove_file(d.join("docs/new.md")).unwrap();
+        git(&["add", "new.rs"]);
+        git(&["commit", "-q", "-m", "new"]);
+        git(&["sparse-checkout", "disable"]);
+        let main = repo.checked_out().unwrap();
+        for (branch, text) in [("other", "other\n"), (main.as_str(), "main\n")] {
+            if branch == "other" {
+                git(&["switch", "-q", "-c", branch]);
+            } else {
+                git(&["switch", "-q", branch]);
+            }
+            std::fs::write(d.join("docs/x.md"), text).unwrap();
+            git(&["commit", "-q", "-am", branch]);
+        }
+        git(&["sparse-checkout", "set", "src"]);
+        assert_eq!(
+            repo.start_operation(crate::operation::Operation::Merge, "other"),
+            Ok(crate::operation::Started::Conflicts)
+        );
+        std::fs::write(d.join("docs/x.md"), "both\n").unwrap();
+        repo.add(Path::new("docs/x.md")).unwrap();
+        let left = repo.git(&["ls-files", "--unmerged"]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&left), "");
     }
 
     #[test]

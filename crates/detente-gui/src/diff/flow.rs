@@ -133,7 +133,10 @@ impl DiffView {
         let id = pull.id.clone();
         let then = match self.queues(cx) {
             true => "Adding it to the merge queue".to_owned(),
-            false => merging(method, self.commit_count(), &pull.base_ref),
+            false => {
+                let (what, base) = self.merged_what();
+                merging(method, (&what, &base))
+            }
         };
         // GitHub may take a while to count the approval, so this is said until it is merged.
         let doing = match self.begin(format!("Approved. {then}..."), cx) {
@@ -145,23 +148,28 @@ impl DiffView {
         };
         let github = cx.default_global::<GitHub>().clone();
         let host = self.host();
+        let mut waits = crate::busy::changing(doing.clone(), cx);
+        // It is merged also when its tab is closed meanwhile.
+        let kept = cx.entity();
         cx.spawn_in(window, async move |this, cx| {
+            let _kept = kept;
             for tried in 1..=MERGE_TRIES {
                 let writer = Writer {
                     github: github.clone(),
                     host: host.clone(),
                 };
                 let id = id.clone();
-                let doing = doing.clone();
                 let Ok(asked) = this.update(cx, |_, cx| {
-                    crate::busy::spawn(doing, cx, async move { writer.client()?.pull_status(&id) })
+                    cx.background_spawn(async move { writer.client()?.pull_status(&id) })
                 }) else {
                     return;
                 };
                 let status = asked.await;
                 let last = tried == MERGE_TRIES;
                 let decided = this.update_in(cx, |this, window, cx| {
-                    this.merge_when(status, &head, method, last, window, cx)
+                    let decided = this.merge_when(status, &head, method, last, window, cx);
+                    waits.came_to(this.pr.acting.is_some());
+                    decided
                 });
                 // Decided, or the view is gone.
                 if decided.unwrap_or(true) {
@@ -219,15 +227,18 @@ impl DiffView {
         // GitHub words the commit: boxes left filled in the actions panel are not this merge's.
         self.pr.merge_filled = None;
         self.pr.delete_branch = false;
-        let result = self.pull_action(action, window, cx);
-        self.report(result, cx);
+        if let Err(why) = self.pull_action(action, window, cx) {
+            return self.left_approved(&why, cx);
+        }
         true
     }
 
     /// Says `why` the pull request was approved and not merged.
     fn left_approved(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
         self.pr.acting = None;
-        self.pr.sync_error = Some(format!("approved, but not merged: {why}"));
+        let said = format!("approved, but not merged: {why}");
+        self.pr.sync_error = Some(said.clone());
+        cx.emit(super::ChangeSaid(said));
         cx.notify();
         true
     }

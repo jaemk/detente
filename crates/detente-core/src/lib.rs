@@ -66,6 +66,7 @@ pub mod settings;
 #[cfg(unix)]
 pub mod shell_env;
 pub mod since;
+pub mod stack;
 pub mod staging;
 pub mod stand_in;
 pub mod stash_out;

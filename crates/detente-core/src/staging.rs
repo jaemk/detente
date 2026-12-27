@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::diff::{Diff, Row};
-use crate::git::{Error, Repo};
+use crate::git::{Error, LOST_NAME, Repo, has_lost_name};
 use crate::wait::CANCELLED;
 
 /// How much of a changed file is staged.
@@ -267,10 +267,16 @@ impl Repo {
 
     /// Stages the changed files at `paths` or in the directories there, or with `stage` false
     /// takes them out of the index. A path with nothing changed is refused, before any is
-    /// staged. A submodule at an older commit than the one recorded is only staged by its own path.
+    /// staged. A submodule at an older commit than the one recorded is only staged by its own
+    /// path. One with only changes of its own, and a repository not added, cannot be staged.
     pub fn stage_paths(&self, paths: &[PathBuf], stage: bool) -> Result<(), String> {
         let (changed, submodules) = self.staged_and_submodules().map_err(|e| e.to_string())?;
-        let left_out = |path: &PathBuf| stage && submodules.get(path) == Some(&true);
+        // A repository not added is listed as its directory (`sub/`).
+        let not_added = |path: &Path| path.as_os_str().as_encoded_bytes().ends_with(b"/");
+        let left_out = |path: &PathBuf| {
+            let moved = submodules.get(path);
+            stage && (matches!(moved, Some(Moved::Behind | Moved::Within)) || not_added(path))
+        };
         let mut files = BTreeSet::new();
         for path in paths {
             let before = files.len();
@@ -283,6 +289,15 @@ impl Repo {
                 }
                 if file != path && left_out(file) {
                     continue;
+                }
+                if stage && submodules.get(file) == Some(&Moved::Within) {
+                    let file = file.display();
+                    return Err(format!(
+                        "{file} only has changes of its own: commit them in it first"
+                    ));
+                }
+                if stage && not_added(file) {
+                    return Err(format!("{} is a repository of its own", path.display()));
                 }
                 files.insert(file.clone());
             }
@@ -351,15 +366,21 @@ impl Repo {
         Ok(entries.map(|entry| (entry.path, entry.staged)).collect())
     }
 
-    /// [`Self::staged`], and the submodules at another commit than `HEAD` has for them, with
-    /// whether staging one takes its commit back: the index has a later one, as after a pull.
+    /// [`Self::staged`], and the submodules that changed.
     pub fn staged_and_submodules(&self) -> Result<StagedAndSubmodules, Error> {
         let entries = self.index_entries()?;
         let submodules = (entries.iter())
             .filter_map(|entry| {
-                let moved = entry.submodule.as_ref()?;
-                let back = moved.differs && self.goes_back(&entry.path, &moved.recorded);
-                Some((entry.path.clone(), back))
+                let sub = entry.submodule.as_ref()?;
+                let moved = match sub.gone {
+                    true => Moved::Gone,
+                    false if sub.differs && self.goes_back(&entry.path, &sub.recorded) => {
+                        Moved::Behind
+                    }
+                    false if sub.moved => Moved::Away,
+                    false => Moved::Within,
+                };
+                Some((entry.path.clone(), moved))
             })
             .collect();
         let staged = entries.into_iter().map(|e| (e.path, e.staged)).collect();
@@ -383,8 +404,8 @@ impl Repo {
     }
 
     /// Checks out in submodule `path` the commit `HEAD` has for it, fetched from where the
-    /// submodule is when it is not here. git refuses when changes in the submodule are in the
-    /// way.
+    /// submodule is when it is not here, and its files again when its folder is gone. git refuses
+    /// when changes in the submodule are in the way.
     pub fn update_submodule(&self, path: &Path) -> Result<String, String> {
         let shown = path.display().to_string();
         let failed = |e: Error| format!("could not update {shown}: {}", e.message.trim());
@@ -393,7 +414,11 @@ impl Repo {
             let at = self.git(&["-C", &root, "rev-parse", "HEAD"])?;
             Ok(String::from_utf8_lossy(at.get(..7).unwrap_or(&at)).into_owned())
         };
-        let was = at().map_err(failed)?;
+        let was = match self.root().join(path).join(".git").exists() {
+            true => Some(at().map_err(failed)?),
+            // The one that would be found is this one.
+            false => None,
+        };
         let file = ChangedPath {
             path: path.to_path_buf(),
             old: None,
@@ -403,15 +428,19 @@ impl Repo {
         let update = ["submodule", "update", "--quiet", "--init", "--", &shown];
         self.git_transfer(&update).map_err(failed)?;
         let now = at().map_err(failed)?;
-        Ok(format!("updated {shown} to {now}, it was at {was}"))
+        Ok(match was {
+            Some(was) => format!("updated {shown} to {now}, it was at {was}"),
+            None => format!("checked out {shown} at {now} again"),
+        })
     }
 
     /// Stages all that changed in `files`.
     pub fn stage(&self, files: &[ChangedPath]) -> Result<(), Error> {
-        if files.is_empty() {
-            return Ok(());
+        let (files, left) = named(files);
+        if !files.is_empty() {
+            self.index_as_work_tree(&files, &[])?;
         }
-        self.index_as_work_tree(files, &[])
+        left
     }
 
     /// Makes the index have `files` as the work tree does, with `env` set for git.
@@ -421,9 +450,9 @@ impl Repo {
         env: &[(&str, &Path)],
     ) -> Result<(), Error> {
         // A directory in the place of a file: the file is gone, and git refuses to be told of
-        // the directory once the index has a file in it.
-        let (gone, rest): (Vec<&Path>, Vec<&Path>) =
-            (files.iter().flat_map(ChangedPath::paths)).partition(|path| self.is_plain_dir(path));
+        // the directory once the index has a file in it. So it does of a file behind a link.
+        let (gone, rest): (Vec<&Path>, Vec<&Path>) = (files.iter().flat_map(ChangedPath::paths))
+            .partition(|path| self.is_plain_dir(path) || self.is_behind_link(path));
         if !gone.is_empty() {
             let remove = ["update-index", "--force-remove", "-z", "--stdin"];
             self.git_with(&remove, env, &ended_by_nul(gone))?;
@@ -445,11 +474,12 @@ impl Repo {
 
     /// Takes all that is staged of `files` out of the index, leaving the work tree.
     pub fn unstage(&self, files: &[ChangedPath]) -> Result<(), Error> {
-        if files.is_empty() {
-            return Ok(());
+        let (files, left) = named(files);
+        if !files.is_empty() {
+            let reset = ["reset", "--quiet", "--pathspec-from-file=-"];
+            self.on_index(&[&reset[..], &["--pathspec-file-nul"]].concat(), &files)?;
         }
-        let reset = ["reset", "--quiet", "--pathspec-from-file=-"];
-        self.on_index(&[&reset[..], &["--pathspec-file-nul"]].concat(), files)
+        left
     }
 
     /// Runs `git args`, which reads paths ended by NUL, on the paths of `files`.
@@ -469,6 +499,7 @@ impl Repo {
     }
 
     fn versions(&self, file: &ChangedPath) -> Result<Versions, String> {
+        named(std::slice::from_ref(file)).1.map_err(|e| e.message)?;
         let text = |bytes: Vec<u8>| {
             String::from_utf8(bytes).map_err(|_| "the file is not text: stage all of it")
         };
@@ -477,16 +508,24 @@ impl Repo {
         let index = text(blob(&format!(":0:{}", path.display())))?;
         let at = self.root().join(path);
         let work = match std::fs::symlink_metadata(&at) {
+            Ok(_) if self.is_behind_link(path) => Vec::new(),
             Ok(meta) if !meta.is_file() => return Err("not a regular file: stage all of it".into()),
             Ok(_) if index.contains("\r\n") => self.added(path).map_err(|e| e.to_string())?,
             Ok(_) => self.cleaned(path).map_err(|e| e.to_string())?,
             Err(_) => Vec::new(),
         };
-        Ok(Versions {
+        let versions = Versions {
             head: text(blob(&format!("HEAD:{}", old.display())))?,
             index,
             work: text(work)?,
-        })
+        };
+        // The lines shown are those of the file on disk.
+        match self.read_work_tree(path) {
+            Ok(shown) if shown.lines().count() != versions.work.lines().count() => Err(
+                "a filter in `.gitattributes` changes which lines it has: stage all of it".into(),
+            ),
+            _ => Ok(versions),
+        }
     }
 
     /// Work tree file `path` as `git add` makes it. [`Self::cleaned`] does not look at the index:
@@ -566,6 +605,8 @@ impl Repo {
     /// have is deleted. Returns where what was discarded is kept, for [`Self::undiscard`].
     /// Refuses when that would take a file with it that is not one of them.
     pub fn discard(&self, files: &[ChangedPath]) -> Result<PathBuf, String> {
+        // Another file can have the name it is known by here.
+        named(files).1.map_err(|e| e.message)?;
         let paths: Vec<&Path> = files.iter().flat_map(ChangedPath::paths).collect();
         if let Some(path) = paths
             .iter()
@@ -582,12 +623,7 @@ impl Repo {
         });
         let of: HashSet<&Path> = paths.iter().copied().collect();
         for path in &kept {
-            if let Some(other) = self.in_the_way(path, &of) {
-                let (path, other) = (path.display(), other.display());
-                return Err(format!(
-                    "{other} is in the place of {path}: discard or move it first"
-                ));
-            }
+            self.is_free(path, &of)?;
         }
         self.keeping(files, || {
             self.unstage(files).map_err(|e| e.to_string())?;
@@ -606,6 +642,16 @@ impl Repo {
                     .map_err(|e| e.to_string())?;
             }
             Ok(())
+        })
+    }
+
+    /// Refuses to put the file at `path` back where another is [`Self::in_the_way`].
+    fn is_free(&self, path: &Path, files: &HashSet<&Path>) -> Result<(), String> {
+        self.in_the_way(path, files).map_or(Ok(()), |other| {
+            let (path, other) = (path.display(), other.display());
+            Err(format!(
+                "{other} is in the place of {path}: discard or move it first"
+            ))
         })
     }
 
@@ -660,6 +706,8 @@ impl Repo {
         if kept.is_empty() {
             return self.discard(files);
         }
+        // With a link where its folder was, what is written would be of another file.
+        self.is_free(&file.path, &HashSet::new())?;
         let staged = staged_rows(&rows, head, work, index);
         self.keeping(files, || {
             let text = compose(&rows, head, work, &kept, Shared::Work);
@@ -691,6 +739,7 @@ impl Repo {
     ) -> Result<PathBuf, String> {
         static KEPT: AtomicU64 = AtomicU64::new(0);
         let before = self.tree_with(files)?;
+        let unlike = self.unlike_stored(files);
         let done = work();
         let after = self.tree_with(files)?;
         let after = self.without_replaced(&after, &before, files)?;
@@ -714,6 +763,7 @@ impl Repo {
         let dir = at.parent().unwrap_or(self.root());
         std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(&at, patch))
+            .and_then(|()| self.keep_whole(&at.with_extension(WHOLE), &unlike))
             .map_err(|e| format!("could not keep what was discarded: {e}"))?;
         forget_old(dir);
         match done {
@@ -723,6 +773,40 @@ impl Repo {
                 Err(_) => format!("{why}. What was discarded is in {}", at.display()),
             }),
         }
+    }
+
+    /// Those of `files` that git does not give back as they are on disk, each with its content: a
+    /// filter took something out of them (`filter` in `.gitattributes`).
+    fn unlike_stored(&self, files: &[ChangedPath]) -> Vec<(PathBuf, Vec<u8>)> {
+        let unlike = |path: &Path| {
+            let at = self.root().join(path);
+            if !std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.is_file())
+                || !self.filtered(path).unwrap_or_default()
+            {
+                return None;
+            }
+            let on_disk = std::fs::read(at).ok()?;
+            let back = self
+                .cleaned(path)
+                .and_then(|text| self.smudged(path, &text));
+            (back.ok().as_ref() != Some(&on_disk)).then(|| (path.to_owned(), on_disk))
+        };
+        files.iter().filter_map(|file| unlike(&file.path)).collect()
+    }
+
+    /// Keeps `files`, as they were before a discard, in directory `whole`, with what they are now:
+    /// a patch of what git stores does not have all of them.
+    fn keep_whole(&self, whole: &Path, files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
+        for (nth, (path, was)) in files.iter().enumerate() {
+            let dir = whole.join(nth.to_string());
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join("path"), path.as_os_str().as_encoded_bytes())?;
+            std::fs::write(dir.join("was"), was)?;
+            if let Ok(now) = std::fs::read(self.root().join(path)) {
+                std::fs::write(dir.join("now"), now)?;
+            }
+        }
+        Ok(())
     }
 
     /// Where git keeps file `name` of the repository's own.
@@ -815,10 +899,30 @@ impl Repo {
     /// Puts what a discard kept at `patch` back in the work tree; fails, changing nothing, when
     /// the files were edited there since.
     pub fn undiscard(&self, patch: &Path) -> Result<(), String> {
-        let name = patch.to_string_lossy();
-        self.git(&["apply", "--whitespace=nowarn", "--", &name])
-            .map_err(|e| format!("could not put it back: {}", e.message))?;
+        let failed = |why: String| format!("could not put it back: {why}");
+        let whole = patch.with_extension(WHOLE);
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(&whole).into_iter().flatten().flatten() {
+            let read = |name: &str| std::fs::read(entry.path().join(name));
+            let path = read("path").map_err(|e| failed(e.to_string()))?;
+            let path = String::from_utf8_lossy(&path).into_owned();
+            let at = self.root().join(&path);
+            if std::fs::read(&at).ok() != read("now").ok() {
+                return Err(failed(format!("{path} was changed since")));
+            }
+            files.push((at, read("was").map_err(|e| failed(e.to_string()))?));
+        }
+        // One that changed nothing git keeps is no patch to it.
+        if std::fs::metadata(patch).is_ok_and(|meta| meta.len() > 0) {
+            let name = patch.to_string_lossy();
+            self.git(&["apply", "--whitespace=nowarn", "--", &name])
+                .map_err(|e| failed(e.message))?;
+        }
+        for (at, was) in files {
+            std::fs::write(&at, was).map_err(|e| failed(e.to_string()))?;
+        }
         let _ = std::fs::remove_file(patch);
+        let _ = std::fs::remove_dir_all(whole);
         Ok(())
     }
 
@@ -896,8 +1000,27 @@ fn forget_old(dir: &Path) {
     };
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     for path in entries.map(|entry| entry.path()).filter(|path| old(path)) {
+        let _ = std::fs::remove_dir_all(path.with_extension(WHOLE));
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// What the directory of files kept whole beside a patch ends in.
+const WHOLE: &str = "whole";
+
+/// Those of `files` whose names are known, and the error for the others: git gave names that are
+/// not UTF-8, and another file can have what they are read as.
+fn named(files: &[ChangedPath]) -> (Vec<ChangedPath>, Result<(), Error>) {
+    let (left, named): (Vec<_>, Vec<_>) =
+        (files.iter().cloned()).partition(|file| file.paths().any(has_lost_name));
+    let more = match left.len() {
+        0 => return (named, Ok(())),
+        1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    let message = format!("{}{more}: {LOST_NAME}", left[0].path.display());
+    let command = String::new();
+    (named, Err(Error { command, message }))
 }
 
 /// How much of `file` is staged, by what [`Repo::staged`] read.
@@ -924,21 +1047,37 @@ pub struct CommitAs {
 }
 
 /// What [`Repo::staged_and_submodules`] reads.
-pub type StagedAndSubmodules = (BTreeMap<PathBuf, Staged>, BTreeMap<PathBuf, bool>);
+pub type StagedAndSubmodules = (BTreeMap<PathBuf, Staged>, BTreeMap<PathBuf, Moved>);
+
+/// How a submodule changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moved {
+    /// The index has a later one, as after a pull: staging it takes that back.
+    Behind,
+    /// It is at one of its own.
+    Away,
+    /// Its folder was deleted.
+    Gone,
+    /// It is at the commit `HEAD` has for it, with uncommitted changes: they are staged in it.
+    Within,
+}
 
 /// A line of `git status --porcelain=v2`.
 struct IndexEntry {
     path: PathBuf,
     staged: Staged,
-    /// For a submodule at another commit than `HEAD` has for it.
-    submodule: Option<MovedSubmodule>,
+    submodule: Option<ChangedSubmodule>,
 }
 
-struct MovedSubmodule {
+struct ChangedSubmodule {
     /// The commit the index has.
     recorded: String,
     /// Whether another one is checked out.
     differs: bool,
+    /// Whether it is not at the commit `HEAD` has for it.
+    moved: bool,
+    /// Whether it has no folder.
+    gone: bool,
 }
 
 fn index_entry(line: &str) -> Option<IndexEntry> {
@@ -955,19 +1094,21 @@ fn index_entry(line: &str) -> Option<IndexEntry> {
     let staged = match (kind, of.first().map(|xy| xy.as_bytes())) {
         ("1", Some([b'.', _])) | ("?", _) => Staged::No,
         ("1", Some([_, b'.'])) => Staged::All,
+        // Changes in a submodule are staged in it: `S`, whether its commit is another, and those.
+        ("1", _) if of.get(1).is_some_and(|sub| sub.starts_with("S.")) => Staged::All,
         ("1", _) => Staged::Part,
         ("u", _) => Staged::Conflict,
         _ => return None,
     };
     // `XY SUB MODE_HEAD MODE_INDEX MODE_WORK_TREE HEAD INDEX`
     let submodule = match of[..] {
-        [_, sub, SUBMODULE, _, _, head, index] if sub.starts_with('S') => {
+        [_, sub, SUBMODULE, _, now, head, index] if sub.starts_with('S') => {
             let differs = sub.as_bytes().get(1) == Some(&b'C');
-            // `HEAD` has no commit for a new one.
-            let new = head.bytes().all(|b| b == b'0');
-            (!new && (differs || head != index)).then(|| MovedSubmodule {
+            Some(ChangedSubmodule {
                 recorded: index.to_owned(),
                 differs,
+                moved: differs || head != index,
+                gone: now == "000000",
             })
         }
         _ => None,
@@ -1427,6 +1568,19 @@ mod tests {
         std::fs::remove_file(d.join("e")).unwrap();
         repo.discard_lines(&at("e/f"), &lines(&[1], &[])).unwrap();
         assert_eq!(read("e/f").unwrap(), "a\n");
+        // Not into the file a link leads to in the place of its directory.
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir_all(d.join("e")).unwrap();
+            std::fs::create_dir(d.join("other")).unwrap();
+            std::fs::write(d.join("other/f"), "own\n").unwrap();
+            std::os::unix::fs::symlink("other", d.join("e")).unwrap();
+            assert_eq!(
+                repo.discard_lines(&at("e/f"), &lines(&[1], &[])),
+                Err("e is in the place of e/f: discard or move it first".into())
+            );
+            assert_eq!(read("other/f").unwrap(), "own\n");
+        }
     }
 
     #[test]
@@ -1452,7 +1606,7 @@ mod tests {
             git(&sub(name), &["commit", "-qm", text]);
             git(&sub(name), &["rev-parse", "HEAD"]).trim().to_owned()
         };
-        let (old, _) = (commit("sub", "one"), commit("a sub", "one"));
+        let (old, first) = (commit("sub", "one"), commit("a sub", "one"));
         git(d, &["-c", "advice.addEmbeddedRepo=false", "add", "."]);
         git(d, &["commit", "-qm", "one"]);
         let new = commit("sub", "two");
@@ -1465,7 +1619,7 @@ mod tests {
         std::fs::write(d.join("a"), "2\n").unwrap();
         let (sub_at, own) = (PathBuf::from("sub"), PathBuf::from("a sub"));
         let read = || repo.staged_and_submodules().unwrap();
-        let moved = [(own.clone(), false), (sub_at.clone(), true)];
+        let moved = [(own.clone(), Moved::Away), (sub_at.clone(), Moved::Behind)];
         assert_eq!(read().1, BTreeMap::from(moved));
         repo.stage_paths(&[PathBuf::new()], true).unwrap();
         let staged = read().0;
@@ -1479,7 +1633,7 @@ mod tests {
         repo.stage_paths(std::slice::from_ref(&sub_at), true)
             .unwrap();
         assert_eq!(read().0[&sub_at], Staged::All);
-        assert!(!read().1[&sub_at]);
+        assert_eq!(read().1[&sub_at], Moved::Away);
         let said = format!("updated sub to {}, it was at {}", &new[..7], &old[..7]);
         assert_eq!(repo.update_submodule(&sub_at), Ok(said));
         assert!(!read().0.contains_key(&sub_at));
@@ -1489,6 +1643,31 @@ mod tests {
         std::fs::write(sub("sub").join("s"), "mine").unwrap();
         assert!(repo.update_submodule(&sub_at).is_err());
         assert_eq!(std::fs::read(sub("sub").join("s")).unwrap(), b"mine");
+
+        // Its folder deleted, it is not taken for a file that is new.
+        git(d, &["submodule", "--quiet", "absorbgitdirs", "a sub"]);
+        std::fs::remove_dir_all(sub("a sub")).unwrap();
+        assert_eq!(read().1[&own], Moved::Gone);
+        let again = format!("checked out a sub at {} again", &first[..7]);
+        assert_eq!(repo.update_submodule(&own), Ok(again));
+        assert_eq!(std::fs::read(sub("a sub").join("s")).unwrap(), b"one");
+
+        // Changes in it are not of what is staged here.
+        std::fs::write(sub("a sub").join("s"), "mine").unwrap();
+        assert_eq!(read().0[&own], Staged::No);
+        assert_eq!(read().1[&own], Moved::Within);
+        let why = "a sub only has changes of its own: commit them in it first";
+        let by_name = repo.stage_paths(std::slice::from_ref(&own), true);
+        assert_eq!(by_name, Err(why.into()));
+        git(d, &["init", "-q", "other"]);
+        std::fs::write(sub("other").join("s"), "s").unwrap();
+        let other = repo.stage_paths(&["other".into()], true);
+        assert_eq!(other, Err("other is a repository of its own".into()));
+        std::fs::remove_dir_all(sub("other")).unwrap();
+        git(&sub("a sub"), &["commit", "-qam", "mine"]);
+        repo.stage_paths(std::slice::from_ref(&own), true).unwrap();
+        std::fs::write(sub("a sub").join("s"), "more").unwrap();
+        assert_eq!(read().0[&own], Staged::All);
 
         // One that is new has no commit to go back to.
         std::fs::create_dir(sub("new")).unwrap();
@@ -1628,6 +1807,111 @@ mod tests {
         }
         let modes = git(d, &["ls-files", "--format=%(objectmode) %(path)"]);
         assert_eq!(modes, "100644 a\n100755 run\n");
+    }
+
+    #[test]
+    fn a_folder_replaced_by_a_link_is_deleted_and_the_link_added() {
+        let (dir, repo) = repo(&[("z", "1\n")]);
+        let d = dir.path();
+        for (path, text) in [("d/a", "1\n"), ("d/b", "2\n"), ("e/a", "other\n")] {
+            std::fs::create_dir_all(d.join(path).parent().unwrap()).unwrap();
+            std::fs::write(d.join(path), text).unwrap();
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "two"]);
+        std::fs::remove_dir_all(d.join("d")).unwrap();
+        std::os::unix::fs::symlink("e", d.join("d")).unwrap();
+        // The file behind the link is not the one that was there.
+        assert!(repo.read_work_tree(Path::new("d/a")).is_err());
+        let kind = repo.read_checked_out("HEAD", Path::new("d")).unwrap_err();
+        assert_eq!(kind.to_string(), "d: not a file");
+        let folder = repo.read(Some("HEAD"), Path::new("d")).unwrap_err();
+        assert_eq!(folder.to_string(), "d: not a file in HEAD");
+        repo.stage_lines(&at("d/a"), &lines(&[1], &[]), true)
+            .unwrap();
+        assert_eq!(git(d, &["diff", "--cached", "--name-status"]), "D\td/a\n");
+        repo.stage(&[at("d/a"), at("d/b"), at("d")]).unwrap();
+        let staged = git(d, &["diff", "--cached", "--name-status", "--no-renames"]);
+        assert_eq!(staged, "A\td\nD\td/a\nD\td/b\n");
+        let refused = repo.discard(&[at("d/a")]).unwrap_err();
+        assert_eq!(
+            refused,
+            "d is in the place of d/a: discard or move it first"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_name_that_is_not_utf_8_is_left_alone() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let d = dir.path();
+        let named = |name: &[u8]| d.join(std::ffi::OsStr::from_bytes(name));
+        std::fs::write(named(b"caf\xe9"), "1\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "two"]);
+        std::fs::write(named(b"caf\xe9"), "2\n").unwrap();
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        // Another has the name that one is read as.
+        std::fs::write(d.join("caf\u{fffd}"), "mine\n").unwrap();
+        let why = "caf\u{fffd}: its name is not UTF-8, for git in a shell only";
+        let changed = repo.changed_files().unwrap();
+        let files: Vec<ChangedPath> = (changed.into_iter())
+            .map(|(path, _)| ChangedPath { path, old: None })
+            .collect();
+        assert_eq!(files.len(), 3);
+        let left = repo.stage(&files).unwrap_err().to_string();
+        assert_eq!(left, why.replacen(':', " and 1 more:", 1));
+        assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "a\n");
+        let lost = &files[1];
+        assert_eq!(repo.discard(&files).unwrap_err(), left);
+        assert_eq!(repo.discard(std::slice::from_ref(lost)).unwrap_err(), why);
+        assert_eq!(repo.staged_lines(lost).unwrap_err(), why);
+        assert_eq!(repo.unstage(&files).unwrap_err().to_string(), left);
+        assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(std::fs::read(named(b"caf\xe9")).unwrap(), b"2\n");
+        std::fs::remove_file(d.join("caf\u{fffd}")).unwrap();
+        assert_eq!(repo.read(None, &lost.path).unwrap_err().to_string(), why);
+    }
+
+    #[test]
+    fn what_a_filter_leaves_out_is_not_lost() {
+        let (dir, repo) = repo(&[
+            (".gitattributes", "*.nb filter=strip\n"),
+            ("a.nb", "1\n2\n3\n"),
+        ]);
+        let d = dir.path();
+        git(d, &["config", "filter.strip.clean", "grep -v LOCAL"]);
+        let text = "LOCAL a\nLOCAL b\n1\ntwo\nthree\n";
+        std::fs::write(d.join("a.nb"), text).unwrap();
+        // The lines shown are not those git has.
+        let refused = "a filter in `.gitattributes` changes which lines it has: stage all of it";
+        let second = lines(&[2], &[4]);
+        let file = at("a.nb");
+        assert_eq!(repo.stage_lines(&file, &second, true).unwrap_err(), refused);
+        assert_eq!(repo.discard_lines(&file, &second).unwrap_err(), refused);
+        assert_eq!(std::fs::read_to_string(d.join("a.nb")).unwrap(), text);
+
+        let files = [file];
+        let kept = repo.discard(&files).unwrap();
+        let read = || std::fs::read_to_string(d.join("a.nb")).unwrap();
+        assert_eq!(read(), "1\n2\n3\n");
+        // A line of the kind it leaves out, written since.
+        std::fs::write(d.join("a.nb"), "LOCAL c\n1\n2\n3\n").unwrap();
+        let why = repo.undiscard(&kept).unwrap_err();
+        assert_eq!(why, "could not put it back: a.nb was changed since");
+        std::fs::write(d.join("a.nb"), "1\n2\n3\n").unwrap();
+        repo.undiscard(&kept).unwrap();
+        assert_eq!(read(), text);
+        assert!(!kept.with_extension(WHOLE).exists());
+        // One that gives the file back as it was is kept as a patch alone.
+        git(d, &["config", "filter.strip.clean", "tr a-z A-Z"]);
+        git(d, &["config", "filter.strip.smudge", "tr A-Z a-z"]);
+        std::fs::write(d.join("a.nb"), "one\n2\n3\n").unwrap();
+        let kept = repo.discard(&files).unwrap();
+        assert!(!kept.with_extension(WHOLE).exists());
+        repo.undiscard(&kept).unwrap();
+        assert_eq!(read(), "one\n2\n3\n");
     }
 
     #[test]

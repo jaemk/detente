@@ -4,13 +4,14 @@
 use detente_core::operation::Started;
 use detente_core::rebase::{Action, Plan, Step};
 use gpui::component::Disableable as _;
+use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui::{EventEmitter, FontWeight, SharedString};
 
 use super::*;
 use crate::{
-    Cancel, DropCommit, FixupCommit, MoveCommitDown, MoveCommitUp, PickCommit, REBASE_CONTEXT,
-    RewordCommit, SquashCommit, StartRebase,
+    Cancel, DropCommit, FixupCommit, MoveBranches, MoveCommitDown, MoveCommitUp, PickCommit,
+    REBASE_CONTEXT, RewordCommit, SquashCommit, StartRebase,
 };
 
 /// What a rebase started here came to, for the window to say, to show its conflicts, or to ask
@@ -130,6 +131,15 @@ impl GraphView {
         self.edit(cx, |planning| {
             if let Some(step) = planning.plan.steps.get_mut(planning.selected) {
                 step.action = action;
+            }
+        });
+    }
+
+    /// Moves the other branches at the commits along, or leaves them, when there are some.
+    fn move_branches(&mut self, cx: &mut Context<Self>) {
+        self.edit(cx, |planning| {
+            if !planning.plan.others().is_empty() {
+                planning.plan.moves_branches ^= true;
             }
         });
     }
@@ -299,7 +309,13 @@ impl GraphView {
     ) {
         self.edit(cx, |planning| planning.selected = at);
         window.focus(&self.focus, cx);
-        NativeMenu::new()
+        let plan = self.planning.as_ref().map(|p| &p.plan);
+        let branches = plan.filter(|plan| !plan.others().is_empty());
+        let branches = branches.map(|plan| match plan.moves_branches {
+            true => "Leave the Branches",
+            false => "Move the Branches Along",
+        });
+        let menu = NativeMenu::new()
             .menu("Pick", Box::new(PickCommit))
             .menu("Reword...", Box::new(RewordCommit))
             .menu("Squash into the One Before", Box::new(SquashCommit))
@@ -308,8 +324,12 @@ impl GraphView {
             .separator()
             .menu("Move Up", Box::new(MoveCommitUp))
             .menu("Move Down", Box::new(MoveCommitDown))
-            .separator()
-            .menu("Show Changes", Box::new(Confirm))
+            .separator();
+        let menu = match branches {
+            Some(title) => menu.menu(title, Box::new(MoveBranches)).separator(),
+            None => menu,
+        };
+        menu.menu("Show Changes", Box::new(Confirm))
             .show(event.position, window, cx);
         // Else the view around takes the focus back from the menu, and the keys with it.
         cx.stop_propagation();
@@ -485,6 +505,28 @@ impl GraphView {
             }
         };
         let problem = planning.plan.problem();
+        let others = planning.plan.others();
+        let others: Vec<String> = others.into_iter().map(|(name, _)| name).collect();
+        let others = (!others.is_empty()).then(|| {
+            let names = detente_core::unsent::listed(&others);
+            let label = match others.len() {
+                1 => format!("Move {} along", crate::truncate(&names, 30)),
+                count => format!("Move {count} branches along"),
+            };
+            let tip = format!("{names}: at commits listed here. Left, they keep the old ones");
+            div()
+                .flex_none()
+                .debug_selector(|| "move-branches".into())
+                .child(
+                    Checkbox::new("move-branches")
+                        .label(label)
+                        .xsmall()
+                        .checked(planning.plan.moves_branches)
+                        .disabled(planning.running)
+                        .tooltip(tip)
+                        .on_click(cx.listener(|this, _: &bool, _, cx| this.move_branches(cx))),
+                )
+        });
         let header = h_flex()
             .flex_none()
             .gap_3()
@@ -503,6 +545,7 @@ impl GraphView {
                     .text_color(muted)
                     .child(hint),
             )
+            .children(others)
             .child(
                 Button::new("rebase-cancel")
                     .ghost()
@@ -570,6 +613,7 @@ impl GraphView {
                 cx.listener(|this, _: &FixupCommit, _, cx| this.set_action(Action::Fixup, cx)),
             )
             .on_action(cx.listener(|this, _: &DropCommit, _, cx| this.set_action(Action::Drop, cx)))
+            .on_action(cx.listener(|this, _: &MoveBranches, _, cx| this.move_branches(cx)))
             .on_action(cx.listener(|this, _: &RewordCommit, window, cx| this.reword(window, cx)))
             .on_action(cx.listener(|this, _: &StartRebase, _, cx| this.start_rebase(cx)))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {
@@ -579,7 +623,8 @@ impl GraphView {
                 let planning = this.planning.as_ref();
                 if let Some(step) = planning.and_then(|p| p.plan.steps.get(p.selected)) {
                     let rev = step.hash.clone();
-                    window.dispatch_action(Box::new(crate::ShowCommitDiff { rev }), cx);
+                    let root = this.repo.root().to_path_buf();
+                    window.dispatch_action(Box::new(crate::ShowCommitDiff { root, rev }), cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {

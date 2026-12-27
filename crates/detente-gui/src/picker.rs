@@ -148,6 +148,16 @@ impl PeopleChange {
         }
     }
 
+    /// The change that adds `choice` of `of`, or with `add` false takes it back, for a label or
+    /// an assignee: a request for a review is taken back by [`PeopleChange::Unrequested`].
+    pub(crate) fn choosing(of: Pick, choice: Choice, add: bool) -> Self {
+        match of {
+            Pick::Label => PeopleChange::Label { label: choice, add },
+            Pick::Assignee => PeopleChange::Assignee { user: choice, add },
+            Pick::Reviewer => PeopleChange::Reviewer { user: choice },
+        }
+    }
+
     /// What it changes, after "could not change".
     pub(crate) fn what(&self) -> &'static str {
         match self {
@@ -381,9 +391,12 @@ pub(crate) fn chosen_row<V: 'static>(
     });
     let list = open.map(|picking| {
         let own = |id: &str| of == Pick::Reviewer && viewer.is_some_and(|v| v.id == id);
-        let applied = |id: &str, _: &str| own(id) || chosen.iter().any(|c| c.id == id);
-        let pick = move |this: &mut V, choice, _: &mut Window, cx: &mut Context<V>| {
-            choose(this, of, choice, true, cx)
+        let applied = |id: &str, _: &str| match (own(id), chosen.iter().any(|c| c.id == id)) {
+            (true, _) => Applied::Never,
+            (false, chosen) => chosen.into(),
+        };
+        let pick = move |this: &mut V, choice, add, _: &mut Window, cx: &mut Context<V>| {
+            choose(this, of, choice, add, cx)
         };
         picking.list(applied, cx, pick, move |this, window, cx| {
             toggle(this, of, window, cx)
@@ -403,6 +416,27 @@ pub(crate) fn chosen_row<V: 'static>(
         .child(row)
         .children(list)
         .into_any_element()
+}
+
+/// Where a choice of a list stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Applied {
+    /// It can be added.
+    Free,
+    /// It is added: it stays in the list, marked, and a click takes it back.
+    Chosen,
+    /// It is not offered: a pull request's author as its reviewer.
+    Never,
+}
+
+impl From<bool> for Applied {
+    /// Whether it is chosen.
+    fn from(chosen: bool) -> Self {
+        match chosen {
+            true => Applied::Chosen,
+            false => Applied::Free,
+        }
+    }
 }
 
 /// The list of what can be added.
@@ -583,24 +617,27 @@ impl Picking {
         }
     }
 
-    /// The filter box, and those found that are not `applied` (by id and name), each a pill
-    /// that `pick`s it. A team typed for a reviewer is offered as it is. In the box, enter picks
-    /// the first match of what is typed, and escape is `close`.
-    pub(crate) fn list<V: 'static>(
+    /// The filter box, and those found, each a pill that `pick`s it, with `true`, or takes it
+    /// back, with `false`, when it is `applied` (by id and name): it stays where it was, marked.
+    /// Those that are [`Applied::Never`] are left out. A team typed for a reviewer is offered as
+    /// it is. In the box, enter picks the first match of what is typed that is not chosen, and
+    /// escape is `close`.
+    pub(crate) fn list<V: 'static, A: Into<Applied>>(
         &self,
-        applied: impl Fn(&str, &str) -> bool,
+        applied: impl Fn(&str, &str) -> A,
         cx: &Context<V>,
-        pick: impl Fn(&mut V, Choice, &mut Window, &mut Context<V>) + Clone + 'static,
+        pick: impl Fn(&mut V, Choice, bool, &mut Window, &mut Context<V>) + Clone + 'static,
         close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let asked = self.filter.read(cx).value().trim().to_lowercase();
         let team = team_named(&asked).filter(|_| self.of == Pick::Reviewer);
-        let left: Vec<Choice> = (team.into_iter().chain(self.found.iter().cloned()))
-            .filter(|c| !applied(&c.id, &c.name))
-            .collect();
-        let choices: Vec<&Choice> = (left.iter())
-            .filter(|c| self.of != Pick::Label || c.matches(&asked))
+        let listed = (team.into_iter().chain(self.found.iter().cloned()))
+            .map(|c| (applied(&c.id, &c.name).into(), c))
+            .filter(|(applied, _)| *applied != Applied::Never);
+        let left: Vec<(Applied, Choice)> = listed.collect();
+        let choices: Vec<&(Applied, Choice)> = (left.iter())
+            .filter(|(_, c)| self.of != Pick::Label || c.matches(&asked))
             .collect();
         let none = match (&self.error, self.loading) {
             (Some(error), _) => Some(error.clone()),
@@ -609,16 +646,24 @@ impl Picking {
             _ => None,
         };
         let none = none.map(|why| div().text_xs().text_color(muted).child(why));
-        let choices = choices.into_iter().enumerate().map(|(i, choice)| {
-            let (choice, pick) = (choice.clone(), pick.clone());
-            let selector = format!("pick-{}", choice.id);
-            choice
-                .pill(("pick", i), IconName::Plus, "Add it", cx)
-                .debug_selector(move || selector)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    pick(this, choice.clone(), window, cx);
-                }))
-        });
+        let choices = choices
+            .into_iter()
+            .enumerate()
+            .map(|(i, (applied, choice))| {
+                let (choice, pick, chosen) =
+                    (choice.clone(), pick.clone(), *applied == Applied::Chosen);
+                let (icon, tip, name) = match chosen {
+                    true => (IconName::Check, "Take it back", "picked"),
+                    false => (IconName::Plus, "Add it", "pick"),
+                };
+                let selector = format!("{name}-{}", choice.id);
+                choice
+                    .pill((name, i), icon, tip, cx)
+                    .debug_selector(move || selector)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        pick(this, choice.clone(), !chosen, window, cx);
+                    }))
+            });
         let pills = h_flex().flex_wrap().gap_1().children(choices);
         // Users found by their names are of what was asked: until its answer is here, a login has
         // to have what is typed.
@@ -630,9 +675,10 @@ impl Picking {
                 return;
             }
             let answers = answered && typed == asked;
-            let first = left.iter().find(|c| answers || c.matches(&typed));
-            if let Some(first) = first.cloned() {
-                pick(this, first, window, cx);
+            let first =
+                (left.iter()).find(|(a, c)| *a == Applied::Free && (answers || c.matches(&typed)));
+            if let Some((_, first)) = first.cloned() {
+                pick(this, first, true, window, cx);
                 // The next can be typed over it.
                 filter.update(cx, |filter, cx| filter.select_all(window, cx));
             }

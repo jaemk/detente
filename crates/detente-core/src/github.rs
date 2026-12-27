@@ -14,6 +14,7 @@ use crate::settings::TokenSource;
 mod about;
 mod actions;
 mod details;
+mod edits;
 mod inbox;
 mod installed;
 mod new_pull;
@@ -32,6 +33,7 @@ pub use actions::{
     ActionRun, Artifact, Gate, Job, RUNS_LISTED, RunFilter, RunPage, Runs, Step, Workflow,
 };
 pub use details::{DETAILS, Details, fold_details};
+pub use edits::{Edited, Saved, Texts, has_marks, join, same_text};
 pub use inbox::{Notice, Subject};
 pub use installed::{Installed, Lacking};
 pub use new_pull::{Brings, HeadBranch, OpenBranch, PullTarget, PullTemplate, suggest};
@@ -40,7 +42,7 @@ pub use references::{
     link_references, plain_links, plain_markdown, with_dark_pictures, with_emoji, with_plain_code,
 };
 pub use rules::Rules;
-pub use stack::{Branches, Joining, Merging, Stack, StackPlace, Stacked, stack_order};
+pub use stack::{Branches, Joining, Landed, Merging, Stack, StackPlace, Stacked, stack_order};
 pub use suggestions::{NewCommit, Replaced, apply_suggestions};
 pub use tasks::{Described, Task, task_at};
 pub use timeline::{
@@ -910,6 +912,7 @@ fn read_item(node: &Value) -> Result<Item, String> {
             .as_str()
             .unwrap_or_default()
             .to_ascii_lowercase(),
+        state_reason: timeline::closed_as(&node["stateReason"]),
         draft: node["isDraft"].as_bool().unwrap_or(false),
         label_colors: labels.iter().map(|l| l.color.clone()).collect(),
         labels: labels.into_iter().map(|l| l.name).collect(),
@@ -1277,6 +1280,9 @@ pub struct Item {
     pub author: Option<String>,
     /// `open`, `closed`, or `merged`.
     pub state: String,
+    /// As [`Issue::state_reason`]; `None` on a pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_reason: Option<String>,
     pub draft: bool,
     pub labels: Vec<String>,
     /// The colors of `labels`, in order, as [`Label::color`]. Not given to agents.
@@ -1665,16 +1671,16 @@ pub fn find_token(
         TokenSource::Gh => found(gh(host))
             .map(|t| (t, TokenSource::Gh))
             .ok_or_else(|| {
-                format!("no GitHub token from `gh auth token{login}`: run `gh auth login{login}`")
+                format!("{NO_TOKEN} from `gh auth token{login}`: run `gh auth login{login}`")
             }),
         TokenSource::Env => found(name.and_then(env))
             .map(|t| (t, TokenSource::Env))
-            .ok_or_else(|| format!("no GitHub token in {}", name.unwrap_or("token_env"))),
+            .ok_or_else(|| format!("{NO_TOKEN} in {}", name.unwrap_or("token_env"))),
         TokenSource::Keychain => found(keychain(host).map_err(|e| e.to_string())?)
             .map(|t| (t, TokenSource::Keychain))
             .ok_or_else(|| {
                 format!(
-                    "no GitHub token in the keychain: run `detente auth login{set}` or `detente \
+                    "{NO_TOKEN} in the keychain: run `detente auth login{set}` or `detente \
                      auth set-token{set}`"
                 )
             }),
@@ -1696,7 +1702,7 @@ pub fn find_token(
             }
             let named = name.map_or(String::new(), |name| format!(" set {name},"));
             Err(format!(
-                "no GitHub token: run `detente auth login{set}` or `gh auth login{login}`,{named} \
+                "{NO_TOKEN}: run `detente auth login{set}` or `gh auth login{login}`,{named} \
                  or run `detente auth set-token{set}`"
             ))
         }
@@ -1764,8 +1770,7 @@ pub fn installations(host: &str, token: &str) -> Result<Installed, String> {
         .call()
         .map_err(|e| lost(&e))?;
     let status = response.status();
-    let value: Value = (response.body_mut().read_json())
-        .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
+    let value = json_of(&mut response)?;
     match status.is_success() {
         true => Ok(Installed::of(&value, host)),
         false => Err(format!("GitHub answered {status}")),
@@ -1876,6 +1881,19 @@ pub fn unreached(error: &str) -> bool {
     error.starts_with(UNREACHED)
 }
 
+/// How the error starts when there is no token to send ([`find_token`]).
+const NO_TOKEN: &str = "no GitHub token";
+
+/// How the error of a request starts whose token GitHub refused ([`unknown_token`]).
+const UNKNOWN_TOKEN: &str = "GitHub does not take the token any more";
+
+/// Whether `error` says that there is no token GitHub takes: another may be there later.
+fn without_token(error: &str) -> bool {
+    [NO_TOKEN, UNKNOWN_TOKEN, crate::github_app::EXPIRED]
+        .iter()
+        .any(|start| error.starts_with(start))
+}
+
 /// Whether `error` says that GitHub takes no more requests for now.
 pub fn rate_limited(error: &str) -> bool {
     error.contains("rate limit")
@@ -1898,8 +1916,8 @@ fn lost(error: &ureq::Error) -> String {
 pub enum Failure {
     /// It was not sent ([`unreached`]).
     Unreached,
-    /// It was not done, and may be later: GitHub takes no more requests for now, or does not know
-    /// the token.
+    /// It was not done, and may be later: GitHub takes no more requests for now, or there is no
+    /// token that it takes.
     NotNow,
     /// It was sent, and GitHub's answer was lost or says nothing: it may have been done.
     Unknown,
@@ -1914,7 +1932,7 @@ impl Failure {
             .and_then(|rest| rest.get(..3)?.parse::<u16>().ok());
         match status {
             _ if unreached(error) => Failure::Unreached,
-            _ if rate_limited(error) => Failure::NotNow,
+            _ if rate_limited(error) || without_token(error) => Failure::NotNow,
             Some(401) => Failure::NotNow,
             Some(500..) => Failure::Unknown,
             Some(_) if error.contains("with no JSON") => Failure::Unknown,
@@ -1940,10 +1958,41 @@ pub(crate) fn unreached_for(error: &ureq::Error) -> String {
 
 /// What `error` says: of the connection, what the system said.
 fn plainly(error: &ureq::Error) -> String {
-    match error {
+    let said = match error {
         ureq::Error::Io(error) => crate::files::said(error),
         error => error.to_string(),
+    };
+    let closed =
+        matches!(error, ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::UnexpectedEof);
+    match said.contains("close_notify") || closed {
+        true => "the connection was closed before the answer came".to_owned(),
+        // Some errors end in a link to documentation.
+        false => match said.split_once(": http") {
+            Some((said, _)) => said.to_owned(),
+            None => said,
+        },
     }
+}
+
+/// What a response said, as JSON; or, when it is no JSON, what it was in words, after
+/// "GitHub answered 502 Bad Gateway with no JSON".
+pub(crate) fn json_of(response: &mut ureq::http::Response<ureq::Body>) -> Result<Value, String> {
+    let status = response.status();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("{NO_ANSWER}: {}", plainly(&e)))?;
+    serde_json::from_str(&text).map_err(|_| {
+        let said = match text.trim() {
+            "" => "its answer was empty".to_owned(),
+            page if page.starts_with('<') => "its answer was a web page, not data".to_owned(),
+            text => {
+                let text: String = text.chars().take(80).collect();
+                format!("its answer was text, not data: {}", text.replace('\n', " "))
+            }
+        };
+        format!("GitHub answered {status} with no JSON: {said}")
+    })
 }
 
 /// Whether `error` is of making the connection, before anything is sent.
@@ -2109,10 +2158,7 @@ fn send(agent: &ureq::Agent, host: &str, token: &str, body: &Value) -> Result<Va
         .map_err(|e| failed(lost(&e)))?;
     let status = response.status();
     let limits = Limits::of(response.headers());
-    let mut value: Value = response
-        .body_mut()
-        .read_json()
-        .map_err(|e| failed(format!("GitHub answered {status} with no JSON: {e}")))?;
+    let mut value = json_of(&mut response).map_err(failed)?;
     if !status.is_success() {
         let message = value["message"].as_str().unwrap_or("no message");
         return Err(limits.refusal(status.as_u16(), format!("{status}: {message}")));
@@ -2297,6 +2343,17 @@ const UNSEEN: &str = "Could not resolve to a Repository with the name '";
 pub const OTHER_TOKENS: &str =
     "https://jaemk.github.io/detente/guide/github-token.html#where-the-app-cannot-be-installed";
 
+/// That `host` does not know the token it was asked with, which `error` says (401): it was
+/// revoked, or has expired. A sign in goes before a token from elsewhere.
+fn unknown_token(error: &str, host: &str) -> String {
+    let said = error.strip_prefix("GitHub answered ").unwrap_or(error);
+    let set = match host.eq_ignore_ascii_case(GITHUB) {
+        true => String::new(),
+        false => format!(" --host {host}"),
+    };
+    format!("{UNKNOWN_TOKEN} ({said}): run `detente auth login{set}`")
+}
+
 /// `error` as GitHub gave it, with what it means when it is the refusal of a GitHub App's
 /// token: the app is not installed on the repository, and where it is installed. A private
 /// repository without the app is answered as one that does not exist.
@@ -2411,12 +2468,13 @@ impl Connection {
         self.forget(host, &token);
         match self.token(host) {
             Ok(fresh) if fresh != token => send(&fresh).map_err(|why| {
-                if why.unauthorized {
-                    self.forget(host, &fresh);
+                if !why.unauthorized {
+                    return explained(&why.message, host);
                 }
-                explained(&why.message, host)
+                self.forget(host, &fresh);
+                unknown_token(&why.message, host)
             }),
-            Ok(_) => Err(why.message),
+            Ok(_) => Err(unknown_token(&why.message, host)),
             // A sign in that ended says more than the refusal does.
             Err(error) => Err(error),
         }
@@ -2495,6 +2553,17 @@ fn next_page(list: &Value) -> Option<Value> {
 /// The nodes of the page `list` is.
 fn page_nodes(list: &Value) -> Vec<Value> {
     list["nodes"].as_array().cloned().unwrap_or_default()
+}
+
+/// What a pull request is now ([`Client::pull_look`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullLook {
+    pub state: PullState,
+    pub draft: bool,
+    /// The head branch's node id, when the viewer can delete it ([`PullRequest::head_ref_id`]).
+    pub head_ref_id: Option<String>,
+    /// Whether the head branch is not there any more.
+    pub head_ref_gone: bool,
 }
 
 /// The state of a pull request.
@@ -2907,6 +2976,54 @@ impl ReviewThread {
     pub fn start_on_side(&self) -> Option<u64> {
         self.start_line.filter(|_| self.start_side.is_none())
     }
+
+    /// Its lines as [`lines_said`] says them: those commented on when it is outdated. `None` when
+    /// it is on the whole file.
+    pub fn lines(&self) -> Option<String> {
+        let last = self.line.or(self.original_line)?;
+        let first = self.start_line.filter(|_| self.line.is_some());
+        Some(lines_said(self.side, first, self.start_side, last))
+    }
+
+    /// Where it is, as [`NewThread::place`].
+    pub fn place(&self) -> String {
+        let last = self.line.or(self.original_line);
+        let first = self.start_line.filter(|_| self.line.is_some());
+        place(&self.path, self.side, first, self.start_side, last)
+    }
+}
+
+/// Lines `first` to `last` of `side` in words: `line 3`, `lines 1-3`, `old line 3`, `old lines
+/// 1-3`, or `old line 1 to line 3` when the first is on another side, `start_side`.
+fn lines_said(side: Side, first: Option<u64>, start_side: Option<Side>, last: u64) -> String {
+    let old = |side| match side {
+        Side::Left => "old ",
+        Side::Right => "",
+    };
+    let (on, start_on) = (old(side), start_side.map(old));
+    match (first, start_on) {
+        (Some(first), Some(start_on)) => format!("{start_on}line {first} to {on}line {last}"),
+        (Some(first), None) if first != last => format!("{on}lines {first}-{last}"),
+        _ => format!("{on}line {last}"),
+    }
+}
+
+/// [`lines_said`] of the file at `path`, those of the new side only by their numbers.
+fn place(
+    path: &str,
+    side: Side,
+    first: Option<u64>,
+    start_side: Option<Side>,
+    last: Option<u64>,
+) -> String {
+    match (first, last) {
+        (_, None) => path.to_owned(),
+        (_, Some(last)) if side == Side::Left || (first.is_some() && start_side.is_some()) => {
+            format!("{path}, {}", lines_said(side, first, start_side, last))
+        }
+        (Some(first), Some(last)) if first != last => format!("{path}:{first}-{last}"),
+        (_, Some(last)) => format!("{path}:{last}"),
+    }
 }
 
 /// A comment of a review thread.
@@ -3083,18 +3200,31 @@ pub struct NewThread {
     pub line: Option<u64>,
     /// The first line, for a comment on several lines.
     pub start_line: Option<u64>,
+    /// The side of the first line, when another than `side`: a comment from a removed line to
+    /// an added one.
+    #[serde(default)]
+    pub start_side: Option<Side>,
     /// In Markdown.
     pub body: String,
 }
 
 impl NewThread {
-    /// Where it is: `PATH`, `PATH:LINE`, or `PATH:FIRST-LAST`.
+    /// The first line, when it is on [`NewThread::side`] as the last is.
+    pub fn start_on_side(&self) -> Option<u64> {
+        self.start_line.filter(|_| self.start_side.is_none())
+    }
+
+    /// Where it is: `PATH`, `PATH:LINE`, `PATH:FIRST-LAST`, `PATH, old line LINE` or `PATH, old
+    /// lines FIRST-LAST` on removed lines, or `PATH, old line FIRST to line LAST` when it starts
+    /// on a removed line and ends on an added one.
     pub fn place(&self) -> String {
-        match (self.start_line, self.line) {
-            (Some(first), Some(last)) if first != last => format!("{}:{first}-{last}", self.path),
-            (_, Some(line)) => format!("{}:{line}", self.path),
-            _ => self.path.clone(),
-        }
+        place(
+            &self.path,
+            self.side,
+            self.start_line,
+            self.start_side,
+            self.line,
+        )
     }
 }
 
@@ -3731,7 +3861,7 @@ impl Client {
              search(type: ISSUE, query: $q, first: $limit, after: $after) {{ issueCount \
              pageInfo {{ hasNextPage endCursor }} nodes {{ \
              ... on PullRequest {{ {} }} \
-             ... on Issue {{ number title url state updatedAt \
+             ... on Issue {{ number title url state stateReason updatedAt \
                author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name color }} }} \
                comments {{ totalCount }} }} }} }} }}",
             pull_item_fields(self.place_fields())
@@ -4400,7 +4530,7 @@ impl Client {
             "line": new.line,
             "side": side(new.side),
             "startLine": new.start_line,
-            "startSide": new.start_line.map(|_| side(new.side)),
+            "startSide": new.start_line.map(|_| side(new.start_side.unwrap_or(new.side))),
         });
         let data = self.graphql(&query, variables)?;
         // Refused with no error.
@@ -4614,11 +4744,41 @@ impl Client {
         self.graphql(query, variables).map(drop)
     }
 
+    /// The login of who is signed in.
+    pub fn viewer(&mut self) -> Result<String, String> {
+        let data = self.graphql("query { viewer { login } }", json!({}))?;
+        let login = data["viewer"]["login"].as_str();
+        Ok(login
+            .ok_or("GitHub did not say who is signed in")?
+            .to_owned())
+    }
+
     /// Deletes the branch with node id `branch` from GitHub.
     pub fn delete_ref(&mut self, branch: &str) -> Result<(), String> {
         let query = "mutation($branch: ID!) { \
              deleteRef(input: {refId: $branch}) { clientMutationId } }";
         self.graphql(query, json!({ "branch": branch })).map(drop)
+    }
+
+    /// What a change of the pull request with node id `pull` of `repository` shows now: asked for
+    /// after GitHub's answer to the change was lost.
+    pub fn pull_look(&mut self, repository: &Repository, pull: &str) -> Result<PullLook, String> {
+        let query = "query($id: ID!) { node(id: $id) { ... on PullRequest { state isDraft \
+             viewerCanDeleteHeadRef headRef { id } headRepository { nameWithOwner } } } }";
+        let data = self.graphql(query, json!({ "id": pull }))?;
+        let node = &data["node"];
+        let state = match node["state"].as_str() {
+            Some("OPEN") => PullState::Open,
+            Some("CLOSED") => PullState::Closed,
+            Some("MERGED") => PullState::Merged,
+            other => return Err(format!("unknown pull request state {other:?}")),
+        };
+        Ok(PullLook {
+            state,
+            draft: node["isDraft"].as_bool().unwrap_or(false),
+            head_ref_id: deletable_head(repository, node),
+            head_ref_gone: node["headRef"].is_null(),
+        })
     }
 
     /// Brings the head branch of the pull request with node id `pull` up to date with its base
@@ -6411,6 +6571,7 @@ mod tests {
             side: Side::Right,
             line: None,
             start_line: None,
+            start_side: None,
             body: "too big".into(),
         };
         let added = client.add_thread("R_1", &new).unwrap();
@@ -6425,6 +6586,67 @@ mod tests {
             sent[0]["variables"],
             json!({"review": "R_1", "path": "a.png", "body": "too big"})
         );
+    }
+
+    #[test]
+    fn a_comment_from_removed_to_added_lines_starts_on_the_old_side() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let thread = json!({"id": "T_9", "path": "a.rs", "diffSide": "RIGHT", "line": 4,
+            "startLine": 2, "startDiffSide": "LEFT", "originalLine": 4, "isResolved": false,
+            "isOutdated": false, "comments": {"nodes": []}});
+        let pages = vec![json!({"data": {"addPullRequestReviewThread": {"thread": thread}}})];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let new = NewThread {
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: Some(4),
+            start_line: Some(2),
+            start_side: Some(Side::Left),
+            body: "why?".into(),
+        };
+        assert_eq!(new.place(), "a.rs, old line 2 to line 4");
+        let old = |line, start| NewThread {
+            side: Side::Left,
+            line: Some(line),
+            start_line: start,
+            start_side: None,
+            ..new.clone()
+        };
+        assert_eq!(old(37, None).place(), "a.rs, old line 37");
+        assert_eq!(old(4, Some(2)).place(), "a.rs, old lines 2-4");
+        // A thread names its lines alike; one that is outdated the last of those it was on.
+        let thread = |line, original| ReviewThread {
+            id: "T_1".into(),
+            path: "a.rs".into(),
+            side: Side::Right,
+            line,
+            start_line: Some(21),
+            start_side: None,
+            original_line: original,
+            resolved: false,
+            outdated: line.is_none(),
+            file: original.is_none(),
+            comments: Vec::new(),
+        };
+        let said = |thread: ReviewThread| (thread.place(), thread.lines());
+        let lines = |place: &str, lines: Option<&str>| (place.into(), lines.map(str::to_owned));
+        let on = thread(Some(23), Some(23));
+        assert_eq!(said(on), lines("a.rs:21-23", Some("lines 21-23")));
+        let was = thread(None, Some(23));
+        assert_eq!(said(was), lines("a.rs:23", Some("line 23")));
+        assert_eq!(said(thread(None, None)), lines("a.rs", None));
+        assert_eq!(new.start_on_side(), None);
+        let added = client.add_thread("R_1", &new).unwrap();
+        assert_eq!(added.start_side, Some(Side::Left));
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[0]["variables"]["side"], "RIGHT");
+        assert_eq!(sent[0]["variables"]["startSide"], "LEFT");
+        assert_eq!(sent[0]["variables"]["startLine"], 2);
+        // A file kept before the field existed has no start side.
+        let kept = json!({"path": "a.rs", "side": "right", "line": 4, "start_line": 2,
+            "body": "x"});
+        let kept: NewThread = serde_json::from_value(kept).unwrap();
+        assert_eq!(kept.start_side, None);
     }
 
     #[test]
@@ -6449,6 +6671,7 @@ mod tests {
             side: Side::Left,
             line: Some(4),
             start_line: Some(2),
+            start_side: None,
             body: "why?".into(),
         };
         let added = client.add_thread("R_1", &new).unwrap();
@@ -7177,6 +7400,7 @@ mod tests {
                 title: "Crash".into(),
                 author: Some("ann".into()),
                 state: "open".into(),
+                state_reason: None,
                 draft: false,
                 labels: vec!["bug".into()],
                 label_colors: vec!["d73a4a".into()],
@@ -7479,8 +7703,14 @@ mod tests {
             // The third read finds the same token again: nothing replaced it.
             Ok(format!("t{}", n.min(1)))
         }
+        // Another one each time.
+        fn read_new(_: &str) -> Result<String, String> {
+            static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(format!("n{n}"))
+        }
         let unknown = || Refused {
-            message: "GitHub answered 401".into(),
+            message: "GitHub answered 401 Unauthorized: Bad credentials".into(),
             unauthorized: true,
             refused: true,
         };
@@ -7504,11 +7734,18 @@ mod tests {
             sent.borrow_mut().push(token.to_owned());
             Err::<u8, _>(unknown())
         };
-        assert_eq!(
-            connection.sent(GITHUB, never),
-            Err("GitHub answered 401".into())
-        );
+        let said = "GitHub does not take the token any more (401 Unauthorized: Bad credentials): \
+                    run `detente auth login`";
+        assert_eq!(connection.sent(GITHUB, never), Err(said.into()));
+        // What waits to be sent waits for a token that is taken.
+        assert_eq!(Failure::of(said), Failure::NotNow);
         assert_eq!(*sent.borrow(), ["t1"], "the token read again is the same");
+        let replaced = Connection::with_token(read_new);
+        assert_eq!(
+            replaced.sent("ghe.example.com", |_| Err::<u8, _>(unknown())),
+            Err(said.replace("login`", "login --host ghe.example.com`")),
+            "nor the one that took its place"
+        );
         // With none to read any more, why is said.
         static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
         let ended = Connection::with_token(|_| {
@@ -7517,6 +7754,8 @@ mod tests {
                 false => Err("the GitHub sign in expired".into()),
             }
         });
+        assert_eq!(Failure::of("the GitHub sign in expired"), Failure::NotNow);
+        assert_eq!(Failure::of("no GitHub token in PAT"), Failure::NotNow);
         assert_eq!(
             ended.sent(GITHUB, |_| Err::<u8, _>(unknown())),
             Err("the GitHub sign in expired".into())
@@ -7744,6 +7983,86 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_request_is_looked_at_for_what_a_lost_answer_did() {
+        let answers = Mutex::new(
+            vec![
+                json!({"node": {"state": "MERGED", "isDraft": false, "headRef": null,
+                    "viewerCanDeleteHeadRef": false,
+                    "headRepository": {"nameWithOwner": "o/n"}}}),
+                json!({"node": {"state": "OPEN", "isDraft": true,
+                    "headRef": {"id": "REF_1"}, "viewerCanDeleteHeadRef": true,
+                    "headRepository": {"nameWithOwner": "o/n"}}}),
+                json!({"node": {"state": "ODD"}}),
+            ]
+            .into_iter(),
+        );
+        let mut client = Client::new(Box::new(move |_| {
+            Ok(json!({ "data": answers.lock().unwrap().next().unwrap() }))
+        }));
+        let repository = Repository::new("o", "n");
+        let merged = client.pull_look(&repository, "PR_1").unwrap();
+        assert_eq!(
+            merged,
+            PullLook {
+                state: PullState::Merged,
+                draft: false,
+                head_ref_id: None,
+                head_ref_gone: true
+            }
+        );
+        let open = client.pull_look(&repository, "PR_1").unwrap();
+        assert_eq!(open.state, PullState::Open);
+        assert!(open.draft && !open.head_ref_gone);
+        assert_eq!(open.head_ref_id.as_deref(), Some("REF_1"));
+        assert!(client.pull_look(&repository, "PR_1").is_err());
+    }
+
+    #[test]
+    fn a_closed_connection_is_said_in_words() {
+        use std::io::{Error, ErrorKind};
+        let closed = ureq::Error::Io(Error::new(
+            ErrorKind::UnexpectedEof,
+            "peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof",
+        ));
+        assert_eq!(
+            lost(&closed),
+            "GitHub did not answer: the connection was closed before the answer came"
+        );
+        assert_eq!(Failure::of(&lost(&closed)), Failure::Unknown);
+        let linked = ureq::Error::Io(Error::other("odd: https://example.com/docs#odd"));
+        assert_eq!(lost(&linked), "GitHub did not answer: odd");
+    }
+
+    #[test]
+    fn an_answer_that_is_no_json_is_said_in_words() {
+        let said = |status: u16, text: &str| {
+            let body = ureq::Body::builder().data(text.to_owned());
+            let mut response = ureq::http::Response::builder()
+                .status(status)
+                .body(body)
+                .unwrap();
+            json_of(&mut response)
+        };
+        assert_eq!(said(200, "{\"a\": 1}"), Ok(json!({"a": 1})));
+        for (text, words) in [
+            ("", "its answer was empty"),
+            ("<html>Bad</html>", "its answer was a web page, not data"),
+            (
+                "upstream down",
+                "its answer was text, not data: upstream down",
+            ),
+        ] {
+            let error = said(502, text).unwrap_err();
+            assert_eq!(
+                error,
+                format!("GitHub answered 502 Bad Gateway with no JSON: {words}")
+            );
+            assert_eq!(Failure::of(&error), Failure::Unknown);
+            assert!(!error.contains("line 1 column"), "{error}");
+        }
+    }
+
+    #[test]
     fn a_connection_that_failed_is_told_from_an_answer_that_was_lost() {
         use std::io::{Error, ErrorKind};
         let io = |kind| ureq::Error::Io(Error::from(kind));
@@ -7790,6 +8109,7 @@ mod tests {
             side: Side::Right,
             line: Some(4),
             start_line: None,
+            start_side: None,
             body: "why?".into(),
         };
         let error = Client::new(Box::new(answer)).comment("PR", None, &new);
@@ -7873,6 +8193,7 @@ mod tests {
             side: Side::Right,
             line: Some(4),
             start_line: None,
+            start_side: None,
             body: "why?".into(),
         };
         let posted = client.comment("PR_1", None, &new).unwrap();

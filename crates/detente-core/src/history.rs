@@ -29,6 +29,8 @@ pub struct Blamed {
     pub path: PathBuf,
     /// The commit before that one and the file's path in it; `None` when it added the file.
     pub previous: Option<(String, PathBuf)>,
+    /// The line's number in the file in that commit, 0-based.
+    pub line: usize,
     /// The clone's history starts at the commit (a shallow clone), so an earlier one may have
     /// changed the line.
     pub or_earlier: bool,
@@ -79,7 +81,7 @@ impl Repo {
         text: Option<&str>,
     ) -> Result<Vec<Blamed>, Error> {
         let shown = path.to_string_lossy();
-        let mut args = vec!["blame", "--line-porcelain"];
+        let mut args = vec!["-c", "core.quotePath=false", "blame", "--line-porcelain"];
         let rev = rev.map(|rev| self.revision("blame", rev)).transpose()?;
         match (rev, text) {
             (Some(rev), _) => args.push(rev),
@@ -315,7 +317,10 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
             continue;
         }
         let Some(at) = current.as_mut() else {
-            let hash = line.split(' ').next().unwrap_or_default();
+            // The commit, then the line's number in it and in the file asked about.
+            let mut words = line.split(' ');
+            let hash = words.next().unwrap_or_default();
+            let number = words.next().and_then(|n| n.parse::<usize>().ok());
             current = Some(Blamed {
                 hash: hash.to_owned(),
                 author: String::new(),
@@ -323,6 +328,7 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
                 summary: String::new(),
                 path: path.to_owned(),
                 previous: None,
+                line: number.unwrap_or(1).saturating_sub(1),
                 or_earlier: false,
             });
             continue;
@@ -333,15 +339,51 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
             "author-time" => at.time = value.parse().unwrap_or(0),
             "boundary" => at.or_earlier = true,
             "summary" => at.summary = value.to_owned(),
-            "filename" => at.path = PathBuf::from(value),
+            "filename" => at.path = unquoted(value),
             "previous" => {
                 let previous = value.split_once(' ');
-                at.previous = previous.map(|(hash, path)| (hash.to_owned(), PathBuf::from(path)));
+                at.previous = previous.map(|(hash, path)| (hash.to_owned(), unquoted(path)));
             }
             _ => {}
         }
     }
     blamed
+}
+
+/// The path git writes as `name`: in quotes when it has a quote, a backslash, or a control
+/// character, those with a backslash.
+fn unquoted(name: &str) -> PathBuf {
+    let within = (name.strip_prefix('"')).and_then(|name| name.strip_suffix('"'));
+    let Some(within) = within else {
+        return PathBuf::from(name);
+    };
+    let mut bytes = within.bytes();
+    let mut path = Vec::new();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            path.push(byte);
+            continue;
+        }
+        path.push(match bytes.next() {
+            Some(b'a') => 7,
+            Some(b'b') => 8,
+            Some(b't') => b'\t',
+            Some(b'n') => b'\n',
+            Some(b'v') => 11,
+            Some(b'f') => 12,
+            Some(b'r') => b'\r',
+            Some(digit @ b'0'..=b'3') => {
+                // Three digits.
+                let rest = bytes.by_ref().take(2);
+                rest.fold(digit - b'0', |value, next| {
+                    value.wrapping_mul(8).wrapping_add(next.wrapping_sub(b'0'))
+                })
+            }
+            Some(byte) => byte,
+            None => break,
+        });
+    }
+    PathBuf::from(String::from_utf8_lossy(&path).into_owned())
 }
 
 #[cfg(test)]
@@ -412,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn blame_tells_where_a_shallow_clone_s_history_starts() {
+    fn a_shallow_clone_tells_where_its_history_starts() {
         let (_dir, whole) = repo();
         let into = tempfile::tempdir().unwrap();
         let from = format!("file://{}", whole.root().display());
@@ -431,6 +473,14 @@ mod tests {
             .map(|line| (line.summary.as_str(), line.or_earlier))
             .collect();
         assert_eq!(said, [("rename", true), ("again", false)]);
+        let cut = |commits: Vec<crate::graph::Commit>| -> Vec<_> {
+            (commits.into_iter().map(|c| (c.subject, c.cut))).collect()
+        };
+        let starts = [("again".to_owned(), false), ("rename".to_owned(), true)];
+        assert_eq!(cut(repo.graph(true, 10).unwrap()), starts);
+        assert!(repo.commit("HEAD~").unwrap().cut && !repo.commit("HEAD").unwrap().cut);
+        let whole = cut(whole.graph(false, 10).unwrap());
+        assert!(whole.iter().all(|(_, cut)| !cut), "{whole:?}");
     }
 
     #[test]
@@ -459,6 +509,12 @@ mod tests {
             (&blamed[0].hash, &blamed[0].path)
         );
 
+        // Each has its number in its commit, not where lines above it moved it.
+        let numbers = |blamed: &[Blamed]| blamed.iter().map(|l| l.line).collect::<Vec<_>>();
+        assert_eq!(numbers(&blamed), [0, 1]);
+        let moved = repo.blame(None, b, Some("new\none\n")).unwrap();
+        assert_eq!(numbers(&moved)[1], 0);
+
         // Unsaved text: changed and added lines are not committed yet.
         let blamed = repo.blame(None, b, Some("one\nTWO\nthree\n")).unwrap();
         let committed: Vec<bool> = blamed.iter().map(Blamed::committed).collect();
@@ -470,6 +526,31 @@ mod tests {
             .unwrap();
         assert_eq!(blamed.len(), 2);
         assert!(repo.blame(Some("-x"), b, None).is_err(), "not a revision");
+    }
+
+    #[test]
+    fn blame_reads_names_that_git_quotes() {
+        assert_eq!(unquoted("a b.txt"), Path::new("a b.txt"));
+        assert_eq!(
+            unquoted(r#""a\"b\\c\td\0013\303\251.txt""#),
+            Path::new("a\"b\\c\td\u{1}3\u{e9}.txt")
+        );
+
+        let (_dir, repo) = repo();
+        let git = |args: &[&str]| repo.git(args).unwrap();
+        for name in ["\u{e9}t\u{e9}.txt", "a\"b\\.txt"] {
+            let path = Path::new(name);
+            for text in ["one\n", "ONE\n"] {
+                std::fs::write(repo.root().join(path), text).unwrap();
+                git(&["add", "--", name]);
+                let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+                git(&[&who[..], &["commit", "-qm", text]].concat());
+            }
+            let blamed = repo.blame(None, path, None).unwrap();
+            assert_eq!(blamed[0].path, path);
+            let previous = blamed[0].previous.as_ref().unwrap();
+            assert_eq!(previous.1, path, "{previous:?}");
+        }
     }
 
     #[test]

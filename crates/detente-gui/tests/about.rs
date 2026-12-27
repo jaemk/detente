@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{
-    Client, Event, Hiding, PullRequest, PullState, Repository, Subscription, TimelineItem,
+    Client, Event, Hiding, MergeMethod, PullRequest, PullState, Repository, Subscription,
+    TimelineItem,
 };
 use detente_gui::diff::{DiffView, GitHub, PeopleChange, PullAction};
 use detente_gui::instance::Instance;
@@ -46,6 +47,10 @@ struct Hub {
     refuses: Mutex<bool>,
     /// Whether it takes a comment, when its answer to one is lost.
     loses: Mutex<Option<bool>>,
+    /// The pull request as it is looked at once an answer was lost (`node`); null fails it.
+    look: Mutex<Value>,
+    /// The pull requests of the repository as they are looked through for a revert (`node`).
+    reverts: Mutex<Value>,
 }
 
 impl Hub {
@@ -62,6 +67,16 @@ impl Hub {
             }
             let name = query.split(") {").nth(1).unwrap_or_default().trim();
             let name = name.split('(').next().unwrap_or_default().to_owned();
+            if name == "updateIssue" {
+                let mut issue = self.issue.lock().unwrap();
+                for name in ["title", "body"] {
+                    let now = &body["variables"][name];
+                    if now.is_string() {
+                        issue.retain(|(had, _)| *had != name);
+                        issue.push((name, now.clone()));
+                    }
+                }
+            }
             let sent = (name, body["variables"].clone());
             self.sent.lock().unwrap().push(sent);
             let comment = json!({"__typename": "IssueComment", "id": "C_9", "url": "c9",
@@ -78,6 +93,15 @@ impl Hub {
             }
             json!({"revertPullRequest": {"revertPullRequest": {"number": 13}},
                 "addComment": {"commentEdge": {"node": comment}}})
+        } else if query.contains("... on PullRequest { state isDraft") {
+            match &*self.look.lock().unwrap() {
+                Value::Null => return Err("not read".into()),
+                node => json!({ "node": node }),
+            }
+        } else if query.contains("baseRefName: $branch") {
+            json!({"repository": {"pullRequests": {"nodes": []}}})
+        } else if query.contains("pullRequests(first: 20") {
+            json!({ "node": *self.reverts.lock().unwrap() })
         } else if query.contains("issueOrPullRequest(number: $number) { __typename }") {
             // Asked of a link: 7 is an issue, whatever is shown.
             let kind = match body["variables"]["number"].as_u64() {
@@ -90,6 +114,15 @@ impl Hub {
                 "issueOrPullRequest": *self.about.lock().unwrap()}})
         } else if query.contains("... on Issue { comments(last: 50)") {
             json!({"node": {"comments": {"nodes": *self.comments.lock().unwrap()}}})
+        } else if query.contains("... on Issue { title body }") {
+            let mut node = json!({"title": "Crash", "body": "It does."});
+            for (name, value) in &*self.issue.lock().unwrap() {
+                node[name] = value.clone();
+            }
+            if body["variables"]["id"] == "R_1" {
+                node = json!({"body": "Fine"});
+            }
+            json!({ "node": node })
         } else if query.contains("milestones(") {
             json!({"repository": {"milestones": {"nodes": [
                 {"id": "MI_1", "number": 1, "title": "1.0"},
@@ -284,6 +317,162 @@ fn a_merged_pull_request_is_reverted_and_its_branch_restored(cx: &mut TestAppCon
         diff.and_then(|diff| Some(diff.read(cx).pull.as_ref()?.number))
     });
     assert_eq!(opened, Some(13));
+}
+
+/// What a change said that failed, not what reading the pull request again after it did: the
+/// hub reads no pull request.
+fn action_error(vcx: &mut VisualTestContext, diff: &Entity<DiffView>) -> Option<String> {
+    sync_error(vcx, diff).filter(|said| !said.starts_with("could not refresh"))
+}
+
+fn looked_at(state: &str, draft: bool, branch: bool) -> Value {
+    json!({"state": state, "isDraft": draft, "viewerCanDeleteHeadRef": branch,
+        "headRef": if branch { json!({"id": "REF_1"}) } else { Value::Null },
+        "headRepository": {"nameWithOwner": "o/n"}})
+}
+
+#[gpui::test]
+fn what_github_may_have_done_is_looked_at_and_said_when_it_cannot_be_told(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let (_dir, _head, diff, vcx) = show(cx, &hub, PullState::Open);
+    *hub.loses.lock().unwrap() = Some(false);
+
+    // It was closed, though the answer was lost.
+    *hub.look.lock().unwrap() = looked_at("CLOSED", false, false);
+    assert_eq!(act(vcx, &diff, PullAction::Close), None);
+    assert_eq!(action_error(vcx, &diff), None);
+    let state = vcx.update(|_, cx| diff.read(cx).pull.as_ref().map(|p| p.state));
+    assert_eq!(state, Some(PullState::Closed));
+    assert_eq!(
+        hub.sent(),
+        [("closePullRequest".to_owned(), json!({"pull": "PR_12"}))]
+    );
+
+    // It is still open: it may have been closed, and what to do is said.
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().state = PullState::Open));
+    *hub.look.lock().unwrap() = looked_at("OPEN", false, false);
+    act(vcx, &diff, PullAction::Close);
+    let said = sync_error(vcx, &diff).unwrap();
+    assert!(
+        said.starts_with("the pull request may have been closed, look before"),
+        "{said}"
+    );
+
+    // It cannot be looked at: the same.
+    *hub.look.lock().unwrap() = Value::Null;
+    act(vcx, &diff, PullAction::Close);
+    let said = sync_error(vcx, &diff).unwrap();
+    assert!(
+        said.starts_with("the pull request may have been closed, look before"),
+        "{said}"
+    );
+
+    // A merge is told by the state.
+    *hub.look.lock().unwrap() = looked_at("MERGED", false, false);
+    let squash = PullAction::Merge(MergeMethod::Squash);
+    assert_eq!(act(vcx, &diff, squash), None);
+    assert_eq!(action_error(vcx, &diff), None);
+    let state = vcx.update(|_, cx| diff.read(cx).pull.as_ref().map(|p| p.state));
+    assert_eq!(state, Some(PullState::Merged));
+
+    // What GitHub refuses is not looked at: it was not done.
+    hub.sent();
+    *hub.loses.lock().unwrap() = None;
+    *hub.refuses.lock().unwrap() = true;
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().state = PullState::Open));
+    act(vcx, &diff, PullAction::Close);
+    assert_eq!(
+        sync_error(vcx, &diff).as_deref(),
+        Some("could not close: not allowed")
+    );
+}
+
+#[gpui::test]
+fn a_revert_whose_answer_was_lost_is_found_before_another_is_offered(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.about.lock().unwrap() = json!({"__typename": "PullRequest", "id": "PR_12",
+        "pullState": "MERGED", "headRefName": "fix", "headRefOid": "abc", "headRef": null,
+        "isCrossRepository": false});
+    let (_dir, _head, diff, vcx) = show(cx, &hub, PullState::Merged);
+    *hub.loses.lock().unwrap() = Some(false);
+    let node = |number: u64, mine: bool| {
+        json!({"title": "Fix", "repository": {"pullRequests": {"nodes": [
+            {"number": number, "title": "Revert \"Fix\"", "viewerDidAuthor": mine,
+             "createdAt": "2100-01-01T00:00:00Z"}]}}})
+    };
+    // Not there: it may be, and the pull request is read again.
+    *hub.reverts.lock().unwrap() = node(20, false);
+    act(vcx, &diff, PullAction::Revert);
+    let said = sync_error(vcx, &diff).unwrap();
+    assert!(
+        said.starts_with("the pull request may have been reverted, look before"),
+        "{said}"
+    );
+
+    // There: it is opened, as when the answer came.
+    *hub.reverts.lock().unwrap() = node(13, true);
+    assert_eq!(act(vcx, &diff, PullAction::Revert), None);
+    assert_eq!(action_error(vcx, &diff), None);
+    let opened = vcx.update(|_, cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        let diff = window.workspace.read(cx).diff(2).cloned();
+        diff.and_then(|diff| Some(diff.read(cx).pull.as_ref()?.number))
+    });
+    assert_eq!(opened, Some(13));
+}
+
+#[gpui::test]
+fn a_merged_pull_request_with_its_branch_still_there_offers_to_delete_it(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let (_dir, _head, diff, vcx) = show(cx, &hub, PullState::Merged);
+    fn branch(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, id: Option<&str>) {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                d.pull.as_mut().unwrap().head_ref_id = id.map(str::to_owned);
+                cx.notify();
+            })
+        });
+    }
+    actions(vcx, &diff);
+    assert!(
+        vcx.debug_bounds("delete-merged-branch").is_none(),
+        "none to delete"
+    );
+
+    branch(vcx, &diff, Some("REF_1"));
+    vcx.run_until_parked();
+    // It asks first.
+    click(vcx, "delete-merged-branch");
+    assert_eq!(hub.sent(), []);
+    assert!(vcx.debug_bounds("delete-merged-branch").is_none());
+    click(vcx, "confirm-delete-branch");
+    assert_eq!(
+        hub.sent(),
+        [("deleteRef".to_owned(), json!({"branch": "REF_1"}))]
+    );
+    assert!(
+        vcx.debug_bounds("delete-merged-branch").is_none(),
+        "it is deleted"
+    );
+
+    // A lost answer is told by the branch being gone, or said when it is not.
+    branch(vcx, &diff, Some("REF_1"));
+    actions(vcx, &diff);
+    *hub.loses.lock().unwrap() = Some(false);
+    *hub.look.lock().unwrap() = looked_at("MERGED", false, true);
+    click(vcx, "delete-merged-branch");
+    click(vcx, "confirm-delete-branch");
+    let said = sync_error(vcx, &diff).unwrap();
+    assert!(
+        said.starts_with("the pull request may have been left without its branch"),
+        "{said}"
+    );
+    *hub.look.lock().unwrap() = looked_at("MERGED", false, false);
+    branch(vcx, &diff, Some("REF_1"));
+    actions(vcx, &diff);
+    click(vcx, "delete-merged-branch");
+    click(vcx, "confirm-delete-branch");
+    assert_eq!(action_error(vcx, &diff), None);
 }
 
 #[gpui::test]
@@ -766,16 +955,14 @@ fn an_issue_s_edit_sends_what_was_changed_and_keeps_what_is_typed_meanwhile(
         vcx.update(|window, cx| title.update(cx, |t, cx| t.set_value(text, window, cx)));
     };
     // Someone else edits the description on GitHub meanwhile, which is not undone.
-    let mut edited = vec![("viewerCanUpdate", json!(true)), ("body", json!("Often."))];
-    *hub.issue.lock().unwrap() = edited.clone();
+    let edited = ("body", json!("Often."));
+    hub.issue.lock().unwrap().push(edited);
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.read_issue(cx)));
     vcx.run_until_parked();
     assert!(!vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)));
     write(vcx, "Crash at start");
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(window, cx)));
     write(vcx, "Crash at start on Linux");
-    edited.push(("title", json!("Crash at start")));
-    *hub.issue.lock().unwrap() = edited;
     vcx.run_until_parked();
     let sent = |title: &str| {
         let vars = json!({"issue": "I_7", "title": title});
@@ -784,14 +971,55 @@ fn an_issue_s_edit_sends_what_was_changed_and_keeps_what_is_typed_meanwhile(
     assert_eq!(hub.sent(), [sent("Crash at start")]);
     // More was typed while it was sent: the boxes stay, until that is saved too.
     assert!(texts(vcx).is_some());
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(window, cx)));
     vcx.run_until_parked();
     assert_eq!(hub.sent(), [sent("Crash at start on Linux")]);
     assert!(texts(vcx).is_none());
 
+    // Left while it was saved, it is not kept as text not saved, unless more was typed.
+    for (more, unsaved) in [("", false), (", twice", true)] {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.edit_issue(window, cx);
+                let list = ws.pull_list.as_ref().unwrap();
+                let (title, _) = list.issue.as_ref().unwrap().texts.clone().unwrap();
+                title.update(cx, |t, cx| t.set_value("Crash at the end", window, cx));
+                ws.save_issue_texts(window, cx);
+                let typed = format!("Crash at the end{more}");
+                title.update(cx, |t, cx| t.set_value(typed, window, cx));
+                ws.close_issue(window, cx);
+            })
+        });
+        vcx.run_until_parked();
+        assert_eq!(hub.sent(), [sent("Crash at the end")]);
+        assert_eq!(vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)), unsaved);
+        hub.issue
+            .lock()
+            .unwrap()
+            .retain(|(name, _)| *name != "title");
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_issue_edit(cx)));
+    }
+
+    // GitHub's answer lost, it may have been saved.
+    *hub.loses.lock().unwrap() = Some(false);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_issue(window, cx)));
+    let (title, _) = texts(vcx).unwrap();
+    vcx.update(|window, cx| title.update(cx, |t, cx| t.set_value("Crashes", window, cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(window, cx)));
+    vcx.run_until_parked();
+    let may = "the title and description may have been saved, look before you send it again: GitHub \
+               did not answer: timeout: global";
+    assert_eq!(reply(vcx, &ws).1.as_deref(), Some(may));
+    assert!(texts(vcx).is_some());
+    *hub.loses.lock().unwrap() = None;
+    hub.sent();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_issue_edit(cx)));
+
     // With nothing changed there is nothing to send.
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_issue(window, cx)));
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(window, cx)));
     vcx.run_until_parked();
     assert_eq!(hub.sent(), []);
     assert!(texts(vcx).is_none());
@@ -861,6 +1089,43 @@ fn an_issue_is_closed_with_what_is_written(cx: &mut TestAppContext) {
     );
     let sent: Vec<_> = hub.sent().into_iter().map(|(name, _)| name).collect();
     assert_eq!(sent, ["addComment"]);
+    // The number that was not taken is there to be mended.
+    click(vcx, "issue-close-duplicate");
+    let error = reply(vcx, &ws).1;
+    let refused = "not changed: an issue cannot be a duplicate of itself";
+    assert_eq!(error.as_deref(), Some(refused));
+
+    // The second click of a double click on Close issue is not the answer to its question.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.ask_issue_close(true, cx)));
+    vcx.run_until_parked();
+    let at = vcx.debug_bounds("issue-completed").unwrap().center();
+    vcx.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: gpui::MouseButton::Left,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    vcx.simulate_event(gpui::MouseUpEvent {
+        position: at,
+        button: gpui::MouseButton::Left,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+    });
+    vcx.run_until_parked();
+    assert_eq!(hub.sent(), []);
+    click(vcx, "issue-completed");
+    assert_eq!(hub.sent().len(), 1);
+
+    // What GitHub did not answer may have been done.
+    *hub.loses.lock().unwrap() = Some(false);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.ask_issue_close(true, cx)));
+    vcx.run_until_parked();
+    click(vcx, "issue-completed");
+    let error = reply(vcx, &ws).1;
+    let lost = "the issue may have been changed, look before you send it again: \
+                GitHub did not answer: timeout: global";
+    assert_eq!(error.as_deref(), Some(lost));
 }
 
 #[gpui::test]
@@ -886,6 +1151,23 @@ fn a_comment_on_an_issue_whose_answer_was_lost_is_looked_for(cx: &mut TestAppCon
         })
     };
     let before = shown(vcx);
+
+    // What is typed while a comment is sent is left in the box, without what was sent.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let shown = ws.pull_list.as_ref().unwrap().issue.as_ref();
+            let reply = shown.unwrap().reply.clone();
+            let write = |text: &str, window: &mut gpui::Window, cx: &mut gpui::App| {
+                reply.update(cx, |reply, cx| reply.set_value(text.to_owned(), window, cx));
+            };
+            write("First.", window, cx);
+            ws.post_issue_comment(window, cx);
+            write("First.Second", window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(reply(vcx, &ws), ("Second".into(), None));
+    assert_eq!(shown(vcx), before + 1);
 
     // GitHub has it: the issue read again shows it.
     *hub.loses.lock().unwrap() = Some(true);

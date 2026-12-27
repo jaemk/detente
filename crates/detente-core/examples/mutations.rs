@@ -17,6 +17,7 @@ fn main() -> Result<(), String> {
         side: Side::Right,
         line: Some(2),
         start_line: Some(1),
+        start_side: None,
         body: "probe".into(),
     };
     let results = [
