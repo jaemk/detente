@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use detente_core::branches::Branch;
 use detente_core::git::Repo;
-use detente_core::graph::{Commit, Label, Lanes, lanes};
+use detente_core::graph::{Commit, Label, Lanes, branch_of, lanes};
 use detente_core::operation::{Operation, Started};
 use detente_core::wait::Wait;
 use gpui::assets::IconName;
@@ -28,7 +28,7 @@ use gpui::{
 
 pub use rebase::{Planning, Rebased};
 
-use crate::branches::{Choice, GitChoice};
+use crate::branches::{Choice, GitChoice, On};
 use crate::workspace::{View, Workspace};
 use crate::{Cancel, Confirm, GRAPH_CONTEXT, SearchCommits, SelectNext, SelectPrevious};
 
@@ -311,17 +311,14 @@ impl GraphView {
 
     fn show_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(rev) = self.selected.clone() {
-            window.dispatch_action(Box::new(crate::ShowCommitDiff { rev }), cx);
+            let root = self.repo.root().to_path_buf();
+            window.dispatch_action(Box::new(crate::ShowCommitDiff { root, rev }), cx);
         }
     }
 
-    /// The branch checked out, when its commit is listed.
+    /// The branch checked out as the graph was read, also when its commit is not listed.
     fn branch(&self) -> Option<&str> {
-        let mut labels = self.commits.iter().flat_map(|c| &c.labels);
-        labels.find_map(|label| match label {
-            Label::Branch(name, true) => Some(name.as_str()),
-            _ => None,
-        })
+        self.state.as_deref().and_then(branch_of)
     }
 
     /// What a right click on `commit` offers: `(title, action)`, with `None` between groups.
@@ -330,10 +327,14 @@ impl GraphView {
             Some((title, Box::new(GitChoice(choice, self.repo.clone()))))
         };
         let hash = commit.hash.clone();
-        let show = crate::ShowCommitDiff { rev: hash.clone() };
-        let pull = crate::PullOfCommit { rev: hash.clone() };
+        let of = || (self.repo.root().to_path_buf(), hash.clone());
+        let (root, rev) = of();
+        let show = crate::ShowCommitDiff { root, rev };
+        let (root, rev) = of();
+        let pull = crate::PullOfCommit { root, rev };
         let copy = crate::CopyText { text: hash.clone() };
-        let compare = crate::CompareWithRevision { rev: hash.clone() };
+        let (root, rev) = of();
+        let compare = crate::CompareWithRevision { root, rev };
         let mut items = vec![
             Some((
                 "Show Changes".to_owned(),
@@ -371,16 +372,26 @@ impl GraphView {
             if remote.is_some() && self.commits.iter().flat_map(|c| &c.labels).any(local) {
                 continue;
             }
+            let (kind, short) = match &remote {
+                Some(remote) => ("remotes", format!("{remote}/{name}")),
+                None => ("heads", name.clone()),
+            };
+            let tag = |label: &Label| matches!(label, Label::Tag(tag) if *tag == short);
+            let short = match self.commits.iter().flat_map(|c| &c.labels).any(tag) {
+                true => format!("{kind}/{short}"),
+                false => short,
+            };
             let branch = Branch {
                 name,
                 remote,
+                short,
                 current: false,
                 folder: None,
                 twin: false,
                 subject: String::new(),
                 age: String::new(),
             };
-            named.get_or_insert(branch.rev());
+            named.get_or_insert(branch.short.clone());
             items.push(choice(
                 format!("Switch to {}", branch.rev()),
                 Choice::Switch(branch),
@@ -406,25 +417,28 @@ impl GraphView {
         }
         items.push(None);
         // The menu names it, or shows its commits.
-        let on = self.branch().map(str::to_owned);
+        let on = On {
+            still: Some(self.branch().map(str::to_owned)),
+            ..On::default()
+        };
         if let (Some(branch), Some(false)) = (self.branch(), has) {
             let rev = named.unwrap_or_else(|| hash.clone());
             let shown = crate::short_rev(&rev);
             items.push(choice(
                 format!("Merge {shown} into {branch}"),
-                Choice::Start(Operation::Merge, rev.clone(), Some(on.clone())),
+                Choice::Start(Operation::Merge, rev.clone(), on.clone()),
             ));
             items.push(choice(
                 format!("Rebase {branch} onto {shown}"),
-                Choice::Start(Operation::Rebase, rev, Some(on.clone())),
+                Choice::Start(Operation::Rebase, rev, on.clone()),
             ));
         }
         if has != Some(true) {
-            let pick = Choice::Start(Operation::CherryPick, hash.clone(), Some(on.clone()));
+            let pick = Choice::Start(Operation::CherryPick, hash.clone(), on.clone());
             items.push(choice("Cherry-Pick".into(), pick));
         }
         if has != Some(false) {
-            let revert = Choice::Start(Operation::Revert, hash.clone(), Some(on.clone()));
+            let revert = Choice::Start(Operation::Revert, hash.clone(), on.clone());
             items.push(choice("Revert".into(), revert));
             let edit = Choice::Edit(hash.clone());
             items.push(choice("Interactive Rebase from Here...".into(), edit));
@@ -536,6 +550,7 @@ impl GraphView {
             })
             .child(drawn(lanes.clone(), colors(cx)))
             .children(labels::drawn(at, &commit.labels, narrow, cx))
+            .children(commit.cut.then(|| cut_chip(muted)))
             .child(
                 h_flex()
                     .flex_1()
@@ -586,6 +601,17 @@ impl GraphView {
             }));
         Some(row.into_any_element())
     }
+}
+
+/// What is by a commit that a shallow clone's history starts at.
+pub(crate) fn cut_chip(color: gpui::Hsla) -> impl IntoElement {
+    crate::chrome::chip("shallow", color)
+        .id("shallow")
+        .debug_selector(|| "shallow".into())
+        .tooltip(|window, cx| {
+            let why = "This shallow clone's history starts here: every file of it is as added";
+            gpui::component::tooltip::Tooltip::new(why).build(window, cx)
+        })
 }
 
 /// Whether `label` says that its commit is the one checked out.
@@ -685,6 +711,11 @@ impl Render for GraphView {
             1 => "1 commit".into(),
             n if self.more => format!("the newest {n} commits"),
             n => format!("{n} commits"),
+        };
+        let cut = !found && self.commits.iter().any(|commit| commit.cut);
+        let shown = match cut {
+            true => format!("{shown}, older ones not fetched"),
+            false => shown,
         };
         let header = h_flex()
             .flex_none()

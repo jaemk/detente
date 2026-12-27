@@ -663,3 +663,56 @@ fn what_a_hook_says_at_length_is_shown_from_its_end(cx: &mut TestAppContext) {
     let copied = vcx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied, Some(said));
 }
+
+#[gpui::test]
+fn a_stack_is_pushed_once_asked(cx: &mut TestAppContext) {
+    let (_dir, ours, _) = clones();
+    for name in ["low", "top"] {
+        git(&ours, &["switch", "-qc", name]);
+        commit(&ours, name);
+    }
+    let (ws, vcx) = open(cx, &ours);
+    let ask = |vcx: &mut VisualTestContext| {
+        ws.update(vcx, |ws, _| ws.notice = None);
+        vcx.dispatch_action(detente_gui::PushStack);
+        vcx.run_until_parked();
+        vcx.pending_prompt()
+    };
+    let there = |name: &str| {
+        git(
+            &ours,
+            &["log", "-1", "--format=%s", &format!("origin/{name}")],
+        )
+    };
+    let (title, detail) = ask(vcx).expect("a question");
+    assert_eq!(title, "Push 2 branches not on the remote yet?");
+    let lines =
+        "Not on the remote yet:\nlow to origin/low: 1 commit\ntop to origin/top: 2 commits\n";
+    assert!(detail.starts_with(lines), "{detail}");
+    vcx.simulate_prompt_answer("Push");
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "pushed origin/low and origin/top");
+    assert_eq!([there("low"), there("top")], ["low", "top"]);
+    assert!(ask(vcx).is_none());
+    assert_eq!(notice(vcx, &ws), "top and the branches below it are pushed");
+
+    // One amended replaces what it had, beside one that is new.
+    git(&ours, &["branch", "new", "low"]);
+    git(&ours, &["commit", "-q", "--amend", "-m", "better"]);
+    let (title, detail) = ask(vcx).expect("a question");
+    assert_eq!(title, "Push 1 branch of the stack?");
+    let lines = "top to origin/top: 1 commit, replacing 1\nNot on the remote yet:\nnew to ";
+    assert!(detail.starts_with(lines), "{detail}");
+    // An answer is of the branch it was asked about.
+    git(&ours, &["switch", "-q", "low"]);
+    vcx.simulate_prompt_answer("Push");
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "top is not checked out any more");
+    assert_eq!(there("top"), "top");
+    git(&ours, &["switch", "-q", "top"]);
+    ask(vcx);
+    vcx.simulate_prompt_answer("Push New Ones Too");
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "pushed origin/top and origin/new");
+    assert_eq!([there("new"), there("top")], ["low", "better"]);
+}

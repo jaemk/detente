@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::history::is_empty_tree;
 use detente_core::staging::{
-    ChangedLines, ChangedPath, CommitAs, Staged, StagedAndSubmodules, staged_of,
+    ChangedLines, ChangedPath, CommitAs, Moved, Staged, StagedAndSubmodules, staged_of,
 };
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Escape, Textarea};
@@ -15,6 +15,7 @@ use gpui::component::spinner::Spinner;
 use gpui::component::tooltip::Tooltip;
 
 use super::*;
+use crate::chrome::Answers as _;
 
 /// What [`DiffView::read_staging`] read the shown file's staged lines from: its path, and the
 /// stamps of it and of the index.
@@ -27,41 +28,46 @@ pub enum Discard {
     File(ChangedPath, bool),
     /// With the file's stamp when they were chosen: they are not those lines once it changes.
     Lines(ChangedPath, ChangedLines, Stamp),
-    /// The commit a submodule is at, for the one `HEAD` has; whether it goes forward to that.
-    Submodule(PathBuf, bool),
+    /// How a submodule is, for the commit `HEAD` has.
+    Submodule(PathBuf, Moved),
 }
 
 impl Discard {
     /// `the changes of a.rs`, `the new file a.rs`, `3 lines of a.rs`.
     pub fn what(&self) -> String {
         match self {
-            Discard::File(file, true) => format!("the new file {}", file.path.display()),
-            Discard::File(file, false) => format!("the changes of {}", file.path.display()),
+            Discard::File(file, true) => format!("the new file {}", path_text(&file.path)),
+            Discard::File(file, false) => format!("the changes of {}", path_text(&file.path)),
             Discard::Lines(file, lines, _) => {
-                let path = file.path.display();
+                let path = path_text(&file.path);
                 match lines.removed.len() + lines.added.len() {
                     1 => format!("a changed line of {path}"),
                     count => format!("{count} changed lines of {path}"),
                 }
             }
-            Discard::Submodule(path, _) => format!("the commit {} is at", path.display()),
+            Discard::Submodule(path, _) => format!("the commit {} is at", path_text(path)),
         }
     }
 
     /// What is asked first, and the answer that does it.
     fn question(&self) -> (String, &'static str) {
         match self {
-            Discard::Submodule(path, true) => {
-                let path = path.display();
-                (
-                    format!("Update {path} to the later commit recorded?"),
-                    "Update",
-                )
-            }
-            Discard::Submodule(path, false) => {
-                let path = path.display();
-                let question = format!("Update {path} to the commit recorded, and leave its own?");
-                (question, "Update")
+            Discard::Submodule(path, moved) => {
+                let path = path_text(path);
+                match moved {
+                    Moved::Behind => (
+                        format!("Update {path} to the later commit recorded?"),
+                        "Update",
+                    ),
+                    Moved::Away | Moved::Within => (
+                        format!("Update {path} to the commit recorded, and leave its own?"),
+                        "Update",
+                    ),
+                    Moved::Gone => (
+                        format!("Check out {path} again, at the commit recorded?"),
+                        "Check Out",
+                    ),
+                }
             }
             _ => (format!("Discard {}?", self.what()), "Discard"),
         }
@@ -72,9 +78,8 @@ impl Discard {
 pub struct StagingState {
     /// How much of each changed file is staged.
     pub files: BTreeMap<PathBuf, Staged>,
-    /// The submodules at another commit than `HEAD` has for them, and whether staging one takes
-    /// its commit back.
-    submodules: BTreeMap<PathBuf, bool>,
+    /// The submodules that changed.
+    submodules: BTreeMap<PathBuf, Moved>,
     /// How much of each file the diff lists is, and the files with something staged that it does
     /// not list ([`DiffView::match_staged`]).
     listed: Vec<Staged>,
@@ -104,6 +109,8 @@ pub struct StagingState {
     turn: u64,
     /// Files whose box was clicked while it was, and whether to stage them, for once it is done.
     waiting: Vec<(Vec<ChangedPath>, bool)>,
+    /// Whether to commit once the index is read after the change being made to it.
+    commit_waits: bool,
     /// Whether the files whose boxes were clicked are staged, shown so until the index is read.
     clicked: BTreeMap<PathBuf, bool>,
     /// Why the last commit was not made, as git or its hook said it.
@@ -158,6 +165,7 @@ impl StagingState {
             committing: None,
             turn: 0,
             waiting: Vec::new(),
+            commit_waits: false,
             clicked: BTreeMap::new(),
             error: None,
             asking: None,
@@ -326,6 +334,14 @@ impl DiffView {
             self.staging.lines_of = Some(of);
             self.staging.lines = lines;
             cx.notify();
+        }
+        if std::mem::take(&mut self.staging.commit_waits) {
+            let result = match self.pr.sync_error.is_some() {
+                // What was to be committed is not staged.
+                true => Ok(()),
+                false => self.commit(window, cx),
+            };
+            self.report(result, cx);
         }
         still
     }
@@ -540,6 +556,14 @@ impl DiffView {
             let path = self.files[at].path.display();
             return Err(format!("{path} has a conflict: resolve it first"));
         }
+        if let [index] = *indexes
+            && self.submodule(index) == Some(Moved::Within)
+        {
+            let path = path_text(&self.files[index].path);
+            return Err(format!(
+                "{path} only has changes of its own: commit them in it first"
+            ));
+        }
         let files: Vec<ChangedPath> = (indexes.iter())
             .filter_map(|&i| self.changed_path(i))
             .collect();
@@ -647,8 +671,14 @@ impl DiffView {
             return Err("it has a conflict: resolve it first".into());
         }
         let file = self.changed_path(index).ok_or("no such file")?;
-        if let Some(&later) = self.staging.submodules.get(&file.path) {
-            self.ask_discard(Discard::Submodule(file.path, later), cx);
+        if let Some(moved) = self.submodule(index) {
+            if moved == Moved::Within {
+                let path = path_text(&file.path);
+                return Err(format!(
+                    "{path} only has changes of its own: discard them in it"
+                ));
+            }
+            self.ask_discard(Discard::Submodule(file.path, moved), cx);
             return Ok(());
         }
         let new = (self.files.get(index)).is_some_and(|file| file.status == Status::Added);
@@ -792,6 +822,11 @@ impl DiffView {
                 false => Err(error),
             }
         })?;
+        if self.staging.working && self.staging.committing.is_none() {
+            // What was just staged goes with it.
+            self.staging.commit_waits = true;
+            return Ok(());
+        }
         if let Some(why) = self.uncommittable(cx) {
             return Err(why.into());
         }
@@ -977,6 +1012,16 @@ impl DiffView {
                 IconName::Square,
                 "Stage an earlier commit of the submodule (Stage All leaves it out)",
             ),
+            (false, false)
+                if indexes
+                    .iter()
+                    .all(|&i| self.submodule(i) == Some(Moved::Within)) =>
+            {
+                (
+                    IconName::Square,
+                    "Changes in the submodule: commit them in it first",
+                )
+            }
             (false, false) => (IconName::Square, "Stage"),
         };
         let color = match some || all {
@@ -999,23 +1044,29 @@ impl DiffView {
     /// Whether staging file `index` takes a submodule back to an earlier commit than the index
     /// has, as after a pull.
     fn goes_back(&self, index: usize) -> bool {
-        let path = self.files.get(index).map(|file| &file.path);
-        path.is_some_and(|path| self.staging.submodules.get(path) == Some(&true))
+        self.submodule(index) == Some(Moved::Behind)
     }
 
-    /// `indexes` without the files that are only staged when asked for by themselves.
+    /// How file `index` changed when it is a submodule.
+    fn submodule(&self, index: usize) -> Option<Moved> {
+        let path = &self.files.get(index)?.path;
+        self.staging.submodules.get(path).copied()
+    }
+
+    /// `indexes` without the files that are only staged when asked for by themselves, or in the
+    /// submodule they are.
     pub(super) fn staged_together(&self, mut indexes: Vec<usize>) -> Vec<usize> {
-        indexes.retain(|&index| !self.goes_back(index));
+        let alone = |index| matches!(self.submodule(index), Some(Moved::Behind | Moved::Within));
+        indexes.retain(|&index| !alone(index));
         indexes
     }
 
     /// The button that asks to discard file `index`, or to update it when it is a submodule.
     pub(super) fn discard_button(&self, index: usize, cx: &mut Context<Self>) -> Button {
-        let path = self.files.get(index).map(|file| &file.path);
-        let moved = path.is_some_and(|path| self.staging.submodules.contains_key(path));
-        let (icon, tooltip) = match moved {
-            true => (IconName::RefreshCw, "Update the submodule..."),
-            false => (IconName::Undo2, "Discard its changes..."),
+        let (icon, tooltip) = match self.submodule(index) {
+            Some(Moved::Within) => (IconName::Undo2, "Its changes are discarded in it"),
+            Some(_) => (IconName::RefreshCw, "Update the submodule..."),
+            None => (IconName::Undo2, "Discard its changes..."),
         };
         Button::new(("discard", index))
             .ghost()
@@ -1061,7 +1112,7 @@ impl DiffView {
                         .label(yes)
                         .tooltip_with_action(yes, &crate::Confirm, rows)
                         .debug_selector(|| "discard-yes".into())
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_answer(cx.listener(|this, _, window, cx| {
                             let result = this.discard(window, cx);
                             this.report(result, cx);
                         })),

@@ -128,7 +128,7 @@ impl Workspace {
             self.open(repo.clone(), None, path, None, None, window, cx)?;
             return self.list_pulls_opened(&repo, window, cx);
         }
-        let keeps = self.keeps_tabs(cx);
+        let keeps = self.keeps_tabs(repo.root(), cx);
         if keeps && self.restore_tabs(repo.root(), window, cx) {
             self.keep_tabs_of(repo.root(), cx);
             return self.list_pulls_opened(&repo, window, cx);
@@ -165,7 +165,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let keeps = self.keeps_tabs(cx);
+        let keeps = self.keeps_tabs(repo.root(), cx);
         if !(keeps && self.restore_tabs(repo.root(), window, cx)) {
             self.show_first(repo, first?, window, cx)?;
         }
@@ -175,12 +175,16 @@ impl Workspace {
         self.list_pulls_opened(repo, window, cx)
     }
 
-    /// Whether a folder the user opens here has its tabs kept: a window opened on a file, or an
-    /// agent's, does not keep them.
-    fn keeps_tabs(&self, cx: &App) -> bool {
+    /// Whether the folder at `root` the user opens here has its tabs kept: a window opened on a
+    /// file, or an agent's, does not keep them, nor does a second one on the repository.
+    fn keeps_tabs(&self, root: &Path, cx: &Context<Self>) -> bool {
+        let own = cx.entity_id();
         self.tabs().next().is_none()
             && self.session.is_none()
             && crate::settings::settings(cx).restore_tabs
+            && !(crate::instance::workspaces(cx).iter())
+                .filter(|other| other.entity_id() != own)
+                .any(|other| other.read(cx).keeps_tabs_of(root))
     }
 
     fn show_first(
@@ -281,6 +285,9 @@ impl Workspace {
             crate::Start::Link { link, .. } => return self.follow_link(&link, window, cx),
             crate::Start::Conflicts(session, repo) => {
                 record_recent(repo.root(), cx);
+                if self.conflicts_elsewhere(repo.root(), cx) {
+                    return;
+                }
                 self.open_conflicts(session, Some(repo), window, cx).err()
             }
         };

@@ -87,6 +87,8 @@ pub struct FileTree {
     shown: Option<(PathBuf, Option<String>)>,
     /// Every file of the repository, from its root.
     files: Vec<PathBuf>,
+    /// Those of them that are repositories of their own.
+    repositories: HashSet<PathBuf>,
     /// `files` and `made` by directory.
     dir: Dir,
     /// The directories made here, listed though git knows no file in them.
@@ -132,7 +134,7 @@ pub struct FileTree {
     /// Whether Refresh asked for the files again; the open directories are kept.
     stale: bool,
     /// The tree's focus, made the first time it is drawn.
-    focus: Option<FocusHandle>,
+    pub(crate) focus: Option<FocusHandle>,
     /// The row the keys move, by path.
     pub cursor: Option<PathBuf>,
     /// Whether the column lists the repository's files while a diff with a file list shows,
@@ -216,6 +218,7 @@ fn read_status(
 /// What [`list`] reads: the files, the work tree's marks, and what it has checked out.
 struct Listed {
     files: Vec<PathBuf>,
+    repositories: HashSet<PathBuf>,
     /// They and the directories they are in.
     dir: Dir,
     marks: BTreeMap<PathBuf, char>,
@@ -226,7 +229,13 @@ struct Listed {
 /// marks, and what it has checked out.
 fn list(root: &Path, rev: Option<&str>) -> Result<Listed, detente_core::git::Error> {
     let repo = Repo::discover(root)?;
-    let mut files = repo.files(rev)?;
+    let (mut files, repositories) = match rev {
+        None => {
+            let found = repo.files_and_repositories()?;
+            (found.files, found.repositories)
+        }
+        Some(_) => (repo.files(rev)?, Vec::new()),
+    };
     // A revision has no changes to mark.
     let (marks, checkout) = match rev {
         None => {
@@ -241,13 +250,15 @@ fn list(root: &Path, rev: Option<&str>) -> Result<Listed, detente_core::git::Err
         .filter(|(path, mark)| **mark == 'D' && !listed.contains(path))
         .map(|(path, _)| path.clone())
         .collect();
-    if !deleted.is_empty() {
-        files.extend(deleted);
-        files.sort();
-    }
+    // So are the repositories in it: each opens in a window of its own.
+    files.extend(deleted);
+    files.extend(repositories.iter().cloned());
+    files.sort();
+    files.dedup();
     Ok(Listed {
         dir: Dir::new(&files),
         files,
+        repositories: repositories.into_iter().collect(),
         marks,
         checkout,
     })
@@ -260,6 +271,7 @@ impl Default for FileTree {
             width: TREE_WIDTH,
             shown: None,
             files: Vec::new(),
+            repositories: HashSet::new(),
             made: Vec::new(),
             expanded: HashSet::new(),
             others: HashMap::new(),
@@ -329,9 +341,7 @@ impl FileTree {
     /// marked.
     fn files_changed(&self, marks: &BTreeMap<PathBuf, char>) -> bool {
         let listed = |path: &PathBuf| self.files.binary_search(path).is_ok();
-        // A repository inside the work tree is marked as its directory, and not listed.
-        let file = |path: &PathBuf| !path.as_os_str().as_encoded_bytes().ends_with(b"/");
-        marks.keys().any(|path| file(path) && !listed(path))
+        marks.keys().any(|path| !listed(path))
             || self.marks.iter().any(|(path, mark)| {
                 matches!(mark, '?' | 'A' | 'D' | 'U') && !marks.contains_key(path) && listed(path)
             })
@@ -629,6 +639,7 @@ impl Workspace {
         match listed {
             Ok(listed) => {
                 self.tree.files = listed.files;
+                self.tree.repositories = listed.repositories;
                 self.tree.dir = listed.dir;
                 self.tree.set_marks(listed.marks);
                 self.tree.checkout = listed.checkout;
@@ -636,6 +647,7 @@ impl Workspace {
             }
             Err(error) => {
                 self.tree.files.clear();
+                self.tree.repositories.clear();
                 self.tree.dir = Dir::default();
                 self.tree.checkout = None;
                 self.tree.set_marks(BTreeMap::new());
@@ -666,10 +678,17 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Lists the files again after `change` was made to them, with the cursor on what it made
-    /// and the directories open that were.
-    pub(crate) fn tree_changed(&mut self, change: &Change, cx: &mut Context<Self>) {
+    /// Lists the files again after `change` was made to those of the work tree at `root`, with
+    /// the cursor on what it made and the directories open that were.
+    pub(crate) fn tree_changed(&mut self, root: &Path, change: &Change, cx: &mut Context<Self>) {
         let tree = &mut self.tree;
+        if tree.root() != Some(root) {
+            // Another's are listed now.
+            if let Some(expanded) = tree.others.get_mut(root) {
+                *expanded = change.applied(expanded.drain()).into_iter().collect();
+            }
+            return;
+        }
         tree.expanded = change.applied(tree.expanded.drain()).into_iter().collect();
         tree.made = change.applied(tree.made.drain(..));
         if let Some((path, folder)) = change.row() {
@@ -895,17 +914,49 @@ impl Workspace {
         let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
             return;
         };
-        self.tree.expanded.extend(filetree::parents(&path));
-        if dir {
-            self.tree.expanded.insert(path.clone());
-        }
-        self.tree.rebuild();
-        if let Some(at) = self.tree.rows.iter().position(|r| r.path == path) {
-            self.tree.cursor = Some(path);
-            self.tree.scroll.scroll_to_item(at, ScrollStrategy::Center);
+        let open = filetree::parents(&path);
+        let open = open.into_iter().chain(dir.then(|| path.clone()));
+        let of = self.tree_subject(cx).map(|(root, _, _)| root);
+        match of.filter(|root| self.tree.root() != Some(root)) {
+            // Its files are still being listed.
+            Some(root) => {
+                self.tree.others.entry(root).or_default().extend(open);
+                self.tree.cursor = Some(path);
+                self.tree.reveal = self.tree.cursor.clone();
+            }
+            None => {
+                self.tree.expanded.extend(open);
+                self.tree.rebuild();
+                if let Some(at) = self.tree.rows.iter().position(|r| r.path == path) {
+                    self.tree.cursor = Some(path);
+                    self.tree.scroll.scroll_to_item(at, ScrollStrategy::Center);
+                }
+            }
         }
         window.focus(&self.tree_focus(cx), cx);
         cx.notify();
+    }
+
+    /// [`Self::reveal_in_tree`] for `reveal.path` of the repository at `reveal.root`. The tree
+    /// lists the shown view's: one of that repository's views, the file's when it has one, comes
+    /// to the front when another repository's is there.
+    pub(crate) fn reveal_path(
+        &mut self,
+        reveal: &crate::RevealPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let crate::RevealPath { root, path, dir } = reveal;
+        if (self.tree_subject(cx)).is_none_or(|(shown, _, _)| shown != *root) {
+            let of = self.tabs().filter_map(|tab| {
+                let info = self.info(tab, cx);
+                (info.repo == *root).then_some((info.path != *path, tab.id))
+            });
+            if let Some((_, view)) = of.min() {
+                let _ = self.focus_view(Some(view), None, window, cx);
+            }
+        }
+        self.reveal_in_tree(Some(path.clone()), *dir, window, cx);
     }
 
     /// The tree's focus handle.
@@ -1042,11 +1093,16 @@ impl Workspace {
         if of_tree {
             self.tree.cursor = Some(path.clone());
         }
+        let within = root.join(&path);
+        if rev.is_none() && within.join(".git").exists() {
+            // A submodule: its files are listed in a window of its own.
+            return self.show_in_window(within, cx);
+        }
         let deleted = !typed && rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
         let asked = self.next_show();
         // A file of the work tree is there before the next key, which is typed for it: a large one
         // too when its name was typed.
-        if !deleted && rev.is_none() && (typed || small(&root.join(&path))) {
+        if !deleted && rev.is_none() && (typed || small(&within)) {
             let repo = Repo::at(root);
             let read = Opened::File(repo.read(None, &path).ok());
             let read = Ok((repo, None, read));
@@ -1510,6 +1566,7 @@ impl Workspace {
         let icon = Icon::from(match row.dir {
             true if row.open => IconName::FolderOpen,
             true => IconName::Folder,
+            false if self.tree.repositories.contains(&row.path) => IconName::FolderGit2,
             false => file_icon(&row.name),
         })
         .xsmall()
@@ -1550,6 +1607,7 @@ impl Workspace {
             })
             .on_drag(
                 DraggedFile {
+                    root: root.map(Path::to_path_buf).unwrap_or_default(),
                     path: row.path.clone(),
                 },
                 |file, _, _, cx| cx.new(|_| file.clone()),
@@ -1590,7 +1648,7 @@ impl Workspace {
 impl Render for DraggedFile {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let name = crate::chrome::name_text(&self.path);
         div()
             .px_2()
             .py_1()
@@ -1600,7 +1658,7 @@ impl Render for DraggedFile {
             .bg(theme.list_active)
             .text_sm()
             .text_color(theme.foreground)
-            .child(name.into_owned())
+            .child(name)
     }
 }
 

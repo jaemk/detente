@@ -194,6 +194,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `s` | `SquashCommit` | Add the selected commit of a rebase to the one before, with both messages. |
 | `f` | `FixupCommit` | Add the selected commit of a rebase to the one before, dropping its message. |
 | `d` | `DropCommit` | Leave the selected commit out of a rebase. |
+| `b` | `MoveBranches` | Move the other branches at the commits of a rebase along, or leave them where they are. |
 | `alt-up` | `MoveCommitUp` | Move the selected commit of a rebase before the one over it. |
 | `alt-down` | `MoveCommitDown` | Move the selected commit of a rebase after the one under it. |
 | `secondary-enter` | `StartRebase` | Rebase the commits as they are listed. |
@@ -908,6 +909,7 @@ These are in the menus or the command palette, and can be given keys.
 | `PullCommits` | List a pull request's commits, to show what one of them changes. |
 | `PullOfLine` | Open the pull request that the commit which last changed the cursor's line came from. |
 | `PushBranch` | Push the shown repository's branch to its upstream, or to a new branch of its name. |
+| `PushStack` | Ask to push the shown repository's branch with those at the commits below it, as the branches of a stack are. |
 | `RebaseBranch` | List branches to rebase the one checked out onto one. |
 | `RenameBranch` | List the shown repository's branches to rename one. |
 | `ReportIssue` | Open the issue tracker in the browser. |

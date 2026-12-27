@@ -190,6 +190,28 @@ fn the_graph_lists_commits_and_shows_what_one_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_shallow_clone_says_that_older_commits_were_not_fetched(cx: &mut TestAppContext) {
+    let whole = repo();
+    let into = tempfile::tempdir().unwrap();
+    let from = format!("file://{}", whole.path().display());
+    git(into.path(), &["clone", "-q", "--depth", "1", &from, "c"]);
+    let (ws, graph, vcx) = open(cx, &into.path().join("c"));
+    assert_eq!(subjects(vcx, &graph), ["second"]);
+    assert!(vcx.debug_bounds("shallow").is_some());
+
+    click(vcx, "graph-view");
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone());
+    assert!(vcx.debug_bounds("commit-bar").is_some());
+    click(vcx, "previous-commit");
+    let said = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    let why = "older commits were not fetched: this clone is shallow";
+    assert_eq!(said.as_deref(), Some(why));
+}
+
+#[gpui::test]
 fn a_search_lists_commits_and_leads_back_to_the_graph(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();
@@ -239,6 +261,21 @@ fn a_search_lists_commits_and_leads_back_to_the_graph(cx: &mut TestAppContext) {
     let before = selected(vcx);
     vcx.simulate_keystrokes("up up up down down");
     assert_ne!(selected(vcx), before);
+}
+
+#[gpui::test]
+fn a_commit_found_is_picked_into_the_branch_that_is_not_listed(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, graph, vcx) = open(cx, d);
+    vcx.update(|window, cx| graph.update(cx, |g, cx| g.search_for("aside", window, cx)));
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.run_until_parked();
+    assert_eq!(subjects(vcx, &graph), ["aside"]);
+    choose(vcx, &ws, &graph, "aside", "Cherry-Pick");
+    assert_eq!(git(d, &["log", "-1", "--format=%s", "main"]), "aside");
+    let said = notice(vcx, &ws);
+    assert!(said.starts_with("cherry-picked "), "{said}");
 }
 
 #[gpui::test]
@@ -718,4 +755,49 @@ fn a_narrow_graph_shows_fewer_labels(cx: &mut TestAppContext) {
     // One, and a count of the rest.
     assert_eq!(shown(720.), [true, true, false, false]);
     assert_eq!(shown(1400.), [true, true, true, false]);
+}
+
+#[gpui::test]
+fn the_branches_at_the_commits_move_along_when_ticked(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    commit(d, "third", "third", "third");
+    commit(d, "fourth", "fourth", "fourth");
+    let (ws, graph, vcx) = open(cx, d);
+    let moves = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            graph
+                .read(cx)
+                .planning
+                .as_ref()
+                .unwrap()
+                .plan
+                .moves_branches
+        })
+    };
+    // None is there to move.
+    choose(vcx, &ws, &graph, "third", EDIT);
+    assert!(vcx.debug_bounds("move-branches").is_none());
+    keys(vcx, "b");
+    assert!(!moves(vcx));
+    keys(vcx, "escape");
+
+    git(d, &["branch", "low", "HEAD~1"]);
+    let low = git(d, &["rev-parse", "low"]);
+    choose(vcx, &ws, &graph, "second", EDIT);
+    keys(vcx, "b");
+    assert!(moves(vcx));
+    keys(vcx, "b");
+    assert!(!moves(vcx));
+    click(vcx, "move-branches");
+    assert!(moves(vcx));
+    keys(vcx, "d");
+    click(vcx, "rebase-start");
+    let said = notice(vcx, &ws);
+    let ends = format!(", with low (was at {}) moved along", &low[..8]);
+    assert!(said.ends_with(&ends), "{said}");
+    assert_eq!(
+        git(d, &["rev-parse", "low"]),
+        git(d, &["rev-parse", "HEAD~1"])
+    );
 }

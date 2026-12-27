@@ -16,7 +16,7 @@ pub(crate) enum Subject {
     Patch(u64),
     /// The window's findings.
     Findings,
-    /// A pull request, by number.
+    /// A pull request, by its tab's id: two repositories' can have one number.
     Pull(u64),
     /// A run of tests, by its tab's id.
     Tests(u64),
@@ -29,7 +29,7 @@ impl Subject {
             Subject::Tour(id) => ("tour", id),
             Subject::Patch(id) => ("patch", id),
             Subject::Findings => ("findings", 0),
-            Subject::Pull(number) => ("pull", number),
+            Subject::Pull(view) => ("pull", view),
             Subject::Tests(view) => ("tests", view),
         }
     }

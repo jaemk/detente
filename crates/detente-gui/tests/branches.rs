@@ -164,6 +164,46 @@ fn branches_are_switched_made_renamed_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(branches(), "main");
 }
 
+#[gpui::test]
+fn commits_made_on_no_branch_are_asked_about_before_they_are_left(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["switch", "-q", "--detach"]);
+    commit(d, "three\n");
+    let at = git(d, &["rev-parse", "--short=7", "HEAD"]);
+    let (ws, vcx) = open(cx, d);
+    let switch = |vcx: &mut VisualTestContext, answer: &str| {
+        list(vcx, detente_gui::SwitchBranch);
+        choose(vcx, &ws, "old");
+        let (title, detail) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Leave 1 commit on no branch?");
+        assert!(
+            detail.ends_with(&format!("keeps it, up to {at}.")),
+            "{detail}"
+        );
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+    };
+    switch(vcx, "Cancel");
+    assert_eq!(head(d), "");
+
+    // It is what the changes in the way are asked about after.
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    switch(vcx, "Leave");
+    let (title, _) = vcx.pending_prompt().expect("another question");
+    assert_eq!(title, "Stash your changes and switch to old?");
+    vcx.simulate_prompt_answer("Stash and Switch");
+    vcx.run_until_parked();
+    assert_eq!(head(d), "old");
+
+    git(d, &["switch", "-q", "--detach", &at]);
+    switch(vcx, "New Branch...");
+    vcx.simulate_input("kept");
+    choose(vcx, &ws, "New branch kept");
+    assert_eq!(head(d), "kept");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "three");
+}
+
 /// What the palette lists once `text` is typed over what is there.
 fn typed(vcx: &mut VisualTestContext, ws: &Entity<Workspace>, text: &str) -> Vec<String> {
     vcx.simulate_keystrokes("secondary-a backspace");
@@ -471,4 +511,74 @@ fn a_remote_s_branch_that_differs_is_offered_to_merge(cx: &mut TestAppContext) {
     list(vcx, detente_gui::RebaseBranch);
     choose(vcx, &ws, "origin/old");
     assert!(notice(vcx, &ws).starts_with("rebased onto origin/old"));
+}
+
+/// [`repo`] with branches `low` and `top`, each a commit on the one before from `old`, `top`
+/// checked out.
+fn stack() -> tempfile::TempDir {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["switch", "-q", "old"]);
+    for name in ["low", "top"] {
+        git(d, &["switch", "-qc", name]);
+        std::fs::write(d.join(name), name).unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", name]);
+    }
+    dir
+}
+
+#[gpui::test]
+fn a_rebase_asks_whether_the_branches_under_it_move_along(cx: &mut TestAppContext) {
+    let dir = stack();
+    let d = dir.path();
+    let at = |rev: &str| git(d, &["rev-parse", &format!("refs/heads/{rev}")]);
+    let [low, top] = ["low", "top"].map(at);
+    let (ws, vcx) = open(cx, d);
+    let ask = |vcx: &mut VisualTestContext| {
+        list(vcx, detente_gui::RebaseBranch);
+        choose(vcx, &ws, "main");
+        vcx.pending_prompt()
+    };
+    let (title, detail) = ask(vcx).expect("a question");
+    assert_eq!(title, "Move low along?");
+    assert!(
+        detail.starts_with("It is at a commit to rebase"),
+        "{detail}"
+    );
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!([at("low"), at("top")], [low.clone(), top.clone()]);
+
+    ask(vcx);
+    vcx.simulate_prompt_answer("Leave");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert!(said.starts_with("rebased onto main, was at "), "{said}");
+    assert_eq!(at("low"), low);
+    assert_eq!(git(d, &["rev-parse", "top~2"]), at("main"));
+    git(d, &["reset", "-q", "--hard", &top]);
+
+    // With changes in the way the answer is kept for after that question.
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    ask(vcx);
+    vcx.simulate_prompt_answer("Move Along");
+    vcx.run_until_parked();
+    let (title, _) = vcx.pending_prompt().expect("another question");
+    assert_eq!(title, "Stash your changes and rebase?");
+    git(d, &["checkout", "-q", "a.rs"]);
+    std::fs::write(d.join("top"), "mine\n").unwrap();
+    vcx.simulate_prompt_answer("Stash and Rebase");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    let ends = format!(
+        ", with low (was at {}) moved along, and put your changes back",
+        &low[..8]
+    );
+    assert!(said.ends_with(&ends), "{said}");
+    assert_eq!(git(d, &["rev-parse", "top~1"]), at("low"));
+
+    // On it already, there is nothing to ask.
+    git(d, &["checkout", "-q", "--", "top"]);
+    assert!(ask(vcx).is_none(), "{}", notice(vcx, &ws));
 }

@@ -118,6 +118,14 @@ fn options(shell: &OsStr) -> &'static [&'static str] {
     }
 }
 
+/// What has `shell` read the startup files it reads for a login, where it can, and run a command.
+pub(crate) fn login_options(shell: &OsStr) -> &'static [&'static str] {
+    match options(shell) {
+        ["-i", "-c"] => &["-c"],
+        _ => &["-l", "-c"],
+    }
+}
+
 /// `text` as one word for any shell.
 fn quoted(text: &OsStr) -> OsString {
     let mut word = b"'".to_vec();
@@ -217,6 +225,15 @@ printf '\0detente-env\0PATH=%s\0ASKED=%s\0PWD=/x\0\0detente-env\0' "$PATH" "$DET
             read,
             [pair("A", "1=2"), pair("B", "line\nline"), pair("C", "")]
         );
+    }
+
+    #[test]
+    fn a_shell_is_given_the_options_it_takes() {
+        let of = |shell: &str| login_options(OsStr::new(shell)).join(" ");
+        assert_eq!(of("/bin/zsh"), "-l -c");
+        assert_eq!(of("fish"), "-l -c");
+        assert_eq!(of("/bin/tcsh"), "-c");
+        assert_eq!(of("/usr/bin/csh"), "-c");
     }
 
     #[test]

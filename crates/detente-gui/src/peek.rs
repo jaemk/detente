@@ -131,7 +131,7 @@ impl Peek {
                 div()
                     .flex_1()
                     .truncate_path()
-                    .child(format!("{}:{line}", to.path.display())),
+                    .child(format!("{}:{line}", crate::chrome::path_text(&to.path))),
             )
             .when(self.choices.len() > 1, |d| {
                 d.child(format!("{} of {}", self.chosen + 1, self.choices.len()))

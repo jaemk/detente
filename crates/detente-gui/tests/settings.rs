@@ -1134,6 +1134,14 @@ fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppC
     assert!(vcx.debug_bounds("settings-agentterminal-default").is_some());
     enter(vcx);
     assert_eq!(read(), file("https://a.example"));
+
+    // A box only gone to takes the file's too, and writes nothing over it.
+    click(vcx, "settings-weburl");
+    write(&path, &file("https://c.example"), 3);
+    vcx.update(|_, cx| settings::reload(cx));
+    vcx.run_until_parked();
+    enter(vcx);
+    assert_eq!(read(), file("https://c.example"));
 }
 
 #[gpui::test]

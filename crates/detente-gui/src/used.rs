@@ -62,7 +62,7 @@ impl Used {
         let label = tab.view.label(cx);
         let title = tab.view.title(cx);
         let doc = match &what {
-            What::Again(Reopen::Code { path, .. }) => path.display().to_string(),
+            What::Again(Reopen::Code { path, .. }) => crate::chrome::path_text(path),
             _ => title.strip_prefix("detente: ").unwrap_or(&title).to_owned(),
         };
         Used {

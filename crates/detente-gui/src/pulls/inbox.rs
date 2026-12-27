@@ -69,17 +69,19 @@ fn key(notice: &Notice) -> (String, String) {
 }
 
 impl Workspace {
-    /// Shows the inbox in the For You tab, in place of a search.
+    /// Shows the inbox in the For You tab, in place of a search, and gives it the keys.
     pub fn show_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut().filter(|list| !list.inbox.shown) else {
             return;
         };
         list.inbox.shown = true;
-        list.cursor = None;
+        list.cursor = Some(0);
+        let focus = list.focus.clone();
         if !list.for_you.search.is_empty() {
             list.for_you.start(list.for_you.concern);
             self.type_search("", window, cx);
         }
+        window.focus(&focus, cx);
         self.read_inbox(false, cx);
     }
 
@@ -118,10 +120,13 @@ impl Workspace {
                         let notices = by_repository(notices);
                         let at = (list.cursor.filter(|_| list.inbox.shown))
                             .and_then(|at| Some((at, list.inbox.notices.get(at)?.id.clone())));
+                        let some = !notices.is_empty();
                         if let Some((at, id)) = at {
                             // The keys stay at the notification they were at.
                             list.cursor = (notices.iter().position(|n| n.id == id))
-                                .or((!notices.is_empty()).then(|| at.min(notices.len() - 1)));
+                                .or(some.then(|| at.min(notices.len() - 1)));
+                        } else if list.inbox.shown {
+                            list.cursor = list.cursor.filter(|_| some).map(|_| 0);
                         }
                         list.inbox.notices = notices;
                         list.inbox.more = more;
@@ -138,7 +143,7 @@ impl Workspace {
     }
 
     /// Opens what the notification at `at` is about, here when the app shows it, else in the
-    /// browser, and marks it read.
+    /// browser, and marks it read. The keys are at it until what is opened takes them.
     pub fn open_notice(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut() else {
             return;
@@ -146,8 +151,11 @@ impl Workspace {
         let Some(notice) = list.inbox.notices.get(at).cloned() else {
             return;
         };
+        list.cursor = Some(at);
+        window.focus(&list.focus, cx);
         match detente_core::links::shown_here(&notice.url) {
-            true => self.open_page(&notice.url, window, cx),
+            // One in no folder here is offered to be cloned, as in the lists.
+            true => self.follow_link(&notice.url, window, cx),
             false => cx.open_url(&notice.url),
         }
         if let Some(list) = self.pull_list.as_mut()
@@ -196,11 +204,13 @@ impl Workspace {
         };
         let host = first.repository.host.clone();
         let mut taken: Vec<Notice> = list.inbox.notices.drain(at.clone()).collect();
+        let had_keys = list.cursor.is_some_and(|c| at.contains(&c));
         let left = list.inbox.notices.len();
         list.cursor = list.cursor.filter(|_| left > 0).map(|c| match c {
             _ if c >= at.end => c - taken.len(),
             _ => c.min(at.start).min(left - 1),
         });
+        let went_to = list.cursor;
         list.inbox.finished.extend(taken.iter().map(key));
         let connect = cx.default_global::<GitHub>().clone();
         let done = cx.background_spawn(async move {
@@ -215,20 +225,34 @@ impl Workspace {
             result.map_err(|error| (taken.split_off(finished), error))
         });
         cx.spawn(async move |this, cx| {
-            let Err((kept, error)) = done.await else {
-                return;
-            };
+            let done = done.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(list) = this.pull_list.as_mut() else {
                     return;
                 };
                 let inbox = &mut list.inbox;
+                let Err((kept, error)) = done else {
+                    // It takes them again.
+                    if inbox.error.take().is_some() {
+                        cx.notify();
+                    }
+                    return;
+                };
+                // The keys are at the one they were at, back or not.
+                let at_keys = match had_keys && list.cursor == went_to {
+                    true => kept.first(),
+                    false => list.cursor.and_then(|c| inbox.notices.get(c)),
+                };
+                let at_keys = at_keys.map(|notice| notice.id.clone());
                 for notice in &kept {
                     inbox.finished.remove(&key(notice));
                 }
                 let start = at.start.min(inbox.notices.len());
                 inbox.notices.splice(start..start, kept);
                 inbox.notices = by_repository(std::mem::take(&mut inbox.notices));
+                if let Some(id) = at_keys {
+                    list.cursor = inbox.notices.iter().position(|n| n.id == id);
+                }
                 inbox.error = Some(error);
                 cx.notify();
             });
@@ -365,7 +389,10 @@ fn notice_icon(notice: &Notice, cx: &App) -> (IconName, gpui::Hsla) {
     match (notice.subject, state) {
         (Subject::Pull, Some(state)) => crate::chrome::pull_icon(state, notice.draft, cx),
         (Subject::Pull, None) => (IconName::GitPullRequest, muted),
-        (Subject::Issue, Some(state)) => crate::chrome::issue_icon(state == PullState::Open, cx),
+        (Subject::Issue, Some(state)) => {
+            let reason = notice.state_reason.as_deref();
+            crate::chrome::issue_icon(state == PullState::Open, reason, cx)
+        }
         (Subject::Issue, None) => (IconName::CircleDot, muted),
         (Subject::Commit, _) => (IconName::GitCommitHorizontal, muted),
         (Subject::Release, _) => (IconName::Tag, muted),

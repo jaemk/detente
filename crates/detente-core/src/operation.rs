@@ -110,6 +110,11 @@ impl Repo {
     /// it changed, or the opposite, a commit. One that fails without conflicts leaves things as
     /// they were.
     pub fn start_operation(&self, op: Operation, rev: &str) -> Result<Started, String> {
+        self.begin(op, rev, &[])
+    }
+
+    /// [`Self::start_operation`], with `set` before the command, settings (`-c`) for git.
+    pub(crate) fn begin(&self, op: Operation, rev: &str, set: &[&str]) -> Result<Started, String> {
         // A full hash is said by its start.
         let full = rev.len() >= 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
         let shown = if full { &rev[..8] } else { rev };
@@ -120,7 +125,8 @@ impl Repo {
         let rev = self.revision(op.command(), rev);
         let rev = rev.map_err(|e| failed(e.message))?;
         let merge = self.has_commit(&format!("{rev}^2"));
-        let mut args = vec![op.command()];
+        let mut args = set.to_vec();
+        args.push(op.command());
         match op {
             Operation::Merge | Operation::Revert => args.push("--no-edit"),
             Operation::Rebase => args.push("--quiet"),
@@ -273,7 +279,7 @@ impl Repo {
         let rebase = (self.operation() == Some(Operation::Rebase)).then(|| self.rebase_sides());
         let (onto, step) = rebase.unwrap_or_default();
         let ours = onto.or_else(|| {
-            let branch = self.text(&["symbolic-ref", "--short", "-q", "HEAD"]);
+            let branch = self.checked_out().ok();
             branch.or_else(|| self.name_commit("HEAD"))
         });
         let theirs = step

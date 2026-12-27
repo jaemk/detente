@@ -202,8 +202,14 @@ pub(crate) fn over_foot(bars: Vec<gpui::AnyElement>, cx: &App) -> Option<gpui::A
     Some(gpui::deferred(stack).into_any_element())
 }
 
-/// One part of a breadcrumb: clicked, it shows `to` in the file tree.
-fn crumb(at: usize, name: String, to: PathBuf, dir: bool) -> gpui::Stateful<gpui::Div> {
+/// One part of a breadcrumb: clicked, it shows `to` of the repository at `root` in the file tree.
+fn crumb(
+    at: usize,
+    name: String,
+    (root, to): (&Path, PathBuf),
+    dir: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let root = root.to_path_buf();
     div()
         .id(("crumb", at))
         .cursor_pointer()
@@ -211,6 +217,7 @@ fn crumb(at: usize, name: String, to: PathBuf, dir: bool) -> gpui::Stateful<gpui
         .child(name)
         .on_click(move |_, window, cx| {
             let reveal = crate::RevealPath {
+                root: root.clone(),
                 path: to.clone(),
                 dir,
             };
@@ -262,11 +269,11 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
     let mut parts: Vec<(String, PathBuf)> = Vec::new();
     for part in path.components() {
         let to = parts.last().map_or(PathBuf::new(), |(_, to)| to.clone());
-        let name = part.as_os_str().to_string_lossy().into_owned();
-        parts.push((name, to.join(part)));
+        parts.push((path_text(part.as_ref()), to.join(part)));
     }
     let file = parts.pop();
     let (absolute, relative) = (root.join(path), path.to_path_buf());
+    let (of, of_dirs, of_file) = (root.to_path_buf(), root.to_path_buf(), root.to_path_buf());
     // As wide as all of them when there is room; what is drawn is over it, once the width is known.
     let names = parts.iter().map(|(name, _)| crumb_dir(name.clone(), muted));
     let whole = h_flex().invisible().gap(CRUMB_GAP).children(names);
@@ -286,7 +293,8 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
             crumb_dir(rest, muted).flex_shrink(1.).min_w_0()
         });
         let dirs = (parts.into_iter().enumerate().skip(cut)).map(|(at, (name, to))| {
-            let part = crumb(at, name, to, true).debug_selector(move || format!("crumb-{at}"));
+            let part =
+                crumb(at, name, (&of_dirs, to), true).debug_selector(move || format!("crumb-{at}"));
             crumb_dir(part, muted)
         });
         h_flex()
@@ -313,6 +321,7 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
                 text: path.to_string_lossy().into_owned(),
             };
             let reveal = crate::RevealPath {
+                root: of.clone(),
                 path: relative.clone(),
                 dir: false,
             };
@@ -326,7 +335,7 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
         })
         .when(at_file > 0, |d| d.child(dirs))
         .children(file.map(|(name, to)| {
-            crumb(at_file, name, to, false)
+            crumb(at_file, name, (&of_file, to), false)
                 .debug_selector(|| "breadcrumb-file".into())
                 .min_w_0()
                 .truncate()
@@ -348,6 +357,7 @@ pub fn title_line(text: &str, cx: &App) -> impl IntoElement + use<> {
 /// The file or directory `name` on one line, taking the room there is. Cut short, it keeps its
 /// extension, and shows whole on hover.
 pub fn file_name(name: &str, cx: &App) -> gpui::Div {
+    let name = &*detente_core::invisible::name(name);
     /// The most characters an extension has, with its dot: a longer one is cut with the rest.
     const EXTENSION: usize = 8;
     let dot = (name.rfind('.')).filter(|dot| *dot > 0 && name[*dot..].chars().count() <= EXTENSION);
@@ -364,6 +374,17 @@ pub fn file_name(name: &str, cx: &App) -> gpui::Div {
             )
     };
     whole_on_hover(name.to_owned(), line, cx)
+}
+
+/// `path` as it is shown, on one line with nothing hidden in it.
+pub(crate) fn path_text(path: &Path) -> String {
+    detente_core::invisible::name(&path.to_string_lossy()).into_owned()
+}
+
+/// The name of the file or folder at `path` as it is shown, as [`path_text`].
+pub(crate) fn name_text(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| path_text(name.as_ref()))
 }
 
 /// `text` on one line, taking the room there is. Cut short, it shows whole on hover.
@@ -564,11 +585,13 @@ pub fn closed_icon(reason: Option<&str>) -> IconName {
     }
 }
 
-/// What stands for an open or closed issue, and its color.
-pub fn issue_icon(open: bool, cx: &App) -> (IconName, Hsla) {
-    match open {
-        true => (IconName::CircleDot, cx.theme().success),
-        false => (IconName::CircleCheck, cx.theme().info),
+/// What stands for an issue that is open, or closed for `reason` ([`closed_icon`]), and its color.
+pub fn issue_icon(open: bool, reason: Option<&str>, cx: &App) -> (IconName, Hsla) {
+    let icon = closed_icon(reason);
+    match icon {
+        _ if open => (IconName::CircleDot, cx.theme().success),
+        IconName::CircleSlash => (icon, cx.theme().muted_foreground),
+        _ => (icon, cx.theme().info),
     }
 }
 
@@ -608,14 +631,15 @@ fn label_box(hex: &str, cx: &App) -> gpui::Div {
 /// How wide [`field`] names what it shows, so that those under each other are in line.
 const FIELD_NAME: Pixels = px(84.);
 
+/// The height of a [`field`]'s first line.
+const FIELD_LINE: Pixels = px(20.);
+
 /// A row of a card about a pull request or an issue: `name`, and `shown` of it beside that, on as
 /// many lines as it takes. A button to change it goes after it, at the right.
 pub(crate) fn field(name: &'static str, shown: Vec<gpui::AnyElement>, cx: &App) -> gpui::Div {
     let muted = cx.theme().muted_foreground;
-    // As high as a button in the row.
-    let line = px(20.);
-    let name = h_flex().flex_none().w(FIELD_NAME).h(line).child(name);
-    let shown = (h_flex().flex_1().min_w_0().min_h(line))
+    let name = h_flex().flex_none().w(FIELD_NAME).h(FIELD_LINE).child(name);
+    let shown = (h_flex().flex_1().min_w_0().min_h(FIELD_LINE))
         .flex_wrap()
         .gap_1()
         .children(shown);
@@ -626,6 +650,11 @@ pub(crate) fn field(name: &'static str, shown: Vec<gpui::AnyElement>, cx: &App) 
         .text_xs()
         .child(name.text_color(muted))
         .child(shown)
+}
+
+/// The buttons at the end of a [`field`], level with its first line.
+pub(crate) fn field_end(buttons: impl IntoIterator<Item = gpui::AnyElement>) -> gpui::Div {
+    (h_flex().flex_none().h(FIELD_LINE).gap_2()).children(buttons)
 }
 
 /// What [`field`] shows where there is nothing.
@@ -748,6 +777,17 @@ pub trait PathText: Styled + Sized {
 }
 
 impl<E: Styled> PathText for E {}
+
+/// Where the file at `to` was moved from, short beside its path: only the directory it left when it
+/// kept its name (`src/old/`), only its old name in the same directory, else the path `from`.
+pub fn moved_from(from: &Path, to: &Path) -> String {
+    let dir = from.parent().filter(|dir| !dir.as_os_str().is_empty());
+    match (dir, from.file_name()) {
+        (Some(dir), name) if name == to.file_name() => format!("{}/", path_text(dir)),
+        (Some(dir), Some(name)) if to.parent() == Some(dir) => name_text(Path::new(name)),
+        _ => path_text(from),
+    }
+}
 
 /// The title `text` without the backticks [`title`] leaves out.
 pub fn plain_title(text: &str) -> String {
@@ -1027,6 +1067,22 @@ pub(crate) fn over_window(
     gpui::deferred(placed).with_priority(1).into_any_element()
 }
 
+/// What the button that answers a question does.
+pub(crate) trait Answers {
+    /// Has a click `act`, but for the second of a double click: the first may have asked the
+    /// question, with this button where that click was.
+    fn on_answer(self, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self;
+}
+
+impl Answers for Button {
+    fn on_answer(self, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click(move |event, window, cx| match event.click_count() {
+            0 | 1 => act(event, window, cx),
+            _ => cx.stop_propagation(),
+        })
+    }
+}
+
 /// Whether `event` on a link follows it: not a right-click or a long press.
 pub(crate) fn clicked(event: &gpui::ClickEvent) -> bool {
     match event {
@@ -1221,6 +1277,16 @@ pub(crate) fn half_page(list: &gpui::UniformListScrollHandle, rows: usize) -> is
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_file_names_what_changed_of_its_path() {
+        let from = |from: &str, to: &str| moved_from(Path::new(from), Path::new(to));
+        assert_eq!(from("src/old/a.rs", "src/new/a.rs"), "src/old/");
+        assert_eq!(from("src/a.rs", "src/b.rs"), "a.rs");
+        assert_eq!(from("src/old/a.rs", "src/new/b.rs"), "src/old/a.rs");
+        assert_eq!(from("a.rs", "src/a.rs"), "a.rs");
+        assert_eq!(from("a.rs", "b.rs"), "a.rs");
+    }
 
     #[test]
     fn a_long_name_is_cut() {

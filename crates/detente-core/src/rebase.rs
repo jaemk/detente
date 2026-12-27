@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::git::Repo;
+use crate::git::{Error, Repo};
 use crate::operation::Started;
 
 /// What the rebase does with a commit.
@@ -59,6 +59,15 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The other branches at the commits, each with its commit.
+    pub fn others(&self) -> Vec<(String, String)> {
+        let of = |step: &Step| {
+            let hash = step.hash.clone();
+            (step.branches.clone().into_iter()).map(move |name| (name, hash.clone()))
+        };
+        self.steps.iter().flat_map(of).collect()
+    }
+
     /// Why it cannot be done, when it cannot.
     pub fn problem(&self) -> Option<&'static str> {
         let kept = self.steps.iter().find(|s| s.action != Action::Drop);
@@ -121,6 +130,15 @@ pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// The setting for one rebase to move the branches at its commits `along`, or to leave them. As an
+/// option git knows it since 2.38, and refuses it before.
+pub(crate) fn moving(along: bool) -> &'static str {
+    match along {
+        true => "rebase.updateRefs=true",
+        false => "rebase.updateRefs=false",
+    }
+}
+
 /// Unlikely in a message, unlike the line breaks it has.
 const END: char = '\u{1e}';
 
@@ -169,24 +187,7 @@ impl Repo {
             ));
         }
         let unpushed = text(&["rev-list", &range, "--not", "--remotes"])?;
-        let current = text(&["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
-        let mut branches: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let refs = text(&[
-            "for-each-ref",
-            "--format=%(objectname) %(refname) %(worktreepath)",
-            "refs/heads",
-        ])?;
-        for line in refs.lines() {
-            let mut fields = line.splitn(3, ' ');
-            // The path is of a work tree that has it checked out.
-            if let (Some(hash), Some(name)) = (fields.next(), fields.next())
-                && fields.next().unwrap_or_default().is_empty()
-                && name != current
-            {
-                let name = name.trim_start_matches("refs/heads/").to_owned();
-                branches.entry(hash.to_owned()).or_default().push(name);
-            }
-        }
+        let mut branches = self.other_branches().map_err(|e| e.message)?;
         let format = format!("--format=%H%x00%an%x00%B{END}");
         let log = text(&[
             "log",
@@ -228,6 +229,31 @@ impl Repo {
         })
     }
 
+    /// The local branches by the commit each is at, but for the one checked out and those another
+    /// work tree has checked out: a rebase moves none of these.
+    pub(crate) fn other_branches(&self) -> Result<BTreeMap<String, Vec<String>>, Error> {
+        let current = self.git(&["symbolic-ref", "-q", "HEAD"]);
+        let current = String::from_utf8_lossy(&current.unwrap_or_default()).into_owned();
+        let refs = self.git(&[
+            "for-each-ref",
+            "--format=%(objectname) %(refname) %(worktreepath)",
+            "refs/heads",
+        ])?;
+        let mut branches: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for line in String::from_utf8_lossy(&refs).lines() {
+            let mut fields = line.splitn(3, ' ');
+            // The path is of a work tree that has it checked out.
+            if let (Some(hash), Some(name)) = (fields.next(), fields.next())
+                && fields.next().unwrap_or_default().is_empty()
+                && name != current.trim_end()
+            {
+                let name = name.trim_start_matches("refs/heads/").to_owned();
+                branches.entry(hash.to_owned()).or_default().push(name);
+            }
+        }
+        Ok(branches)
+    }
+
     /// Rebases as `plan` says. One that fails without conflicts, as when a hook refuses a
     /// message, leaves the branch as it was.
     pub fn rebase(&self, plan: &Plan) -> Result<Started, String> {
@@ -243,6 +269,17 @@ impl Repo {
         if self.head_id().as_ref() != Some(&plan.head) {
             return Err(failed("the branch has moved since: start again".into()));
         }
+        // Nor are those made on the branches that move along, which git takes the list's word on.
+        if plan.moves_branches {
+            let now = self.other_branches().map_err(|e| failed(e.message))?;
+            let there = |name: &String, hash| now.get(hash).is_some_and(|at| at.contains(name));
+            if let Some((name, _)) = (plan.others().iter()).find(|(name, hash)| !there(name, hash))
+            {
+                return Err(failed(format!(
+                    "{name} has moved, or was checked out elsewhere, since: start again"
+                )));
+            }
+        }
         let dir = self.git_path("detente/rebase").map_err(|e| e.message)?;
         // What the last one left: messages are read while it lasts, also after conflicts.
         let _ = std::fs::remove_dir_all(&dir);
@@ -253,11 +290,9 @@ impl Repo {
         std::fs::write(&todo, text).map_err(|e| failed(e.to_string()))?;
         // git runs this with the path of its own list after it.
         let editor = format!("cp {}", quoted(&todo.to_string_lossy()));
-        let refs = match plan.moves_branches {
-            true => "--update-refs",
-            false => "--no-update-refs",
-        };
         let args = [
+            "-c",
+            moving(plan.moves_branches),
             "rebase",
             "--interactive",
             "--quiet",
@@ -265,7 +300,6 @@ impl Repo {
             "--no-rebase-merges",
             // One that changes nothing any more is kept: nothing goes unless dropped.
             "--empty=keep",
-            refs,
             plan.base.as_deref().unwrap_or("--root"),
         ];
         let env = [("GIT_SEQUENCE_EDITOR", Path::new(&editor))];
@@ -273,10 +307,11 @@ impl Repo {
             Ok(_) => {
                 let _ = std::fs::remove_dir_all(&dir);
                 let same = self.head_id().as_ref() == Some(&plan.head);
-                Ok(self.went_through(match same {
+                let done = self.went_through(match same {
                     true => "the rebase changed nothing".into(),
                     false => format!("rebased: the branch was at {}", &plan.head[..8]),
-                }))
+                });
+                Ok(self.with_moved(done, &plan.others()))
             }
             Err(error) => self.stopped(error).map_err(failed),
         }
@@ -552,5 +587,40 @@ mod tests {
             git(&d, &["rev-parse", "stacked"]),
             git(&d, &["rev-parse", "main~"])
         );
+
+        // One that got a commit since the list was read, or was checked out elsewhere, is not set
+        // to what the list has.
+        let refused = Err(
+            "could not rebase: stacked has moved, or was checked out elsewhere, since: start \
+             again"
+                .into(),
+        );
+        let mut plan = repo.rebase_plan(Some("HEAD~2")).unwrap();
+        plan.steps[0].action = Action::Reword("once more".into());
+        let (was, main) = (
+            git(&d, &["rev-parse", "stacked"]),
+            git(&d, &["rev-parse", "main"]),
+        );
+        let more = git(
+            &d,
+            &[
+                "commit-tree",
+                "stacked^{tree}",
+                "-p",
+                "stacked",
+                "-m",
+                "more",
+            ],
+        );
+        git(&d, &["branch", "-f", "stacked", &more]);
+        assert_eq!(repo.rebase(&plan), refused);
+        git(&d, &["branch", "-f", "stacked", &was]);
+        git(&d, &["worktree", "add", "-q", "../elsewhere", "stacked"]);
+        assert_eq!(repo.rebase(&plan), refused);
+        assert_eq!(git(&d, &["rev-parse", "main"]), main);
+        // Left where it is, it is no matter.
+        plan.moves_branches = false;
+        done(repo.rebase(&plan));
+        assert_eq!(git(&d, &["rev-parse", "stacked"]), was);
     }
 }

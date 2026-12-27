@@ -131,8 +131,10 @@ impl DiffView {
         }
     }
 
-    /// Keeps the waiting comment being edited from being sent meanwhile.
+    /// Keeps the edit of a comment on disk, and the comment, when it waits, from being sent
+    /// meanwhile.
     pub(super) fn hold_edited(&self, cx: &mut Context<Self>) {
+        self.keep_unsent(cx);
         let Some(outbox) = shared(cx) else {
             return;
         };
@@ -277,6 +279,13 @@ impl DiffView {
             return None;
         }
         let (refused, left): (Vec<_>, Vec<_>) = waiting.iter().partition(|w| w.refused.is_some());
+        let (others, left): (Vec<_>, Vec<_>) = (left.into_iter())
+            .partition(|waiting| crate::outbox::of_another(waiting, cx).is_some());
+        let others = others.first().and_then(|first| {
+            let (by, viewer) = crate::outbox::of_another(first, cx)?;
+            let what = outbox::said(others.iter().copied());
+            Some(format!("{what} by {by} not sent: {viewer} is signed in"))
+        });
         let left = (!left.is_empty()).then(|| {
             let outbox = shared(cx)?;
             let what = outbox::said(left.iter().copied());
@@ -290,7 +299,8 @@ impl DiffView {
             let count = outbox::said(refused.iter().copied());
             format!("GitHub refused {count}: {why}")
         });
-        let said: Vec<String> = refused.into_iter().chain(left.flatten()).collect();
+        let said = refused.into_iter().chain(others).chain(left.flatten());
+        let said: Vec<String> = said.collect();
         let button = Button::new("send-waiting")
             .debug_selector(|| "send-waiting".into())
             .ghost()

@@ -23,6 +23,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in a file or in a diff, as does a click on the mark beside a test's line. For `cargo test`,
   `cargo nextest`, Go, pytest, Jest, Vitest, `mix test`, and RSpec.
 - The mark beside a test's line is a tick once the test passed and a cross once it failed.
+- A run of tests in which none ran, as when the name asked for is no test's any more, says so.
 - The settings tab finds settings by name, description, or key (`ctrl-f`, `cmd-f` on macOS), marks the
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs
@@ -220,9 +221,49 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   register, and commands cut short (`:wri`, `:vsp`). `\U`, `\L`, `\u`, and `\l` in what replaces a match set its case.
 - The boxes of vim's searches and commands go through what was entered before (`up`, `down`), complete a file (`tab`),
   and take a register or the word at the cursor (`ctrl-r`, `ctrl-r ctrl-w`).
+- Rebasing a branch that others are at the commits of, as in a stack, asks whether they move along. In an
+  interactive rebase a box over the commits does it (`b`).
+- Git > Push Stack... pushes the branch checked out with those at the commits below it, all or none.
 
 ### Changed
 
+- The Inbox takes the keys when it is opened, at its first notification, and a click on one puts them there. Done on one
+  that GitHub keeps puts them back at it: pressed again, `e` took the one above.
+- A notification about a pull request or an issue of a repository in no folder here offers to clone it, in place of
+  opening the browser.
+- An issue closed as not planned or as a duplicate has its own icon in the lists and the Inbox.
+- Merging one of several in a stack on GitHub names them and the branch they go into before it does, e.g. "Confirm:
+  squash #11 and #12 into main". It named the commits of the one alone, and the branch below it.
+- Tabs of pull requests name their repository when those of a pane are of more than one.
+- When GitHub does not take the token any more, detente says that, with a button to sign in.
+- Close as duplicate asks again, with the number, when GitHub does not take it.
+- Reviews by one person that only hold replies are one line in a pull request's timeline, with how many there were.
+- The boxes for comments, replies, summaries, descriptions, and merge messages grow with their text.
+- A moved file's header names only what changed of its old path, and the new path keeps its room.
+- `detente review` with a link to a comment goes to the comment.
+- Threads on several lines are listed with all of them (`a.rs:21-23`).
+- Escape closes the choices of a reaction and of why to hide a comment, and takes back Delete.
+- The link that Open Link takes from the clipboard is selected, so that typing another replaces it.
+- The code of a file fills its pane, without a border of its own.
+- A reply that waits to be sent, whose thread is gone, is shown as a comment on the pull request with its text, and
+  can be edited, deleted, or posted as a comment with Post as a comment.
+- A comment on a selection from a removed line to an added one is sent as that range. With a suggestion in it, the
+  removed lines are left out, as GitHub takes suggestions for new lines only.
+- A comment on removed lines is named `a.rs, old lines 2-4` where its place is said.
+- A review whose answer was lost is looked for when the pull request is read next. When it is there, the summary box is
+  emptied, and a merge asked for with it goes on, unless that was more than two minutes ago.
+- A connection closed before GitHub's answer, and an answer that is not data, are said in words. They showed the
+  parser's error and a link to its docs.
+- A thread with a reply that is not sent yet is marked so in the Threads list.
+- When GitHub's answer to a merge, close, reopen, ready for review, convert to draft, revert, or delete of a branch is
+  lost, detente looks at the pull request. It goes on when the change is there, else it says to look before trying again.
+  Other changes, e.g. of a title or a base, a dismissal, or committed suggestions, say that they may have been made.
+- The lists of labels, assignees, and reviewers keep what was chosen in its place with a check, and a second click takes
+  it off.
+- A new pull request whose answer from GitHub was lost is looked for: when GitHub has it, it is opened and gets the
+  chosen reviewers, assignees, and labels. Else the form says that it may have been opened, to look before trying again.
+- A merged pull request whose branch is still there has Delete branch beside Revert, which asks first. A branch with
+  commits pushed since the merge is kept.
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
 - Fetch takes away the remote's branches that were deleted there (`git fetch --prune`), so a branch whose
   upstream is gone says so. Tags stay, and so does everything when `fetch.prune` is set to `false`.
@@ -348,6 +389,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lists the pull requests opened lately too. The help ends with a link to the docs.
 - `detente review` and `detente issues` print the author's login alone, and commas between what they say
   of each.
+- `detente review` and `detente issues` say that they wait for GitHub when it takes more than 2 s.
 - Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
   take what is typed meanwhile. Nothing showed until they were read, and keys went to the view.
 - Rows of the activity list have an icon for what was done and name the file before its folder. The folder
@@ -450,14 +492,65 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente agent --help` names the skill and `detente wait`.
 - Once the last patch is decided, the side panel goes to the section that has something new, as open findings.
 - The bar for a move of an agent's that waits for you names the file and the lines, not the tab's title.
+- A file with a line of more than 256 KB is shown once Show Anyway is chosen: each key took seconds there.
+- Checking something else out asks first when commits made with no branch checked out would be on none after it, and
+  offers a branch for them. A pull request's Check out and Resolve conflicts ask too.
+- A commit asked for while a box is still being staged waits for that, in place of being refused.
 
 ### Fixed
 
+- The definition of a name under the mouse is looked up without a word in the status bar and without ending a search
+  that is running, and a `secondary-click` before the answer is there follows it once it is.
 - Conflicts are the ones git has where a side deleted or added lines next to others like them, such as paragraphs
   between blank lines. Part of the other side's deletion was applied outside the conflict without a question, so
   taking Ours could lose lines of ours.
 - A conflicted file is no longer called edited by hand when git paired its lines another way, or was told not to
   merge it (`-merge` or `binary` in `.gitattributes`).
+- A question, a patch, or a finding of the agent no longer takes the place of a comment or message being written in
+  the side panel: the section's tab is marked. What was typed on went to the code, as keys.
+- What a link leads to, the pull request a line came from, and conflicts open behind a tab you went on to while they
+  were looked for, and the window says so. They came to the front, with the keys.
+- Closing a tab behind another leaves the keys in the box they are in, and one that opens under the palette or a
+  question leaves them there.
+- Move to Trash, renaming, moving, and new files are done in the repository they were asked for in. With a tab of
+  another in front by the time of the answer, they were done to its file of that name. The question names the
+  repository when the window shows more than one.
+- A commit chosen in a list of commits or in Compare With is of the repository the list was made for.
+- Reveal in File Tree in the menu of a tab of another repository shows the file, in the tree of its own.
+- The conflicts of a repository open in one window: asked for in another, that one comes forward. Choices made in
+  one were not known to the other.
+- Enter in the question about text not sent, or conflicts settled and not written, keeps them. It discarded them.
+- Two windows on one repository no longer write over each other's kept tabs: the first keeps its own.
+- The notification that a pull request's checks finished leads to that one, also when another repository's with the
+  same number is open.
+- After an update with several repositories open, Restart opened only the first, and quitting then started
+  detente again on the next. Started by an agent, it did not start again at all.
+- A run of tests did not end while something it left running, as a server, had its output open.
+- The tests of an app made with create-react-app never ended, waiting for keys.
+- Tests could not be run with `tcsh` or `csh` as the shell.
+- Blame said the commit before for no line of a file with a quote or a letter that is not ASCII in its name,
+  and Blame Before Line's Commit did not open it.
+- Blame Before Line's Commit opened the file at the line's number now, not at the one it had in that commit.
+- Going through a box of the settings tab wrote its old text back over a change made in the settings file
+  meanwhile.
+- `detente config edit` did not take an editor's path in quotes.
+- What was said of saving an issue's title and description stayed after Cancel.
+- What is typed in a comment's box while GitHub takes the comment is left in it alone. It was joined to the text just
+  posted, which was posted again with it.
+- A test run of over an hour is timed in hours.
+- `r` and `shift-r` act on the thread gone to or clicked, also with others on its line: they took the first one there,
+  a resolved one included. Only that one is outlined, one without a line too.
+- A suggestion that was edited or deleted on GitHub since it was read is not committed: detente says so and reads the
+  pull request again.
+- The second click of a double click no longer answers the question the first one asked, e.g. Delete on a comment or
+  Squash and merge, where the button that does it was under the mouse.
+- Deleting the branch of a merged pull request no longer closes those opened into it: they are opened into its base
+  first, as on GitHub's page.
+- A pull request opened into a branch that was merged itself says that merging it puts it into that branch alone, and
+  has a button to change its base.
+- The buttons of a pull request's Actions stay in place as GitHub answers. A press on Squash could hit Update branch or
+  Convert to draft instead. The notes are now under the buttons.
+- A commit message edited for a merge is still there after Not yet, Update branch, or closing Actions.
 - Merge, Rebase, Cherry-Pick, and Revert in the commit graph's menu, and an interactive rebase, are refused
   once another branch is checked out than when you chose them. They were done to that one.
 - Deleting a branch asks again when it got more commits than the question told of.
@@ -743,7 +836,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What was written without a connection is sent as of the commit that was read. A comment went to the same
   line of whatever was pushed since, and a file that had changed was marked viewed.
 - Viewed marks and comments that wait for a connection keep waiting when a network's sign-in page or a
-  failing GitHub answers. They were called refused, and the marks were dropped.
+  failing GitHub answers, or once a sign in expired. They were called refused, and the marks were dropped.
+- What waits for a connection is sent only as the account that wrote it. After a sign in with another, it went out as
+  that one's.
+- Approve and merge goes on when its tab is closed, and the window says what came of it. The pull request was left
+  approved, without a word.
+- Quitting while a comment, a review, a merge, or another change is sent to GitHub asks first, and can wait for it.
+  A pull request approved to be merged could stay unmerged, and a comment that went out come back as not sent.
+- Merging part of a stack goes on when GitHub once does not say how far it is. It was said to have failed.
 - A comment that waited for a connection, and whose answer from GitHub was lost, is looked for before it is
   sent again, so it is not there twice. Send now sends what GitHub refused of the shown pull request only.
 - Editing a comment while it was sent lost what was typed, and discarding a review left its comments that
@@ -913,6 +1013,47 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ctrl-o` and `ctrl-i` in a diff, the file tree, and the commit graph with vim mode go back and forward.
 - An interactive rebase asked for in the commit graph starts from the commit chosen there.
 - After a commit with vim mode the keys go back to the diff, not to a box with nothing to type.
+- A window whose worktree was removed under it, as with `git worktree remove`, worked on the repository
+  around that folder: it committed to that one's branch and stashed its changes. It says that the
+  repository is gone.
+- Discarding a file whose filter leaves lines out (`nbstripout`) lost those lines for good, and staging some
+  of its lines staged others. Such a file is staged and discarded as a whole, and is put back whole.
+- A folder replaced by a symbolic link: its files showed, and staged, what is behind the link. They are
+  deleted, and Stage All takes them with the link.
+- A file whose name is not UTF-8 was said to be discarded, and another file could be in its place. It is left
+  out of what is staged and discarded, and named.
+- A commit that puts a file where a folder was showed the folder's list as removed lines.
+- Merge Branch and Rebase onto Branch took a tag that has the branch's name, and such a branch could not be pushed.
+- The uncommitted changes went on from a `HEAD` that was gone after `git switch --orphan`, and could not be read. They
+  are compared with nothing then, and with the first commit once there is one.
+- Discarding some lines of a file in a folder that a symbolic link replaced since changed the file behind the link. It
+  is refused.
+- In a sparse checkout, the uncommitted changes could not be read, nor marked reviewed, with a new file outside the
+  checked out folders, and a conflict settled there could not be marked resolved.
+- Merge, Rebase, Cherry-Pick, and Revert were refused in the commit graph when it did not list the commit checked out,
+  as in the results of a search.
+- Discarding a submodule whose folder was deleted did nothing, said that it did, and kept what was discarded before it
+  from being put back. It is checked out again.
+- A submodule that is staged and has changes inside could not be unstaged.
+- A submodule in the file tree opens in a window of its own. It said "a folder, not a file".
+- A bare repository, a branch named as an option, and a lock git left behind are told in plain words.
+- Saving a title, a description, or a comment wrote over what someone else had changed in it on GitHub meanwhile, and
+  saving the title alone could put an old description back. Both changes are put in the box to look at and save,
+  between marks where they are of the same words.
+- What was written in a reply, or in an edit, was lost when the thread or the comment was deleted on GitHub. It goes in
+  the box for a new comment, and is said.
+- Edits of a title, a description, or a comment on GitHub were lost in a crash. They are back in their boxes
+  once the pull request or issue is opened again, as other text not sent is.
+- The Threads list and the notices name an old line as one. They gave its number as if it were a new line's.
+- The notice of text kept from before a crash stayed after all of it was back. It names what is still kept.
+- A new comment on lines came back after a crash without its box, and went to the lines commented next. Its box is open
+  on its lines again, as it is after going to another file and back.
+- A file name with a line break was drawn over the rows around it, and renaming the file changed the break to a blank.
+  Characters in a name that are not drawn show as their numbers (`[U+202E]`), and can be typed so.
+- Text that `.gitattributes` leaves out of diffs (`-diff`) was called binary. It has its counts and Show diff.
+- A repository inside the work tree that is no submodule is in the file tree, and opens in its own window.
+- The box of a submodule that only has changes inside did nothing. It says to commit in it first.
+- The commit a shallow clone's history starts at says why all its files show as added.
 
 ## [0.16.0] - 2026-12-24
 

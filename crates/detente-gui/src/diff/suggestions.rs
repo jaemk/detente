@@ -2,6 +2,7 @@
 //! several together (REVIEW-4).
 
 use detente_core::github::{NewCommit, Replaced, apply_suggestions};
+use detente_core::outbox;
 
 use super::*;
 
@@ -12,7 +13,7 @@ impl DiffView {
     pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
         let pull = self.pull.as_ref()?;
         let thread = pull.threads.get(index)?;
-        let waits = detente_core::outbox::waiting_id(&thread.comments.get(comment)?.id);
+        let waits = outbox::waiting_id(&thread.comments.get(comment)?.id);
         if waits.is_some() || !review::takes_suggestion(pull.state, thread) {
             return None;
         }
@@ -84,7 +85,8 @@ impl DiffView {
     /// Commits the suggested changes of `places`, each a thread and its comment's place in it,
     /// to the pull request's head branch on GitHub as one commit (REVIEW-4), which names who
     /// suggested them. The files are read at the head shown here and the commit expects that
-    /// head, so it fails if the branch has moved since. Once GitHub has it, the pull request is
+    /// head, so it fails if the branch has moved since, as it does when a comment no longer says
+    /// what is shown. Once GitHub has it, the pull request is
     /// read again (or, while something holds that, once it ends) and the notice names the
     /// commit; when GitHub refuses, the error is shown. Refused while another is being sent or
     /// has not been read.
@@ -103,7 +105,7 @@ impl DiffView {
         }
         // The files with what is replaced in them, the comments, and who wrote them.
         let mut files: Vec<(String, Vec<Replaced>)> = Vec::new();
-        let (mut ids, mut authors) = (Vec::new(), Vec::new());
+        let (mut ids, mut said_then, mut authors) = (Vec::new(), Vec::new(), Vec::new());
         let me = pull.viewer.as_ref().map(|me| me.login.as_str());
         for &(index, comment) in places {
             let thread =
@@ -113,6 +115,7 @@ impl DiffView {
             let with = (self.suggestion(index, comment))
                 .ok_or("the comment has no suggestion that can be committed")?;
             ids.push(said.id.clone());
+            said_then.push((said.id.clone(), said.body.clone()));
             let author = said.author.as_deref().map(crate::chrome::login);
             if let Some(author) = author.filter(|author| Some(*author) != me)
                 && !authors.iter().any(|listed| listed == author)
@@ -165,6 +168,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let failed = format!("could not commit {what}");
+        let may = format!("{what} may have been committed");
         let sent = crate::busy::spawn(doing, cx, async move {
             let mut changed = Vec::with_capacity(files.len());
             for (path, replaced) in files {
@@ -182,6 +186,10 @@ impl DiffView {
                 });
             }
             let mut github = connect.client().map_err(|e| format!("{failed}: {e}"))?;
+            if !(github.still_say(&said_then)).map_err(|e| format!("{failed}: {e}"))? {
+                let whose = if one { "its comment" } else { "a comment" };
+                return Err(format!("{failed}: {whose} was edited or deleted meanwhile"));
+            }
             let credits = authors.iter().filter_map(|author| github.credit(author));
             let body = credits.collect::<Vec<_>>().join("\n");
             let commit = NewCommit {
@@ -192,7 +200,9 @@ impl DiffView {
                 headline,
                 body: &body,
             };
-            (github.commit_files(&commit)).map_err(|e| format!("{failed}: {e}"))
+            let error =
+                |e: String| outbox::lost(&may, &e).unwrap_or_else(|| format!("{failed}: {e}"));
+            github.commit_files(&commit).map_err(error)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -214,6 +224,8 @@ impl DiffView {
                         for id in &ids {
                             this.pr.committed.remove(id);
                         }
+                        // The branch or a comment may not be as shown.
+                        this.read_again(window, cx);
                         this.pr.sync_error = Some(error);
                     }
                 }

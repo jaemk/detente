@@ -1265,9 +1265,10 @@ fn config(action: Config) -> ExitCode {
             let editor = var("VISUAL")
                 .or_else(|| var("EDITOR"))
                 .unwrap_or("vi".into());
-            // The variable may carry arguments, as in `code --wait`.
-            let mut words = editor.split_whitespace();
+            // The variable may carry arguments, as in `code --wait`, and quotes around a path.
+            let mut words = shlex::split(&editor).unwrap_or_default().into_iter();
             let Some(program) = words.next() else {
+                eprintln!("error: could not read the editor's command: {editor}");
                 return ExitCode::from(2);
             };
             // A new file starts as the sample; one already there is left alone.
@@ -1275,7 +1276,7 @@ fn config(action: Config) -> ExitCode {
                 eprintln!("error: {}: {e}", path.display());
                 return ExitCode::from(2);
             }
-            match std::process::Command::new(program)
+            match std::process::Command::new(&program)
                 .args(words)
                 .arg(&path)
                 .status()
@@ -1675,9 +1676,10 @@ fn review(arg: &str, target: Target) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let loaded = github::pull_host(&cwd, arg)
-        .and_then(|host| github::Connection::new().client(&host))
-        .and_then(|mut client| github::load(&cwd, arg, &mut client));
+    let loaded = say::while_reading(&format!("pull request {arg}"), || {
+        let host = github::pull_host(&cwd, arg)?;
+        github::load(&cwd, arg, &mut github::Connection::new().client(&host)?)
+    });
     let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
@@ -1690,8 +1692,9 @@ fn review(arg: &str, target: Target) -> ExitCode {
         let _ = detente_core::recent::record(&recent, &loaded.pull);
     }
     let name = format!("#{} {}", loaded.pull.number, loaded.pull.title);
+    let root = loaded.repo.root().to_path_buf();
     let open = command::Command::OpenPr {
-        repo: loaded.repo.root().to_path_buf(),
+        repo: root.clone(),
         pull: Box::new(loaded.pull),
         base: loaded.base,
         pane: None,
@@ -1700,6 +1703,21 @@ fn review(arg: &str, target: Target) -> ExitCode {
     match result {
         Ok(Ok(Outcome::Opened { window, view, .. })) => {
             println!("{name}: window {window}, view {view}");
+            // One to a comment goes on to it.
+            let comment = detente_core::links::parse(arg);
+            if comment.is_some_and(|link| link.comment().is_some()) {
+                let to = command::Command::Follow {
+                    repo: root,
+                    link: arg.to_owned(),
+                };
+                let went = connect()
+                    .and_then(|mut client| client.call(Target::Window(window), to))
+                    .map_err(|error| error.to_string())
+                    .and_then(|went| went.map_err(|error| error.to_string()));
+                if let Err(error) = went {
+                    eprintln!("note: could not go to the comment: {error}");
+                }
+            }
             ExitCode::SUCCESS
         }
         Ok(Ok(other)) => {
@@ -1723,16 +1741,15 @@ fn list_pulls() -> ExitCode {
     use detente_core::github;
 
     let cwd = std::env::current_dir().unwrap_or_default();
-    let listed = github::repo_host(&cwd)
-        .and_then(|host| github::Connection::new().client(&host))
-        .and_then(|mut client| {
-            let (repository, mut lists) = github::list(&cwd, &mut client)?;
-            if let Some(recent) = detente_core::recent::path() {
-                let recent = detente_core::recent::of(&recent, &repository);
-                lists.recent = client.viewed(&repository, recent);
-            }
-            Ok((repository, lists))
-        });
+    let listed = say::while_reading("the pull requests", || {
+        let mut client = github::Connection::new().client(&github::repo_host(&cwd)?)?;
+        let (repository, mut lists) = github::list(&cwd, &mut client)?;
+        if let Some(recent) = detente_core::recent::path() {
+            let recent = detente_core::recent::of(&recent, &repository);
+            lists.recent = client.viewed(&repository, recent);
+        }
+        Ok::<_, String>((repository, lists))
+    });
     match listed {
         Ok((repository, lists)) => {
             println!("{repository}\n");
@@ -1750,18 +1767,11 @@ fn list_issues(query: &str, open: detente_core::github::Open) -> ExitCode {
     use detente_core::github::{self, Kind, Page};
 
     let cwd = std::env::current_dir().unwrap_or_default();
-    let listed = github::repo_host(&cwd)
-        .and_then(|host| github::Connection::new().client(&host))
-        .and_then(|mut client| {
-            github::search(
-                &cwd,
-                Kind::Issues,
-                open,
-                query,
-                Page::first(100),
-                &mut client,
-            )
-        });
+    let listed = say::while_reading("the issues", || {
+        let mut client = github::Connection::new().client(&github::repo_host(&cwd)?)?;
+        let page = Page::first(100);
+        github::search(&cwd, Kind::Issues, open, query, page, &mut client)
+    });
     match listed {
         Ok(found) => {
             for item in &found.items {
@@ -2187,7 +2197,11 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
     }
     let log = path.with_file_name("serve.log");
     let mut app = start_app(&log)?;
-    await_app(&path, &mut app, &log, Duration::from_secs(10))
+    let client = await_app(&path, &mut app, &log, Duration::from_secs(10))?;
+    // Waited for once it quits, by an agent's session that may run for days: it would be kept
+    // as a process that ended.
+    std::thread::spawn(move || app.wait());
+    Ok(client)
 }
 
 /// Connects to the app at socket `path` that `app` is starting, its errors written to `log`:

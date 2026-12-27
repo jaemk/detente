@@ -134,8 +134,7 @@ pub fn check() -> Result<Vec<Release>, String> {
         .call()
         .map_err(|e| crate::github::unreached_for(&e))?;
     let status = response.status();
-    let listed: Value = (response.body_mut().read_json())
-        .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
+    let listed = crate::github::json_of(&mut response)?;
     if !status.is_success() {
         let message = listed["message"].as_str().unwrap_or("no message");
         return Err(format!("GitHub answered {status}: {message}"));
@@ -466,14 +465,21 @@ pub fn start_after(exe: &Path, folders: &[PathBuf]) -> std::io::Result<()> {
     .map(drop)
 }
 
-/// The command that waits for process `ended`, then starts `exe` on `folders`.
+/// The command that waits for process `ended`, then starts `exe` on `folders`. With folders the
+/// app is started without a window first, by a command that returns once it answers: `exe` on a
+/// folder is the app itself when none runs, and the next folder would wait for it to quit.
 #[cfg(unix)]
 fn starting(ended: u32, exe: &Path, folders: &[PathBuf]) -> Command {
     use std::process::Stdio;
 
-    const SCRIPT: &str = "while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done
+    // One that ended but was not waited for, as by an agent that started it, is still there.
+    const SCRIPT: &str = "while kill -0 \"$0\" 2>/dev/null; do
+    case $(ps -o stat= -p \"$0\" 2>/dev/null) in Z*) break;; esac
+    sleep 0.1
+done
 exe=$1; shift
 [ $# -gt 0 ] || exec \"$exe\"
+\"$exe\" agent get_layout
 for folder; do \"$exe\" \"$folder\"; done";
     let mut command = Command::new("sh");
     command
@@ -792,19 +798,26 @@ printf '#!/bin/sh\\necho detente 9.9.9\\n' > \"$(dirname \"$0\")/detente\"";
         let exe = dir.path().join("detente");
         program(&exe, "9.9.9");
         let log = dir.path().join("log");
-        let script = format!("#!/bin/sh\necho \"$# $1\" >> '{}'\n", log.display());
+        // On a folder it stays, as the app, unless one answers.
+        let script = format!(
+            "#!/bin/sh\necho \"$# $1\" >> '{0}'\n\
+             case $1 in agent) touch '{0}.runs';; /*) [ -e '{0}.runs' ] || sleep 60;; esac\n",
+            log.display()
+        );
         std::fs::write(&exe, script).unwrap();
+        // It ended, and nothing waited for it.
         let mut old = Command::new("true").spawn().unwrap();
-        old.wait().unwrap();
+        let ended = old.id();
         let started = |folders: &[&str]| {
             let folders: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
-            assert!((starting(old.id(), &exe, &folders).status().unwrap()).success());
+            assert!((starting(ended, &exe, &folders).status().unwrap()).success());
             let said = std::fs::read_to_string(&log).unwrap();
             std::fs::remove_file(&log).unwrap();
             said
         };
-        assert_eq!(started(&["/a b", "/c"]), "1 /a b\n1 /c\n");
+        assert_eq!(started(&["/a b", "/c"]), "2 agent\n1 /a b\n1 /c\n");
         assert_eq!(started(&[]), "0 \n");
+        old.wait().unwrap();
     }
 
     #[test]

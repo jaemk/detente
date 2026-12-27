@@ -378,6 +378,7 @@ impl CodeView {
             return;
         }
         let action = crate::ShowCommit {
+            root: self.repo().root().to_path_buf(),
             rev: blamed.hash.clone(),
             path: blamed.path.clone(),
         };

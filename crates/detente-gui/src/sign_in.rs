@@ -546,6 +546,14 @@ mod tests {
                 Some("the GitHub sign in expired"),
             ),
             (
+                "could not refresh: GitHub does not take the token any more (401 Unauthorized: \
+                 Bad credentials): run `detente auth login`",
+                Some(
+                    "could not refresh: GitHub does not take the token any more (401 \
+                     Unauthorized: Bad credentials)",
+                ),
+            ),
+            (
                 "no GitHub token: run `detente auth login --host ghe.example.com`",
                 None,
             ),

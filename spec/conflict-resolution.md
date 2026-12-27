@@ -22,7 +22,8 @@ the status says the operation ended or moved on outside the view, or, when there
 before, names what was started (`merge of price-rework: 9 conflicts left`). An operation that
 ended (continued, skipped, aborted, or outside the view) with no file left to resolve replaces
 the columns, list, and toolbar with a page saying how, with Close tab, which enter does too, and Commit Graph
-(`ConflictView::ended`). ShowConflicts (Conflicts menu) shows the tab, or opens it, for the repository shown, and
+(`ConflictView::ended`). ShowConflicts (Conflicts menu) shows the tab, or opens it, for the repository shown, in the window that
+has it when another does (`Workspace::conflicts_elsewhere`), and
 says so when nothing is in conflict; ReopenTab (WORKSP-2) opens it again too. A file whose result is being
 edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 

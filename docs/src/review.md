@@ -73,16 +73,16 @@ Definitions and references are searched for by name in the pull request's revisi
 
 What a merge of the base branch or a rebase onto it brought is left out of the changes since your review, except in files where it conflicts with what you reviewed (this needs git 2.38 or newer).
 
-While the diff ends at the newest commit, its threads show and its new lines take comments. Comment on removed lines, and on earlier commits, in all changes.
+While the diff ends at the newest commit, its threads show and its new lines take comments. Comment on removed lines, and on earlier commits, in all changes. A selection from a removed line to a new one is commented as that range; a suggestion in it covers the new lines only.
 
 ## The conversation
 
 The header's conversation button shows it in the side panel: the description, the checks, the reviewers, assignees, and labels, the timeline, the threads, and a box to comment. A click on a heading folds its section, in every pull request.
 
 - **Checks**: failed ones come first, and those skipped, or many that passed, are behind a button. A GitHub Actions check opens [its run](#github-actions-runs), Show Log opens a failed one's log at the first error, and Re-run failed starts the failed jobs again.
-- **Reviewers, assignees, labels**: the button in each row lists what to add, and an x takes one off. A team is asked for its review as `org/team`. The button beside someone who reviewed asks for their review again. Dismiss, on a review that approves or requests changes, asks why.
+- **Reviewers, assignees, labels**: the button in each row lists what to add, and an x takes one off. One you add stays in the list, marked with a check, and a second click on it takes it off again. A team is asked for its review as `org/team`. The button beside someone who reviewed asks for their review again. Dismiss, on a review that approves or requests changes, asks why.
 - **Details**: the issues it closes, the milestone, what you are notified of, and whether only collaborators can comment.
-- **Edit** in the header changes the title and description. A task (`- [ ]`) in a description you may edit is ticked with a click.
+- **Edit** in the header changes the title and description. If someone else changed them on GitHub meanwhile, both changes are put in the box, for you to look at and save. A task (`- [ ]`) in a description you may edit is ticked with a click.
 - **Comments** can be reacted to, quoted, edited, deleted, and hidden for everyone, as far as GitHub lets you. The right-click menu copies a comment's link or opens an issue that quotes it.
 - **Links** to a pull request, an issue, a run, a commit, or a file open in the app when a folder you opened has the repository. Hold `secondary` to open one in the browser.
 - **Pictures** that GitHub serves are drawn. One on another host shows its text, as asking for it would tell that host who reads the comment.
@@ -101,7 +101,7 @@ Click the `+` beside a line number, or select lines and press `c`. Comment on fi
 
 A suggestion shows as the lines it replaces and its own. Commit suggestion, under one on new lines, commits it to the pull request's branch. To commit several as one, click Add to batch on each and then Commit in the header. The commit credits who suggested them.
 
-Text you did not send is kept until the tab closes, which asks first, and is back after a crash.
+Text you did not send, edits of a description or a comment included, is kept until the tab closes, which asks first, and is back after a crash. A new comment stays on its lines when you go to another file. A reply to a thread that was deleted on GitHub goes in the box to comment on the pull request.
 
 ## Threads
 
@@ -134,7 +134,7 @@ Actions, in the header, says how the pull request stands (approvals, checks, con
 
 | Button | Does |
 |--------|------|
-| Squash, merge, or rebase | merges it, as the repository allows, once confirmed, with the commit's message to edit. Delete the branch after merging deletes it on GitHub |
+| Squash, merge, or rebase | merges it, as the repository allows, once confirmed, with the commit's message to edit. Delete the branch after merging deletes it on GitHub, and opens what was opened into it into the base |
 | Merge when ready | turns on auto-merge, while something is missing |
 | Add to merge queue | in place of merging, where the base branch has a queue |
 | Update branch | merges the base's latest commits into it |
@@ -142,6 +142,7 @@ Actions, in the header, says how the pull request stands (approvals, checks, con
 | Resolve conflicts | see [below](#resolve-its-conflicts) |
 | Push | pushes the commits the branch here has and the pull request lacks |
 | Revert, Restore branch | once merged: opens a pull request that takes it back, or restores the deleted branch |
+| Delete branch | once merged, when its branch is still there and you may delete it: asks first. A branch with commits pushed since the merge is kept |
 | Ready for review, Convert to draft, Change base, Close, Reopen | change the pull request. A button beside the box to comment closes or reopens it with what you wrote |
 | Check out | switches the work tree to its branch. Pushing and pulling go to where the branch is from, also a fork |
 | In a new folder | checks it out in `NAME-BRANCH` beside the repository's folder (a `git worktree`) and opens a window there |
@@ -160,6 +161,8 @@ Pull requests that build on each other are joined by a line in the lists, and Ne
 - The conversation's Stack card has the state of each. Link on GitHub makes them a stack there, and Unlink takes it apart.
 - Merging one in a stack on GitHub merges those below it too. Actions names them, and has Rebase the stack on GitHub.
 - To add to a stack, commit on a branch made from another pull request's and open [New Pull Request](#open-a-pull-request). It offers to open into that branch, and Stack it on #N links the two.
+- Once a lower one is merged and its branch is still there, Actions of the next has Change base to `main`: merged into the old branch, its changes would not get there.
+- After a change to a lower one, check out the top branch and rebase it (Git > Rebase onto Branch... or [Interactive Rebase...](git.md#interactive-rebase)): the branches below move along when you say so. Git > Push Stack... then pushes them together.
 
 ## Running the tests
 
@@ -174,7 +177,9 @@ Run tests, in Actions (or Review > Run Tests), runs the tests of the pull reques
 | those that failed | Run failed |
 | the same ones again | Run again |
 
-Stop ends the run. The failed tests are listed over the output, and a click goes to why. A place the output names (`src/a.rs:12:5`) is a link to that line. The tab's icon turns green or red, and a window behind others [notifies](settings.md#notifications) when the tests finish.
+Stop ends the run. The failed tests are listed over the output, and a click goes to why. A place the output names (`src/a.rs:12:5`) is a link to that line. The tab's icon turns green or red, and yellow when no test ran. A window behind others [notifies](settings.md#notifications) when the tests finish. A run ends with its command: what that leaves running in the background goes on.
+
+In a work tree file the mark beside a test's line is a tick when it passed the last time it ran, and a cross when it failed.
 
 The command is in the box at the top of the tab, to edit and run with `enter`. It starts as the one for the repository's files (`cargo test`, `go test ./...`, `npm test`, `pytest`, and so on), or as `[tests]` in the [settings](settings.md) says. Running one test or the failed ones works with these:
 
@@ -218,9 +223,9 @@ The plus on the Issues tab, or Review > New Issue..., opens a new one, from one 
 
 ## Without a connection
 
-Comments, replies, and viewed marks made while GitHub cannot be reached are marked `not sent yet` and sent once it is, also after a restart. Send now, in the header, tries at once. A comment goes to the lines you read, also when the pull request changed meanwhile.
+Comments, replies, and viewed marks made while GitHub cannot be reached are marked `not sent yet` and sent once it is, also after a restart. Send now, in the header, tries at once. A comment goes to the lines you read, also when the pull request changed meanwhile. All of it is sent as the account that wrote it: while another is signed in, it waits. Quitting while something is being sent asks first: Quit When Done waits until GitHub has it.
 
-One that GitHub refuses is marked `refused`: point at the mark to see why, then edit it, delete it, or send it again. When GitHub's answer to a comment was lost, detente looks for the comment before it sends it again. When it finds none, the text stays in its box and the error says that it may have been posted.
+One that GitHub refuses is marked `refused`: point at the mark to see why, then edit it, delete it, or send it again. When GitHub's answer to a comment was lost, detente looks for the comment before it sends it again. When it finds none, the text stays in its box and the error says that it may have been posted. A review is looked for the same way: once the pull request is read again and has a review of yours with that state and text, sent since, the summary box is emptied and the warning goes. A merge asked for with an approval goes on when that was less than two minutes ago. A thread with a reply that is not sent yet shows the `not sent yet` mark in the Threads list. A reply whose thread was deleted meanwhile is shown as a comment on the pull request, with its text: edit it, delete it, or press Post as a comment to send it as one.
 
 Submitting a review and resolving threads need a connection.
 

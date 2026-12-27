@@ -2,7 +2,7 @@
 //! editor, with go to definition by secondary-click or F12 and back/forward history. Files of
 //! the work tree are editable and saved with secondary-s; other revisions are read-only.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,6 +57,7 @@ pub use place::Visited;
 pub(crate) use place::{GoBeside, SearchLeft};
 pub use symbols::RunTestAt;
 
+use crate::chrome::path_text;
 use crate::find_bar::Part;
 use crate::lsp::{Ask, ByName, found_by};
 use crate::peek::Peek;
@@ -112,9 +113,23 @@ struct Definitions {
     /// The file shown, ranked first among candidates.
     path: Rc<RefCell<PathBuf>>,
     found: Rc<RefCell<Defined>>,
+    /// Whether the user asked for it, by a key or the menu: the editor asks at each move of the
+    /// mouse, and each press of the key for shortcuts, too.
+    asked: Rc<Cell<bool>>,
+    /// The name such a move found nothing for, and when.
+    without: Rc<RefCell<Option<(Name, std::time::Instant)>>>,
     /// The view, told while a search runs and when it finds nothing.
     view: WeakEntity<CodeView>,
 }
+
+/// A name in a text: its file, where it starts, itself, and how long the text is.
+type Name = (PathBuf, usize, String, usize);
+
+/// How long the mouse stays on a name before its definition is looked for.
+const HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// How long a name without a definition under the mouse is not asked about again.
+const WITHOUT_LASTS: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What the last request for a definition found.
 #[derive(Default)]
@@ -149,7 +164,8 @@ impl DefinitionProvider for Definitions {
             });
             return Task::ready(Ok(link.into_iter().collect()));
         }
-        let Some((_, name)) = word_at(&text, offset) else {
+        let asked = self.asked.take();
+        let Some((range, name)) = word_at(&text, offset) else {
             return Task::ready(Ok(Vec::new()));
         };
         let name = name.to_owned();
@@ -158,12 +174,23 @@ impl DefinitionProvider for Definitions {
             self.rev.clone(),
             self.path.borrow().clone(),
         );
+        let hovered = (here.clone(), range.start, name.clone(), text.len());
+        if !asked {
+            let now = cx.background_executor().now();
+            let without = self.without.borrow();
+            let known = without.as_ref().is_some_and(|(name, at)| {
+                *name == hovered && now.duration_since(*at) < WITHOUT_LASTS
+            });
+            if known || !occurrences::is_name(&name) {
+                return Task::ready(Ok(Vec::new()));
+            }
+        }
         // The language server that reads the revision answers first (NAVIGA-8).
         let root = crate::hidden::root(&repo, rev.as_deref(), cx);
         let client = crate::lsp::reading(root.as_deref(), &here, cx);
         let file = here.clone();
         let query = name.clone();
-        let search = cx.background_spawn(async move {
+        let search = async move {
             let asked = client.and_then(|client| {
                 crate::lsp::ask(&client, Ask::Definitions, &file, &text, offset)
             });
@@ -176,9 +203,26 @@ impl DefinitionProvider for Definitions {
                 Err(_) => None,
             };
             (found, read)
-        });
+        };
         let shared = self.found.clone();
         let view = self.view.clone();
+        if !asked {
+            let without = self.without.clone();
+            // Dropped once the mouse moves on, which the view does not say.
+            return cx.spawn(async move |cx| {
+                cx.background_executor().timer(HOVER_DELAY).await;
+                let (found, read) = cx.background_executor().spawn(search).await;
+                let (by_name, places) = found.map_err(anyhow::Error::msg)?;
+                if places.is_empty() {
+                    let now = cx.background_executor().now();
+                    *without.borrow_mut() = Some((hovered, now));
+                    return Ok(Vec::new());
+                }
+                let _ = view.update(cx, |view, _| view.read_ahead = read);
+                Ok(ranked(places, &here, name, by_name, &shared))
+            });
+        }
+        let search = cx.background_spawn(search);
         // The editor drops its task when the pointer moves on from a ctrl-hover: the search
         // runs on by itself, so the view stops saying it is searching when it ends.
         let (sent, result) = async_channel::bounded(1);
@@ -217,15 +261,7 @@ impl DefinitionProvider for Definitions {
                 // Cancelled, or another search started: its result is not shown.
                 (false, _) => Ok(Vec::new()),
                 (true, Err(error)) => Err(error),
-                (true, Ok((by_name, mut places))) => {
-                    places.sort_by_key(|l| l.path != here);
-                    *shared.borrow_mut() = Defined {
-                        name,
-                        by_name,
-                        places: places.clone(),
-                    };
-                    Ok(links(places))
-                }
+                (true, Ok((by_name, places))) => Ok(ranked(places, &here, name, by_name, &shared)),
             };
             let _ = sent.send(links).await;
         })
@@ -258,6 +294,24 @@ pub(crate) fn log_of(path: &Path) -> Option<std::borrow::Cow<'_, str>> {
 pub(crate) fn read_outside(found: &[Location]) -> Option<(PathBuf, String)> {
     let path = &found.first().filter(|to| to.path.is_absolute())?.path;
     Some((path.clone(), std::fs::read_to_string(path).ok()?))
+}
+
+/// The definitions `places` of `name` as links, those in the file `here` first, kept in `shared`
+/// for when one is followed.
+fn ranked(
+    mut places: Vec<Location>,
+    here: &Path,
+    name: String,
+    by_name: Option<ByName>,
+    shared: &RefCell<Defined>,
+) -> Vec<LocationLink> {
+    places.sort_by_key(|l| l.path != here);
+    *shared.borrow_mut() = Defined {
+        name,
+        by_name,
+        places: places.clone(),
+    };
+    links(places)
 }
 
 /// `found` as links, in order.
@@ -388,8 +442,21 @@ pub(crate) fn wraps(text: &str) -> bool {
     text.len() <= WRAP_MAX_BYTES && text.lines().count() <= WRAP_MAX_LINES
 }
 
+/// A file with a line of more bytes than this is not shown until asked for: laying the line out
+/// takes seconds at each key in it (2 s at 500 KB), and every window stands still meanwhile.
+const LONG_LINE: usize = 1 << 18;
+
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The bytes of the longest line of `text`, when that is more than [`LONG_LINE`].
+fn long_line(text: &str) -> Option<usize> {
+    if text.len() <= LONG_LINE {
+        return None;
+    }
+    let longest = text.lines().map(str::len).max();
+    longest.filter(|longest| *longest > LONG_LINE)
+}
 
 /// How often a work tree file's edits go to its language server and its diagnostics are read
 /// (NAVIGA-10).
@@ -535,6 +602,8 @@ pub struct Unreadable {
     pub link: Option<String>,
     /// The image it holds, once read, drawn in place of the message.
     pub picture: Option<Picture>,
+    /// Whether it is text that can be shown, slowly.
+    pub slow: bool,
 }
 
 pub struct CodeView {
@@ -694,10 +763,16 @@ pub struct CodeView {
     pub first_line: usize,
     /// A file's text read before the view showed it, taken in place of reading it again.
     read_ahead: Option<(PathBuf, String)>,
+    /// Whether the next definition the editor looks for is one asked for ([`Definitions::asked`]).
+    definition_asked: Rc<Cell<bool>>,
+    /// Set as a definition or a link is followed.
+    followed: Rc<Cell<bool>>,
     /// The shown file's language and whether its lines end in CRLF, for the status bar.
     pub kind: crate::chrome::FileKind,
     /// Why the view's file is not shown, when it is not: a panel takes the editor's place.
     pub unreadable: Option<Unreadable>,
+    /// The file to show with its long lines, as was asked for.
+    slow_shown: Option<PathBuf>,
     /// The shown SVG file drawn in the editor's place, while asked for.
     pub drawn: Option<Picture>,
     /// The shown Markdown file drawn in the editor's place, while asked for.
@@ -784,13 +859,18 @@ impl CodeView {
         let shown = Rc::new(RefCell::new(PathBuf::new()));
         let found = Rc::new(RefCell::new(Defined::default()));
         let view = cx.entity().downgrade();
+        let definition_asked = Rc::<Cell<bool>>::default();
+        let followed = Rc::<Cell<bool>>::default();
         let provider = Rc::new(Definitions {
             repo: repo.clone(),
             rev: rev.clone(),
             path: shown.clone(),
             found: found.clone(),
+            asked: definition_asked.clone(),
+            without: Rc::default(),
             view: view.clone(),
         });
+        let follows = followed.clone();
         let editor = cx.new(|cx| {
             // Finding text is the view's.
             let mut state = EditorState::new(window, cx).searchable(false);
@@ -806,6 +886,9 @@ impl CodeView {
             }));
             state.lsp_mut().show_document = Some(Rc::new(
                 move |params: &ShowDocumentParams, window: &mut Window, cx: &mut App| {
+                    follows.set(true);
+                    let done = follows.clone();
+                    cx.defer(move |_| done.set(false));
                     follow(view.clone(), &found.borrow(), params, window, cx)
                 },
             ));
@@ -996,8 +1079,11 @@ impl CodeView {
             scratch: scratch.is_some(),
             first_line: 0,
             read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
+            definition_asked,
+            followed,
             kind: Default::default(),
             unreadable: None,
+            slow_shown: None,
             drawn: None,
             preview: None,
             changes: Default::default(),
@@ -2324,13 +2410,13 @@ impl CodeView {
     /// The window title for the view.
     pub fn title(&self) -> String {
         if let Some(name) = self.outside().and_then(Path::file_name) {
-            return format!("detente: {} (read-only)", name.to_string_lossy());
+            return format!("detente: {} (read-only)", path_text(name.as_ref()));
         }
         let rev = self
             .rev
             .as_deref()
             .map_or("work tree".into(), crate::short_rev);
-        format!("detente: {} @ {rev}", self.location.path.display())
+        format!("detente: {} @ {rev}", path_text(&self.location.path))
     }
 
     /// Soft wraps the shown file's lines, or stops wrapping them, until another file is shown.
@@ -2848,6 +2934,18 @@ impl CodeView {
                     .read(self.rev.as_deref(), &to.path)
                     .map(|text| (text.clone(), text)),
             };
+            let long = match &read {
+                Ok((_, text)) if self.slow_shown.as_ref() != Some(&to.path) => long_line(text),
+                _ => None,
+            };
+            let slow = long.is_some();
+            let read = long.map_or(read, |size| {
+                let size = crate::chrome::size_text(size as u64);
+                Err(Error {
+                    command: format!("read {}", to.path.display()),
+                    message: format!("a line of it has {size}, so it is not shown"),
+                })
+            });
             match read {
                 Ok((saved, shown)) => {
                     if self.modified(cx) || self.gone {
@@ -2929,7 +3027,7 @@ impl CodeView {
                     let shown = self.shown.borrow().clone();
                     let none = shown.as_os_str().is_empty();
                     if none || (self.unreadable.is_some() && shown == to.path) {
-                        self.show_unreadable(to, &error, window, cx);
+                        self.show_unreadable(to, &error, slow, window, cx);
                     }
                     return false;
                 }
@@ -2972,6 +3070,7 @@ impl CodeView {
         &mut self,
         to: Location,
         error: &Error,
+        slow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2981,6 +3080,13 @@ impl CodeView {
             true => {
                 self.status.clear();
                 "This file is binary or not UTF-8, so it is not shown.".into()
+            }
+            false if slow => {
+                self.status.clear();
+                let what = error
+                    .message
+                    .replacen("a line of it", "A line of this file", 1);
+                format!("{what}. Each key takes seconds in such a line.")
             }
             false => error.message.clone(),
         };
@@ -3005,6 +3111,7 @@ impl CodeView {
             size: None,
             link: None,
             picture: kept,
+            slow,
         });
         self.location = to;
         window.set_window_title(&self.title());
@@ -3087,6 +3194,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let root = self.repo().root().to_path_buf();
         let drawn = unreadable
             .picture
             .as_ref()
@@ -3117,6 +3225,20 @@ impl CodeView {
                     .flex_none()
                     .pb_2()
                     .gap_2()
+                    .when(unreadable.slow, |buttons| {
+                        buttons.child(
+                            Button::new("unreadable-show")
+                                .small()
+                                .label("Show Anyway")
+                                .debug_selector(|| "unreadable-show".into())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let at = this.location.clone();
+                                    this.slow_shown = Some(at.path.clone());
+                                    this.show(at, window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .children(unreadable.link.clone().map(|url| {
                         Button::new("unreadable-github")
                             .small()
@@ -3130,6 +3252,7 @@ impl CodeView {
                                 .label("Show in Tree")
                                 .on_click(move |_, window, cx| {
                                     let reveal = crate::RevealPath {
+                                        root: root.clone(),
                                         path: path.clone(),
                                         dir: false,
                                     };
@@ -3638,6 +3761,9 @@ impl Render for CodeView {
         let shown = unreadable.is_none();
         let blame = self.blame_column(cx);
         let editor = Editor::new(&self.editor)
+            // It fills its pane, which has the lines around it.
+            .bordered(false)
+            .rounded_none()
             // Painted numbers go over the editor's own, made clear.
             .when(painted, |editor| {
                 let clear = gpui::transparent_black();
@@ -3724,10 +3850,17 @@ impl Render for CodeView {
                         Some(panel) => body.child(panel),
                         None => body
                             .child(
-                                h_flex()
-                                    .size_full()
-                                    .children(blame)
-                                    .child(div().flex_1().min_w_0().h_full().child(editor)),
+                                h_flex().size_full().children(blame).child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .child(editor)
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(Self::clicked_through),
+                                        ),
+                                ),
                             )
                             .child(self.keep_place())
                             .child(self.paint_tests(cx))
@@ -3799,10 +3932,39 @@ impl Render for CodeView {
 }
 
 impl CodeView {
+    /// Goes to the definition of the name clicked on with the key for shortcuts when the editor
+    /// did not: it follows only one already found with the mouse on it.
+    fn clicked_through(
+        &mut self,
+        click: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = click.modifiers;
+        if self.followed.get() || !held.secondary(cx) || held.alt || held.shift {
+            return;
+        }
+        let editor = self.editor.read(cx);
+        let (text, cursor) = (editor.text().to_string(), editor.cursor());
+        let on_name = word_at(&text, cursor).is_some_and(|(range, name)| {
+            let drawn = editor.range_to_bounds(&range);
+            occurrences::is_name(name) && drawn.is_some_and(|at| at.contains(&click.position))
+        });
+        if on_name && click.click_count == 1 && !self.scratch {
+            window.dispatch_action(Box::new(input::GoToDefinition), cx);
+        }
+    }
+
     /// The actions that go elsewhere: back and forward, references, definitions, problems,
     /// and the pickers.
     fn navigation(&self, view: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         view
+            // The editor looks for it, as it does for a name under the mouse.
+            .capture_action(cx.listener(|this, _: &input::GoToDefinition, _, cx| {
+                this.definition_asked.set(true);
+                let asked = this.definition_asked.clone();
+                cx.defer(move |_| asked.set(false));
+            }))
             // With nothing to go back or forward to in the view, the workspace goes to the view
             // shown before (NAVIGA-3).
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {

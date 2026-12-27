@@ -47,7 +47,8 @@ per repository in `tabs/` beside `layout.json`, named by a hash of the root; at 
 kept. Conflict views, diffs of patches, and unsaved text are not kept (`detente_gui::restore`,
 `detente_core::recent::SavedTabs`). Opening the repository again in a window without tabs shows
 them: files and issues are read at once, and a diff or pull request when its tab is first shown,
-the tab showing its title until then. A file that is gone, at the work tree or its revision, and
+the tab showing its title until then. Of several windows on one repository the first keeps its
+tabs, and the others open on its changes (`Workspace::keeps_tabs`). A file that is gone, at the work tree or its revision, and
 a diff that no longer has changes, leave no tab, but for a file whose edits a crash left (ARCH-5). `restore_tabs = false` (WORKSP-12) turns both
 off.
 
@@ -209,7 +210,8 @@ unwrapped: wrapping measures every line before the first frame, about 75 microse
 distinct line (7 seconds for 100,000 lines). `ToggleWrap` (`alt-z`, cmd-alt-z on macOS, View > Wrap Lines) wraps
 the shown file or stops, until another file is shown (`code::wraps`). With the setting
 `wrap_lines` off none is wrapped until it is asked to be (tests in
-`crates/detente-gui/tests/code.rs`). When the lines wrap anew, as the view's width, the font, or
+`crates/detente-gui/tests/code.rs`). A file with a line over 256 KiB (`code::LONG_LINE`) is named in place of the editor,
+with a Show Anyway button: laying such a line out takes seconds at each key, in every window. When the lines wrap anew, as the view's width, the font, or
 wrapping changed, the cursor's line, or the first line in view when the cursor is not, stays where
 it is in the view (`crates/detente-gui/src/code/place.rs`). What goes on below in a wrapped line is
 set in as far as the line is, in diffs too (`crates/detente-gui/src/diff/drawn.rs`, up to 48 spaces, or
@@ -343,6 +345,10 @@ shows the place of an option or of a tour's step. A key that sends what is in an
 question (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/questions.rs`,
 `crates/detente-gui/tests/tours.rs`).
 
+The palette, and a question over the window, keep the keys while tabs open or come forward under
+them, and give them to what is shown once closed (`Workspace::show_tab`). Closing a tab that does
+not have the keys leaves them where they are.
+
 In a conflict tab the user's next key settles the current conflict, so while the user is at work in
 its window an agent's `resolve_conflict`, `mark_resolved`, and `step_operation` leave the conflict
 shown and current as it is, whatever the setting
@@ -355,8 +361,8 @@ the question, the tour's first note, or the patch's title, and when the checks o
 in front finish (`notify.checks`, REVIEW-1). One for `add_findings` is titled "detente: findings
 from the agent", with the first one's title and how many more there are; the window is not raised
 for them (`crates/detente-gui/tests/findings.rs`). Its tag is `window-ID/question-ID`, `tour-ID`,
-`patch-ID`, `findings-0` (a later one takes its place), or `pull-NUMBER`; clicking it activates the
-window and shows that side panel section,
+`patch-ID`, `findings-0` (a later one takes its place), or `pull-ID` with the id of the pull request's tab;
+clicking it activates the window and shows that side panel section,
 at the question or patch it was about, or the pull request. On macOS they are sent only from an app bundle
 (`crates/detente-gui/tests/questions.rs`).
 
@@ -427,7 +433,8 @@ active pull request's conversation or threads (REVIEW-5), and the pull request l
 as its edge is dragged to, from 200 pixels to 70% of the window, 360 until then. It shows one
 section at a time, with tabs over it when it has more than one (`SideTab`): a section that
 comes takes the front, as does a question, patch, tour, or finding the agent adds, but new
-activity does not; a tab whose section waits on the user and is not shown has a dot
+activity does not, nor does any while a text box of the panel has the keys of the window in use
+(`Workspace::writes_beside`); a tab whose section waits on the user and is not shown has a dot
 (`Workspace::side_front`, `crates/detente-gui/tests/questions.rs`). A section's heading and what
 can be done in it stay in view, and what is between them scrolls (`chrome::section_body`,
 `chrome::section_foot`). Hide (or secondary-alt-b), before the tabs, or with one section in a strip
@@ -447,7 +454,8 @@ that window; the choice kept for the next windows stays (`Workspace::show_side_t
 A tree of the files of the shown view's repository on the window's left, collapsible to a strip.
 It lists the work tree's tracked and untracked (not ignored) files, minus tracked files removed
 from the work tree, or the files of the revision when the shown view is a code view of one; a
-diff or pull request view lists the work tree. While a diff that lists its files (more than one,
+diff or pull request view lists the work tree. A repository inside the work tree, a submodule or not, is one row
+with an icon of its own, which opens it in its own window (`Repo::files_and_repositories`). While a diff that lists its files (more than one,
 or a pull request's) shows, the column lists its changed files instead, with Changes and Files
 over it to switch to the repository's tree and back (`FileTree::all_files`), so a diff has one
 file list. Directories sort before files, each by name, and
@@ -457,7 +465,7 @@ as they were when a repository is listed again (`FileTree::expanded_in`), in ano
 where its tabs are kept (WORKSP-1). Clicking a
 directory opens or closes it; clicking a file shows it in a code view of the focused pane, in the
 tree's revision. The header's icon buttons (each with a tooltip) show the shown file (RevealInTree, also View > Reveal in File Tree: the directories above it open, the cursor goes to it, and the tree takes the keys; `Workspace::reveal_in_tree`), open or close every directory, list the files again
-(they are listed when the repository or revision shown changes), a click on a part of the path above a code or diff view (`chrome::breadcrumb`) reveals that directory, opened, or the file the same way (RevealPath), and a right-click there offers Copy Path, Copy Relative Path, and Reveal in File Tree; and the tree's width is as its
+(they are listed when the repository or revision shown changes), a click on a part of the path above a code or diff view (`chrome::breadcrumb`) reveals that directory, opened, or the file the same way (RevealPath), and a right-click there offers Copy Path, Copy Relative Path, and Reveal in File Tree, as does a tab's (`Workspace::reveal_path`: a tab of the file's repository comes to the front when the tree lists another's); and the tree's width is as its
 right edge is dragged to, from 140 pixels to half the window, 240 until then. Its hide button or
 secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it. A directory
 shows a folder icon, open or closed, and a file an icon of its kind (`tree::file_icon`: code,
@@ -528,7 +536,8 @@ folder known (`crates/detente-gui/src/requests.rs`, `crates/detente-gui/tests/re
 Questions (`Window::prompt`: unsaved edits, deleting a branch, and the like) are the system's dialogs on
 macOS. Linux has none, so they are drawn over the window as the app's panels are
 (`crates/detente-gui/src/prompts.rs`): the first answer is chosen, tab and the arrows choose another
-(context `Question`), enter gives it, escape gives Cancel, and nothing under it takes clicks.
+(context `Question`), enter gives it, escape gives Cancel, and nothing under it takes clicks. Where the question is whether
+to lose what was written and there is no Save, Cancel is first.
 
 Built: `Workspace::open_repository` and `start::open_window` in
 `crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`). `Workspace::open_path` and `Workspace::choose_and_open` take a path from the dialog.
@@ -1160,7 +1169,8 @@ installs the latest release the way detente was installed (`detente_core::update
 in `~/.local/bin` with the same checks (`xtask/tests/install_sh.rs`).
 
 Then Restart quits, asking about unsaved work as Quit does, and starts the new version on the
-repositories the windows are on, with their tabs (WORKSP-1). Later leaves it for the next start.
+repositories the windows are on, with their tabs (WORKSP-1): once the old one has ended, the app is started
+without a window, then told to open each. Later leaves it for the next start.
 
 Built (`crates/detente-core/src/update.rs`, `crates/detente-gui/src/update.rs`; tests in the
 former and in `crates/detente-gui/tests/update.rs`). Not verified on a Mac: the
@@ -1192,7 +1202,10 @@ marked in the conversation or the issue's tab and held at the top until the user
 repository: the one shown, for `detente LINK` the one it is run in (`Command::Start`'s `from`), those
 opened lately, then the clone (REVIEW-11). With none, an issue and a run open of a stand-in for it: an
 empty repository with only its remote, in the cache directory (`detente_core::stand_in`). Their tabs
-work as others do, are not of the repository the window shows, and an issue's names its repository.
+work as others do, are not of the repository the window shows, and an issue's names its repository, as
+those of pull requests do when a pane has some of more than one (`workspace::pull_hints`). It opens
+behind a tab the user went on to while it was looked for, or behind the one shown when another link
+was asked for since (`Workspace::keep_front`).
 For anything else the notice bar offers to clone it or to open its page; nothing is cloned without
 that click. For one clicked in a text (`links::OpenPage`) the page opens in the browser instead. OpenLink
 (secondary-k secondary-l) and the command palette list a typed link as `Open o/n#12`. The macOS
@@ -1208,14 +1221,18 @@ Built: NewFile, NewFolder, RenameFile, DuplicateFile, and TrashFile, in a row's 
 (which gives the tree the keys), the File menu, and the command palette. They are of the row at the
 tree's cursor when the tree has the keys, else of the shown file. The first four ask for a path from the
 repository's root in the palette, with the start of one typed (the directory for a new file, the
-file's own path to rename it, a free `NAME copy.EXT` for a copy). A path that ends in `/` makes no entry, but
+file's own path to rename it, a free `NAME copy.EXT` for a copy). A character of it that draws nothing, reorders
+the text, or breaks the line is its number, there and wherever a name shows (`[U+000A]`: `invisible::name`), and
+one left in what is typed over it is that character (`files::typed_over`). A path that ends in `/` makes no entry, but
 for a new folder's, and
 one that something is at, in a file, out of the repository, or into `.git` one that says so and cannot be
 chosen. Enter leaves the palette open while there is nothing to choose, here as in its other lists. TrashFile asks to confirm, as does a row dragged onto a directory, or onto a
 file for the directory it is in, or beside the rows for the root (`Workspace::drop_file`),
 which gives the tree the keys.
 
-`Workspace::change_files` makes the change off the UI thread (`detente_core::files`), making the
+What is asked for is done in the work tree listed when it was asked (`ChangeFiles::root`), and the
+question names that repository when the window shows others too. `Workspace::change_files` makes the
+change off the UI thread (`detente_core::files`), making the
 directories a path needs and refusing one something is at, a change of case aside. The tree then
 lists the files again with its cursor on what was made and the directories open that were; a new
 directory is listed while it is empty, though git knows no file in it, until the tree shows

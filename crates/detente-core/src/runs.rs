@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::git::UntilEnded;
 use crate::settings::Tests;
 
 /// The most lines kept of a run's output, the last ones: failures are named at the end.
@@ -87,9 +88,17 @@ impl Run {
         // One pipe for both, so their lines are in the order they were written.
         let (output, out) = std::io::pipe().map_err(failed)?;
         let err = out.try_clone().map_err(failed)?;
+        #[cfg(unix)]
+        let options = crate::shell_env::login_options(&shell);
+        #[cfg(not(unix))]
+        let options = ["-l", "-c"];
         let mut shell_command = Command::new(&shell);
+        if waits_for_keys(command, dir) && std::env::var_os("CI").is_none() {
+            shell_command.env("CI", "true");
+        }
         shell_command
-            .args(["-l", "-c", command])
+            .args(options)
+            .arg(command)
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(out)
@@ -105,9 +114,18 @@ impl Run {
             stopped: AtomicBool::new(false),
             pid: child.id(),
         }));
+        let ended = Arc::<AtomicBool>::default();
+        #[cfg(unix)]
+        {
+            let (run, ended) = (run.clone(), ended.clone());
+            (std::thread::Builder::new().name("test-run-wait".into()))
+                .spawn(move || run.wait_for_end(&ended))
+                .map_err(failed)?;
+        }
         let reading = run.clone();
         let read = move || {
-            reading.read(output);
+            let mut output = UntilEnded::new(output, ended);
+            reading.read(&mut output);
             let status = child.wait();
             let end = match status {
                 _ if reading.0.stopped.load(Ordering::Relaxed) => End::Stopped,
@@ -116,6 +134,7 @@ impl Run {
                 Err(_) => End::Failed(None),
             };
             reading.output().end = Some(end);
+            output.drain();
         };
         (std::thread::Builder::new().name("test-run".into()))
             .spawn(read)
@@ -151,7 +170,8 @@ impl Run {
         (from, lines.unwrap_or_default().to_vec())
     }
 
-    /// How it ended, once it and what it started are done writing.
+    /// How it ended, once it did and all it wrote is read; when stopped, once what it started
+    /// ended too. What it leaves running in the background goes on.
     pub fn end(&self) -> Option<End> {
         self.output().end.clone()
     }
@@ -179,39 +199,47 @@ impl Run {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        #[cfg(unix)]
-        if !asked {
-            let run = self.clone();
-            let again = std::thread::Builder::new().name("test-run-stop".into());
-            let _ = again.spawn(move || run.ask_those_left());
-        }
     }
 
-    /// Asks what the command started to end once more when the command itself ended and they did
-    /// not: macOS does not signal a group at once, so a process started meanwhile is left out.
+    /// Waits for the command itself to end, then has its output read no further than what it wrote:
+    /// a server it started has that open for as long as it runs. When it was stopped, what it
+    /// started is asked to end once more, and waited for: macOS does not signal a group at once,
+    /// so a process started meanwhile is left out.
     #[cfg(unix)]
-    fn ask_those_left(&self) {
+    fn wait_for_end(&self, ended: &AtomicBool) {
         use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
         let Some(command) = i32::try_from(self.0.pid).ok().and_then(Pid::from_raw) else {
             return;
         };
         // Left to be waited for by the thread that reads: until then no other process has its id.
-        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        for _ in 0..100 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            if self.end().is_some() {
-                return;
-            }
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let there = loop {
             match waitid(WaitId::Pid(command), look) {
-                Ok(None) => {}
-                Ok(Some(_)) => {
-                    let _ = kill_process_group(command, Signal::TERM);
-                    return;
-                }
-                Err(_) => return,
+                Err(rustix::io::Errno::INTR) => {}
+                waited => break waited.is_ok(),
             }
+        };
+        if !self.0.stopped.load(Ordering::Relaxed) {
+            ended.store(true, Ordering::Release);
+        } else if there {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let _ = kill_process_group(command, Signal::TERM);
         }
     }
+}
+
+/// Whether `command`, run in `dir`, tests an app made with create-react-app, whose tests are run
+/// again at each change of a file until a key is pressed, unless `CI` is set.
+fn waits_for_keys(command: &str, dir: &Path) -> bool {
+    let script = || {
+        let package = std::fs::read_to_string(dir.join("package.json")).ok()?;
+        let package: serde_json::Value = serde_json::from_str(&package).ok()?;
+        Some(package["scripts"]["test"].as_str()?.to_owned())
+    };
+    [Some(command.to_owned()), script()]
+        .iter()
+        .flatten()
+        .any(|command| command.contains("react-scripts"))
 }
 
 /// `line` as a terminal would leave it, without colors: of parts that each take the last one's
@@ -545,6 +573,36 @@ mod tests {
         assert_eq!(run.end(), None);
         run.stop();
         assert_eq!(end(&run), End::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_ends_with_its_command_not_with_what_that_left_running() {
+        let (dir, run) = start("sleep 60 & echo $! > left; echo one; exit 3");
+        let from = Instant::now();
+        assert_eq!(end(&run), End::Failed(Some(3)));
+        assert!(from.elapsed() < Duration::from_secs(30));
+        assert_eq!(run.lines(0).1.last().map(String::as_str), Some("one"));
+        // It goes on, as in a terminal.
+        let left = std::fs::read_to_string(dir.path().join("left")).unwrap();
+        let kill = Command::new("kill").arg(left.trim()).status().unwrap();
+        assert!(kill.success(), "it was ended");
+    }
+
+    #[test]
+    fn a_create_react_app_is_told_not_to_wait_for_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let waits = |command: &str| waits_for_keys(command, dir.path());
+        assert!(!waits("npm test"));
+        assert!(waits("npx react-scripts test"));
+        let package = |test: &str| {
+            let package = format!(r#"{{"scripts": {{"test": "{test}"}}}}"#);
+            std::fs::write(dir.path().join("package.json"), package).unwrap();
+        };
+        package("jest");
+        assert!(!waits("npm test"));
+        package("react-scripts test --env=jsdom");
+        assert!(waits("npm test"));
     }
 
     #[cfg(unix)]

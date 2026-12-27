@@ -4,7 +4,7 @@
 //! drawn, as a name can have thousands of references.
 
 use super::*;
-use crate::chrome::PathText;
+use crate::chrome::{PathText, name_text, path_text};
 use crate::excerpt::{self, Colors};
 use crate::find_bar::{matching_keys, matching_part};
 use gpui::component::spinner::Spinner;
@@ -195,14 +195,10 @@ fn places(files: &[PathBuf]) -> impl Iterator<Item = Location> + '_ {
     })
 }
 
-/// The name of file `path` and its directory, if it is in one.
+/// The name of file `path` and its directory, if it is in one, as they are shown.
 fn parts(path: &Path) -> (String, Option<String>) {
-    let name = path.file_name().unwrap_or(path.as_os_str());
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
-    (
-        name.to_string_lossy().into_owned(),
-        dir.map(|dir| dir.display().to_string()),
-    )
+    (name_text(path), dir.map(path_text))
 }
 
 impl CodeView {
@@ -682,7 +678,7 @@ impl CodeView {
                     .text_color(muted)
                     .max_w(gpui::relative(0.6))
                     .truncate_path()
-                    .child(format!("{}:{}", to.path.display(), to.line + 1)),
+                    .child(format!("{}:{}", path_text(&to.path), to.line + 1)),
             )
         })
         .into_any_element()

@@ -30,7 +30,8 @@ wait for each other and programs hold `renew.lock` in the state directory; one w
 is refused uses the token another stored meanwhile, and a renewed token the keychain will not
 store is used until the program ends. A sign in that cannot be renewed is an error, not a
 reason to use `gh`'s token. A connection keeps each host's token for 5 minutes, and sends a
-request GitHub answers 401 once more with a token read anew (`Connection::sent`). The remote's
+request GitHub answers 401 once more with a token read anew (`Connection::sent`). Refused again, the error
+names `detente auth login`, for which the window has a button. The remote's
 URL on github.com or a listed host picks the repository; an ssh remote with another host counts
 when `ssh -G HOST` (two seconds at most, asked once per run) names one of those (or
 `ssh.github.com`) as its `hostname`, so aliases in ssh's configuration work.
@@ -201,7 +202,8 @@ times that, up to 15 seconds. (Tests: `a_work_tree_is_read_in_full_only_once_it_
 
 What is written and not sent is kept in `unsent.json` beside `recent.json`, readable by the user
 only, half a second after it changes and off the UI thread: a pull request's review summary,
-comments, and replies, an issue's comment, the forms for a new pull request or issue, and the
+comments, and replies, an issue's comment, edits of a title, a description, or a comment on GitHub,
+each with the text it was made to (REVIEW-5), the forms for a new pull request or issue, and the
 messages the agent has not read, with the one being written. So are the texts of files with unsaved
 edits (NAVIGA-9), looked at once a second, each with the text it was read as; a file over 1 MiB is
 not kept. A window closed or an app quit
@@ -213,8 +215,8 @@ their repository (`detente_core::unsent`, `crates/detente-gui/src/unsent.rs`; te
 edits back as unsaved ones, which the status bar says, and that the file changed on disk since when it is
 no longer what they were made to: saving then asks as after any such change (`CodeView::take_back`).
 Edits a file has by now are dropped. While there are some, the notice of the first window has Open Files, which
-opens each, also one deleted or of another repository, and Discard Edits..., which asks first. Edits of comments already on GitHub, of a merge's message, and of the
-results of conflicts are not kept. What was sent but did not reach GitHub is kept apart, in
+opens each, also one deleted or of another repository, and Discard Edits..., which asks first. That notice names what is still kept, and goes
+once all is back. Edits of a merge's message and of the results of conflicts are not kept. What was sent but did not reach GitHub is kept apart, in
 `outbox.json` (REVIEW-13).
 
 A panic is added to `crash.log` there, with the version, the thread, and a backtrace; the log

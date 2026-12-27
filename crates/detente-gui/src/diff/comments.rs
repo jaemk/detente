@@ -1,7 +1,10 @@
 //! The user's comments on a pull request edited and deleted, and reactions to its comments: those
 //! of its review threads and its top-level ones (REVIEW-5).
 
-use detente_core::github::{CommentKind, Event, PullState, REACTIONS, ReviewComment, TimelineItem};
+use detente_core::github::{
+    CommentKind, Edited, Event, PullState, REACTIONS, ReviewComment, Saved, Texts, TimelineItem,
+    has_marks,
+};
 use detente_core::outbox::waiting_id;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Input;
@@ -13,7 +16,11 @@ use gpui::{
 use super::DiffView;
 use crate::QuoteInNewIssue;
 use crate::comments::{self, Act, Comments, Found, LedTo, Open, Said, flip};
+use crate::edits::{self, MARKED};
 use crate::outbox::shared;
+
+/// What is said of a review whose dismissing got no answer.
+const MAY_BE_DISMISSED: &str = "the review may have been dismissed";
 
 impl Comments for DiffView {
     fn act(&mut self, act: Act, panel: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -42,7 +49,7 @@ impl Comments for DiffView {
 }
 
 impl DiffView {
-    fn find_comment(&mut self, id: &str) -> Option<Found<'_>> {
+    pub(super) fn find_comment(&mut self, id: &str) -> Option<Found<'_>> {
         let pull = self.pull.as_mut()?;
         for thread in &mut pull.threads {
             if let Some(c) = thread.comments.iter_mut().find(|c| c.id == id) {
@@ -97,6 +104,7 @@ impl DiffView {
             }
         }
         self.pr.editing = Some((id.to_owned(), panel));
+        self.pr.edit_from.clone_from(&body);
         self.hold_edited(cx);
         self.pr.edit.update(cx, |state, cx| {
             state.set_value(body, window, cx);
@@ -107,7 +115,8 @@ impl DiffView {
         Ok(())
     }
 
-    /// Whether a comment is being edited and its box does not hold the comment's text.
+    /// Whether a comment is being edited and its box does not hold the comment's text, as it is
+    /// or as the box opened with it.
     pub(super) fn unsaved_edit(&self, cx: &App) -> bool {
         let (Some((id, _)), Some(pull)) = (&self.pr.editing, &self.pull) else {
             return false;
@@ -121,8 +130,11 @@ impl DiffView {
                 }
                 _ => None,
             }));
-        let text = self.edit_text(cx);
-        !bodies.any(|(c, body)| c == id && body.trim() == text.trim())
+        let (text, from) = (self.edit_text(cx), &self.pr.edit_from);
+        let now = bodies
+            .find(|(c, _)| *c == id)
+            .map_or(from, |(_, body)| body);
+        edits::changed(&text, from, now)
     }
 
     /// The text in the box editing a comment.
@@ -139,7 +151,8 @@ impl DiffView {
 
     /// Sends the edit box's text as its comment's, as the user. Once GitHub has it, the comment
     /// shows it and, unless more was typed meanwhile, the box closes; when GitHub refuses, the
-    /// box keeps the text and the error is shown.
+    /// box keeps the text and the error is shown. A comment that was changed there too is not
+    /// written over: that goes in the box, to be saved again.
     pub fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let (id, _) = self
             .pr
@@ -150,6 +163,9 @@ impl DiffView {
         if body.is_empty() {
             return Err("the comment is empty: delete it instead".into());
         }
+        if has_marks(&body) {
+            return Err(MARKED.into());
+        }
         let kind = self
             .find_comment(&id)
             .ok_or_else(|| format!("no comment {id}"))?
@@ -158,13 +174,17 @@ impl DiffView {
             outbox.update(cx, |outbox, cx| outbox.edit(waiting, &body, cx))?;
             return self.edit_comment(None, false, window, cx);
         }
+        if !self.unsaved_edit(cx) {
+            return self.edit_comment(None, false, window, cx);
+        }
         self.sending = true;
         self.pr.sync_error = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let (sent_id, sent_body) = (id.clone(), body.clone());
+        let from = Texts::new("", &self.pr.edit_from);
+        let (sent_id, sent_from, written) = (id.clone(), from.clone(), Texts::new("", &body));
         let sent = crate::busy::spawn("Saving comment...", cx, async move {
-            connect.client()?.edit_comment(kind, &sent_id, &sent_body)
+            (connect.client()?).save_texts(Edited::Comment(kind), &sent_id, &sent_from, &written)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -173,14 +193,33 @@ impl DiffView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 match result {
-                    Ok(()) => {
-                        if let Some(found) = this.find_comment(&id) {
-                            *found.body = body.clone();
-                        }
+                    Ok(saved) => {
                         let open = this.pr.editing.as_ref().is_some_and(|(e, _)| *e == id);
-                        if open && this.edit_text(cx).trim() == body {
-                            this.pr.editing = None;
-                            this.refocus(window, cx);
+                        let now = match saved {
+                            Saved::Done => {
+                                if open && this.edit_text(cx).trim() == body {
+                                    this.pr.editing = None;
+                                    this.hold_edited(cx);
+                                    this.refocus(window, cx);
+                                }
+                                body
+                            }
+                            Saved::Meanwhile(now) => {
+                                if open {
+                                    let texts = (&from, &now);
+                                    let edit = &this.pr.edit;
+                                    let said =
+                                        edits::take_in(None, edit, texts, "comment", window, cx);
+                                    this.pr.sync_error = Some(said);
+                                }
+                                now.body
+                            }
+                        };
+                        if let Some(found) = this.find_comment(&id) {
+                            found.body.clone_from(&now);
+                        }
+                        if open {
+                            this.pr.edit_from = now;
                         }
                         this.lay_out();
                     }
@@ -216,7 +255,7 @@ impl DiffView {
         if let (Some(waiting), Some(outbox)) = (waiting_id(id), shared(cx)) {
             self.pr.deleting = None;
             outbox.update(cx, |outbox, cx| outbox.remove(waiting, cx))?;
-            self.forget_comment(id);
+            self.forget_comment(id, cx);
             self.hold_edited(cx);
             cx.notify();
             return Ok(());
@@ -235,7 +274,7 @@ impl DiffView {
             drop(writing);
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => this.forget_comment(&id),
+                    Ok(()) => this.forget_comment(&id, cx),
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not delete the comment: {error}"));
                     }
@@ -371,7 +410,7 @@ impl DiffView {
                         this.read_again(window, cx);
                     }
                     Err(error) => {
-                        this.pr.sync_error = Some(format!("could not dismiss the review: {error}"));
+                        this.say_failed("dismiss the review", MAY_BE_DISMISSED, &error);
                     }
                 }
                 cx.notify();
@@ -379,6 +418,24 @@ impl DiffView {
         })
         .detach();
         Ok(())
+    }
+
+    /// Closes the box on a review that the pull request, read again, has as dismissed: by one
+    /// whose answer was lost, or someone else.
+    pub(super) fn find_dismissed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(id), Some(pull)) = (&self.pr.dismissing, &self.pull) else {
+            return;
+        };
+        let dismissed = pull.timeline.iter().any(|item| {
+            matches!(&item.event, Event::Review { id: of, state, .. }
+                if of == id && state == "dismissed")
+        });
+        if dismissed && !self.sending {
+            self.pr
+                .sync_error
+                .take_if(|error| error.starts_with(MAY_BE_DISMISSED));
+            self.ask_dismiss(None, window, cx);
+        }
     }
 
     /// The box asking why a review is dismissed, with its buttons.
@@ -410,35 +467,34 @@ impl DiffView {
     }
 
     /// Takes comment `id` out of the pull request, with a thread it leaves empty.
-    fn forget_comment(&mut self, id: &str) {
+    fn forget_comment(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.pr.editing.as_ref().is_some_and(|(e, _)| e == id) {
             self.pr.editing = None;
+            self.hold_edited(cx);
         }
         if self.pr.reacting.as_deref() == Some(id) {
             self.pr.reacting = None;
+        }
+        let threads = self.pull.as_ref().map_or(&[][..], |pull| &pull.threads);
+        let emptied =
+            (threads.iter()).position(|t| t.comments.len() == 1 && t.comments[0].id == id);
+        if emptied.is_some() && emptied == self.pr.replying {
+            // Given back once the pull request is read again.
+            self.set_reply_aside(cx);
         }
         let Some(pull) = self.pull.as_mut() else {
             return;
         };
         pull.timeline
             .retain(|item| !matches!(&item.event, Event::Comment { id: c, .. } if c == id));
-        let emptied = pull
-            .threads
-            .iter()
-            .position(|t| t.comments.len() == 1 && t.comments[0].id == id);
         for thread in &mut pull.threads {
             thread.comments.retain(|c| c.id != id);
         }
         if let Some(index) = emptied {
             pull.threads.remove(index);
             // The threads after it move up one.
-            match self.pr.replying {
-                Some(r) if r == index => {
-                    self.pr.replying = None;
-                    self.pr.reply_in_panel = false;
-                }
-                Some(r) if r > index => self.pr.replying = Some(r - 1),
-                _ => {}
+            if let Some(replying) = self.pr.replying.filter(|replying| *replying > index) {
+                self.pr.replying = Some(replying - 1);
             }
         }
         self.lay_out();
@@ -451,6 +507,18 @@ impl DiffView {
             _ => Some(id.to_owned()),
         };
         cx.notify();
+    }
+
+    /// Closes the choices open under a comment, of a reaction or of why to hide it, and takes back
+    /// the question whether to delete it. Returns whether any was.
+    pub(super) fn close_choices(&mut self, cx: &mut Context<Self>) -> bool {
+        let pr = &mut self.pr;
+        let open = [&mut pr.reacting, &mut pr.hiding, &mut pr.deleting].map(Option::take);
+        let any = open.iter().any(Option::is_some);
+        if any {
+            cx.notify();
+        }
+        any
     }
 
     /// Adds the user's reaction `content` (one of [`REACTIONS`]' names) to comment `id`, or

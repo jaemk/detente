@@ -87,7 +87,8 @@ in the browser when the app has no tab for it, and marks it read on GitHub, and 
 takes it out (back, with why, when GitHub refuses). GitHub gives them to a classic token only (the
 `gh` CLI's too), and with another the tab says so. Those of a repository are together under its
 name and how many it has, whose Done takes them all out, one after the other; `e` takes out the one
-at the keys (`FinishNotice`). One taken out is not listed again until something new happens there,
+at the keys (`FinishNotice`), which are at the first once the Inbox is opened, at one that was
+clicked, and back at one that GitHub kept. One taken out is not listed again until something new happens there,
 though GitHub's list may lag. The Inbox button says how many are unread, read with For You's
 pull requests. The tab is read again with the lists and stays when another work tree
 is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
@@ -175,8 +176,8 @@ chip says `not planned` or `duplicate` for one closed so. Only its author and th
 access close or reopen it, and only the latter label and assign it (`Issue::may_close`,
 `Issue::may_triage`): the controls are left out for others, and shown when what the viewer may do is
 not known. When the viewer can edit it, a pencil opens boxes for its title and description (Save or
-secondary-enter sends what was changed in them, `Client::update_issue`, and closes them unless more was
-typed meanwhile; text not saved is kept for the issue as a comment is,
+secondary-enter sends what was changed in them, `Client::save_texts`, REVIEW-5, and closes them unless
+more was typed meanwhile; text not saved is kept for the issue as a comment is,
 `Workspace::issue_texts`). Its assignees are pills that take them off, and a button lists who to
 add (`Workspace::pick_for_issue`); while it has none, Assign yourself assigns the viewer. Open in Tab moves the issue to a tab of the focused
 pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
@@ -245,14 +246,20 @@ repository allows (`PullRequest::merge_methods`), the one the user merged by las
 asking to confirm (`Confirm: squash N commits into BASE` or Not yet) and expecting the head shown,
 so it fails if the branch has moved (`Client::merge`). While a merge or squash waits, boxes hold the
 title and message of its commit, filled as GitHub would (`PullRequest::message_for`), and are sent as they
-then are; a blank title is refused, and edited text counts as not sent (`has_unsent`). Delete the
+then are; a blank title is refused, and edited text counts as not sent (`has_unsent`): it is there again
+when the merge is asked for next, also after Not yet or another action (`drop_unedited_merge`). Delete the
 branch after merging, unchecked, shows when the viewer can delete the head branch and it is in the
-repository, not a fork: after the merge it is deleted on GitHub (`Client::delete_ref`), and when
+repository, not a fork: after the merge it is deleted on GitHub (`Client::delete_merged_branch`), and when
 that fails the merge stands and the notice says the branch was not deleted. Local branches are not
-touched. A viewer known to have only read or triage access (`PullRequest::permission`) is offered no
+touched. The open pull requests opened into the branch are opened into its base first, as GitHub closes them when
+their base is deleted over its API; when one can not be, the branch stays, and those that were moved are named with the error. The box and
+Delete branch name those to move. A branch with commits pushed since the merge stays too, which the error says.
+A viewer known to have only read or triage access (`PullRequest::permission`) is offered no
 merge and told who can (`may_merge`); converting to a draft and back is offered to the author and those
 who can write (`may_edit`), and closing to those with triage access too (`may_close`). When the
-permission is not known everything is offered, and GitHub's refusal is shown. Over the rows a line says what GitHub says of merging, where the first line does not
+permission is not known everything is offered, and GitHub's refusal is shown. Nothing moves under the mouse
+as GitHub answers: what may come and go meanwhile, such as Update branch, is last in its row, and the notes are
+under the rows. There a line says what GitHub says of merging, where the first line does not
 (`PullRequest::merge_state`): conflicts with the base, which disable the merge buttons; a branch
 behind the base; what its base branch's rules still want (`PullRequest::missing`, from the
 rulesets and branch protection in `PullRequest::rules`: approving reviews needed and given, who
@@ -278,13 +285,19 @@ auto-merge when the viewer can (`Client::disable_auto_merge`). An open one that 
 has Convert to draft (`Client::convert_to_draft`).
 When the viewer can edit it (`PullRequest::can_edit`), the header's Edit button opens the title in
 a box in its place and the description in a box in the conversation; ctrl-enter or Save sends what
-was changed (`Client::update_pull`), Cancel drops it, and while open they hold a re-read, and
+was changed (`Client::save_texts`, REVIEW-5), Cancel drops it, and while open they hold a re-read, and
 edited text counts as not sent (`crates/detente-gui/tests/pulls.rs`). The actions row then has
 Change base for an open one, which lists the branches of its repository fetched here, less its own,
 and asks to confirm the one chosen.
 Each change is sent off the UI thread, then the pull request is read again and the notice says
 what was done; when GitHub refuses, or its answer is lost, it is read again too, the error shows, and
-the row stays open (`crates/detente-gui/tests/pulls.rs`).
+the row stays open (`crates/detente-gui/tests/pulls.rs`). When GitHub's answer to a merge, close,
+reopen, ready, draft, restore, or delete of a branch is lost (`github::Failure::Unknown`), the pull
+request is looked at (`Client::pull_look`): when it shows the change, it goes on as if the answer
+had come, deleting the branch as asked after a merge; else the error says that the pull request may
+have been merged (or the like) and to look before sending it again. A lost answer to Revert is
+looked for among the viewer's pull requests of the last minutes titled `Revert "TITLE"`, and that
+one is opened (`crates/detente-gui/tests/about.rs`).
 
 A pull request stacked with others says its place in the header after its base, a stack's icon and
 `2 of 3` (`DiffView::stack_button`). Those are the ones of its stack on GitHub, merged or not, and
@@ -303,10 +316,14 @@ a single line of open ones a stack there, Add N to stack M puts those on top of 
 Unlink, which asks to confirm, takes those not merged yet out of it.
 Merging one in a stack on GitHub merges the open ones below it too, by the only way GitHub takes
 for one (`Client::merge_stacked`), asked every 2 seconds for up to 90 whether it is done; the
-actions say which those are and what is in the way of each. Its base is not merged into its branch,
+actions say which those are and what is in the way of each, and the question before it names them all and the
+branch they go into (`DiffView::merged_what`). Its base is not merged into its branch,
 which leaves a stack GitHub does not merge: the actions lead to GitHub's page, which rebases it.
-The branch of one that others are opened into is not deleted after merging it, as that can
-close them. The rows of the lists of pull requests have the place in a stack on GitHub, as `2/3`.
+The branch of one that others of its stack on GitHub are opened into is not deleted after merging it: GitHub
+moves those by itself. One opened into a branch that was merged itself says so in the actions and in the card's
+last row, and Change base to BASE there has it follow: merged as it is, it would go into the dead branch alone
+(`Stack::landed`: the branch is not the default one, one pull request of the repository was merged from it,
+and nothing came to it since). The rows of the lists of pull requests have the place in a stack on GitHub, as `2/3`.
 One opened into the branch of another open one listed (`github::Branches::on`; not a fork's branch,
 nor the default one) has a line from its icon to that one's when it is the next row, else `on #N`.
 `PullAbove` and `PullBelow` go one up and one down (`crates/detente-gui/src/diff/stack.rs`,
@@ -329,7 +346,9 @@ those already asked for reviewers, and the repository's labels. Choosing one add
 label's pill remove them, and Assign yourself, while it has no assignees, assigns the viewer. It
 shows at once, the list stays open, and one chosen while another is sent is sent after it
 (`picker::Changes`), then the pull request is read again. In the box that narrows the list, enter
-chooses the first match and escape closes the list; a click on one leaves the keys in the box. A reviewer who is waited for has a button that takes
+chooses the first match not chosen yet and escape closes the list; a click on one leaves the keys in the box.
+One chosen stays where it is in the list, marked with a check (`picked-ID`), and a second click takes it
+off (`picker::Applied`); the author is not listed as a reviewer. A reviewer who is waited for has a button that takes
 the request back (`Client::unrequest_review`). The reviewers GitHub suggests are listed first
 (`Client::suggested_reviewers`): those who changed or reviewed the code, and bots that review, as
 Copilot. Teams are not listed, as that takes more access (`read:org`): one typed as `org/team` is
@@ -476,7 +495,9 @@ or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
 placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed
 lines, or over 1 MiB on a side (`LARGE_LINES`, `LARGE_BYTES`). A folded file's diff is not
-computed until shown, and an agent going to one of its lines shows it. A binary file (by
+computed until shown, and an agent going to one of its lines shows it. So is one of text that has its
+`diff` attribute unset, which git calls binary: `git --attr-source` with the empty tree (git 2.41)
+tells the two apart and counts its lines (`Changed::left_out`). A binary file (by
 `git diff --numstat`) shows a placeholder with no Show diff, except an image (WORKSP-3's
 formats), shown as its old version beside its new one, or the one it has, labelled added or
 deleted, each read when the file is selected (`diff/images.rs`). Buttons over the two, and
@@ -501,8 +522,8 @@ side, lines, resolved, outdated, and the first 100 comments of each). The shown 
 show under the last line each is on (outdated ones after the last line), each with its lines,
 its comments as Markdown under each author's avatar, name, and date, and chips for resolved,
 outdated, and pending comments. The ruler beside the rows marks each thread at its first row,
-yellow or, resolved, muted, and clicking a mark goes to it (`DiffView::thread_marks`). The thread at the cursor is
-outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
+yellow or, resolved, muted, and clicking a mark goes to it (`DiffView::thread_marks`). The thread at the cursor,
+which the keys act on, is outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
 which changes it at once and then on GitHub, going back with the error shown when GitHub
 refuses, and Reply, which opens a box under its comments: Reply now posts the reply right away
 and Add to review adds it to the pending review (REVIEW-6); either adds it to the thread once
@@ -520,8 +541,8 @@ removed are those of the shown file (`DiffView::replaced_lines`), so an outdated
 on a file that is not shown, draws the added ones alone. A comment with a suggestion on a current,
 unresolved thread on the new lines has Commit suggestion, under the thread's lines and in the
 conversation, which replaces the thread's lines with it in the file at the head shown and commits
-that to the head branch on GitHub, expecting that head (so it fails if the branch has moved). The
-commit's message credits who suggested it, unless that is the user (`Client::credit`). Of several
+that to the head branch on GitHub, expecting that head (so it fails if the branch has moved) and that the
+comment still says what is shown (`Client::still_say`). The commit's message credits who suggested it, unless that is the user (`Client::credit`). Of several
 blocks in a comment that is the first, as the button then says. The pull
 request is then read again (or, while a reply or comment box is open, once it closes) and the notice
 names the commit. Another suggestion can be committed once that read has the new head. Add to batch
@@ -539,7 +560,8 @@ error shown when GitHub refuses. A comment GitHub lets the user edit (`viewerCan
 Edit, which opens a box holding its text in its place, with Save (or secondary-enter) and
 Cancel: the comment shows the new text once GitHub has it, and when GitHub refuses, the box
 keeps the text and the error is shown. One GitHub lets the user delete (`viewerCanDelete`) has
-Delete, which asks again (Delete it, Keep it); the comment goes once GitHub has deleted it,
+Delete, which asks again (Delete it, Keep it; the second click of a double click answers no question of the
+app's, `chrome::Answers`); the comment goes once GitHub has deleted it,
 with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). While an edit is
 not saved, another comment's Edit is refused with that, and its own gives the box the keys. What a
 submitted review says as a whole has the same, but for Delete, which GitHub does not do (one that says
@@ -548,6 +570,18 @@ comments have the same (`crates/detente-gui/src/comments.rs`), an error showing 
 comment; an edit not saved is kept for the issue while the window is open
 (`Workspace::issue_edits`) and, as one on a pull request, asked about before closing
 (`crates/detente-gui/tests/pull_list.rs`).
+
+A title, a description, or a comment is written only over the text its edit was made to
+(`Client::save_texts` reads it first), so an edit made on GitHub meanwhile is not undone. Of a title and
+description only what was changed here is written, whatever became of the other. When the same text was
+changed there too, nothing is sent: the box gets both changes, merged by line and then by word
+(`github::join`), the item shows what GitHub has, and the error line says to look at the box and save
+again. Where both changed the same words, both versions are in the box between conflict marks, and it is
+not saved while those are there (`github::has_marks`). A title changed there too is only said, and
+replaced when saved again. When the thread of a reply not sent, or the comment being edited, is deleted on
+GitHub, what is written goes at the end of the box for a comment on the pull request or issue, which is
+said; an open edit holds the reading of a changed pull request as a reply does
+(`crates/detente-gui/tests/edits.rs`).
 
 ## REVIEW-5 Conversation panel
 
@@ -585,8 +619,8 @@ checks are cancelled where GitHub counts them as failed though none did. States 
 chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
 it was on the right. Labels one account added or removed one after the other are in one row, in
-their colors, and so are the reviews it requested, the people it assigned, and its force-pushes,
-which open as one range (`github::rows`). A
+their colors, and so are the reviews it requested, the people it assigned, its reviews that say
+nothing as a whole, and its force-pushes, which open as one range (`github::rows`). A
 click on a mention opens the issue or pull request here (`links::FollowLink`). When is written `3d ago` within a month, else its day, with the minute in the tooltip
 (`chrome::ago`, as on comments, issues, runs, and the commit graph). A user shows as `login (Display
 Name)` where GitHub gives a name different from the login (`timeline::handle`), but by the login alone
@@ -606,8 +640,9 @@ thread and the file when collapsed, and gives the diff the focus
 arrows by the header's Threads button) go to the unresolved threads in the panel's order, across
 files and around its ends, from the one last gone to or from the cursor once it moved, and only to
 those that wait for the user while only they are listed and there is one (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
-(`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the first of those
-on its line, else the one last gone to while the cursor is where that left it. Their keys apply in
+(`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the one last gone to or
+clicked while the cursor is where that left it, else the first unresolved of those on its line, or the
+first (`DiffView::thread_at_cursor`). Going to one without a line puts the cursor at the end of the file it shows at. Their keys apply in
 the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ResolveOutdatedThreads, or
 Resolve outdated over the panel's list, resolves every unresolved outdated thread as REVIEW-3's
 marks are made (`DiffView::resolve_outdated`). ShowConversation and
@@ -623,10 +658,15 @@ Built: the viewer's pending review is read with the pull request
 (`PullRequest::pending_review`, and `ReviewComment::pending` on its comments). Rows are selected
 with shift-up/down, shift-click, or a click or drag on the line numbers, which are filled on every
 row a selection touches. alt-c, the status bar's Comment, or the `+` beside the numbers opens a
-box under them for a new comment, on the new side unless the last selected row was removed. The
+box under them for a new comment, on the new side unless the last selected row was removed; a
+selection that starts on a removed row and ends on a new line is sent with `startSide` LEFT
+(`NewThread::start_side`), and without its removed rows when the text has a suggestion. The
 `+` shows on the row under the mouse and on a selection's last row, and comments on the selection
 when its row is in it, else on its row (`DiffView::comment_on`,
-`crates/detente-gui/tests/diff.rs`). With no review
+`crates/detente-gui/tests/diff.rs`). The box closes when another file shows, keeping its text, and is open
+again when the lines it was begun on show and say what they did, also after a crash
+(`DiffView::open_draft_again`, `crates/detente-gui/tests/unsent.rs`). Opened on other lines meanwhile it has
+the text too, and says where that was begun. With no review
 pending, Comment now posts it at once (`Client::comment`: a review of just it, submitted as
 Comment) and Start a review starts one; with one pending (GitHub keeps one per reviewer), Add
 to review adds it. Both are of the head that was read (`commitOID`), not of what was pushed since. When
@@ -648,7 +688,10 @@ GitHub how the pull request stands (`Client::pull_status`), every 2 s and up to 
 the approval is not counted. A clean one is merged at the head that was approved, or added to the queue; one that waits
 for a requirement gets auto-merge, where the viewer can turn it on; anything else, or commits
 pushed since, leaves it approved and says why (`DiffView::merge_approved`,
-`crates/detente-gui/tests/review_flow.rs`). While a change to the pull request is under way (a
+`crates/detente-gui/tests/review_flow.rs`). This and the other changes go on when the tab is closed: the
+window's notice then says what came of it, with the pull request's number (`diff::ChangeSaid`). Quitting, or
+closing the last window, while a change of several requests or with text of the user's is sent asks first
+(`busy::change`), as while changes are stashed (GITOPS-5): Quit When Done waits for it, and does not quit when it failed. While a change to the pull request is under way (a
 merge, with the wait before it, a close, a checkout), the header says which with a spinner in place of the
 Actions panel and the review's box, whose buttons wait (`PullViewState::acting`), and its state changes as
 soon as GitHub has it, before it is read again. What GitHub refuses is not offered, and is refused without being sent, to
@@ -657,7 +700,7 @@ changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
 `a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in
 `crates/detente-gui/tests/pulls.rs`). Discard, the actions' Close, and Close with comment ask to confirm first. Once a
 comment, reply, or review is sent, its box closes and the diff has the focus again, unless the user went on
-to type elsewhere, and after a review the pull request is read again.
+to type elsewhere; what was typed after it meanwhile stays, without what was sent (`comments::take_sent`), and after a review the pull request is read again.
 
 Text not sent is kept: the summary while its box is closed, and each thread's reply while
 another thread is replied to or its thread is collapsed; Cancel in a reply box drops that
@@ -805,7 +848,11 @@ in either box, pushes the branch under its own name (`Repo::push_head`, never fo
 remote `git push` would pick, `origin` when it tracks none) and opens the pull request
 (`Client::create_pull`), a draft when Draft is checked, then shows it in a tab. It is refused
 when the branch has moved since it was read, and a failure shows in the form, which keeps its
-text. Pull requests (a back arrow) and escape go back to the lists; what is written is kept per
+text. When GitHub's answer to the opening is lost, `create_pull` looks for the open pull request of
+the same head and base that the viewer opened since the send (a minute of leeway for the clocks; one
+from before is not taken) and goes on with it, adding the chosen people; else the form says that it
+may have been opened, to look before trying again (`NewPullForm::failed`, kept through a read of the
+branch, which shows a pull request GitHub has for it) (`crates/detente-gui/tests/new_pull.rs`). Pull requests (a back arrow) and escape go back to the lists; what is written is kept per
 work tree while the window is open (`Workspace::new_pulls`), and the window asks before closing
 or quitting with it (`crates/detente-gui/tests/new_pull.rs`). An agent can fill the form and
 leave opening it to the user (AGENT-8).
@@ -856,7 +903,9 @@ was allowed on it. The command is the one in the tab's box, else the last typed 
 in this run of the app, else the `[tests]` settings' for it, else theirs for any, else the usual one
 for the files at the root (`detente_core::runs::command`); with none it asks for one. It is run by
 the user's login shell, in a process group of its own, which Stop asks to end, and makes end when
-pressed again (`runs::Run`); quitting the app stops it. Output is read
+pressed again (`runs::Run`); quitting the app stops it. It ends with the command, not with what that leaves
+running in the background. `CI` is set for one that runs `react-scripts test`, which waits for keys
+otherwise. Output is read
 every 100 ms with colors left out, the last 100,000 lines of it, and the end stays in view while it
 is. The places it names in the repository's files are links: a path from the root, a full one, or
 the end of only one file's, with a line (`runs::Files::places`). When the run fails, the first of
@@ -871,7 +920,7 @@ The output is read for how many tests passed, failed, and were skipped, and whic
 them. It knows cargo's, nextest's, Go's, pytest's, Jest's, Vitest's, Mocha's, Node's, Elixir's, and
 RSpec's; of others the exit status is said. The status line says the counts, the failed tests are
 listed under it, and a click on one goes to the first place its failure names, else to where it is
-said to have failed. Lines are colored by what they say (`results::tone`), those of tests that
+said to have failed. One that ends well without a test having run says so (`Results::none_ran`). Lines are colored by what they say (`results::tone`), those of tests that
 passed muted. Once a run ended with failures, Run failed (`RunFailedTests`, Review > Run Failed Tests
 Again) runs only those, where the command is one that can be asked to (`Results::again`); the box
 keeps its command. The tab's icon has the color of the result, and an inactive window sends a
@@ -893,18 +942,30 @@ for there at once, among the user's of the last minutes (`outbox::Sending`), as 
 new issue (`Client::create_issue`). Found, it counts as sent. Else the box keeps its text, the error says
 that it may have been posted, and the pull request or issue, or the lists for a new one, is read again,
 also while the box is open (`PullViewState::lost`). A review whose submitting got no answer is said and
-read again the same way. Each write that waits keeps the head commit that was read: a comment is sent
-as of it, and a file that is another one in the head by then (`Client::changed_since`) is not marked viewed. The pull request
-shows what waits (`outbox::show`): comments with a `not sent yet` mark and ids starting with
-`not-sent-`, which can be edited and deleted but not replied to, resolved, or reacted to, and files
-as marked. The header counts them, with Send now. They are sent in order, those whose answer was
-lost or a server error after the others, as GitHub may fail at one each time, tried again every 15 s and
-at the next start, whether the pull request is open or not; a comment for the review goes into the
-pending one, or starts one, and one being edited waits for that. Only what GitHub refuses
+read again the same way; kept as sent (`SentReview`: state, text, head, time), it is looked for in each
+read, among the viewer's reviews of that state and text since ten minutes before it was sent. Found,
+the summary box is emptied, the warning goes, and a merge asked for with it goes on at the head sent, when it was
+asked for less than two minutes ago (`review::MERGE_WITHIN`). Later it is not merged, which is said. Other changes say
+that they may have been made (`outbox::lost`): titles, descriptions, bases, dismissals, stacks, committed
+suggestions, and what is changed of an issue.
+The error of a lost connection and that of an answer that is no JSON are said in words (`github::plainly`,
+`github::json_of`), never as the library's text or a link to its docs. A thread whose reply waits has
+the `not sent yet` mark in the Threads list (`crates/detente-gui/tests/pulls.rs`). Each write that waits keeps the head commit that was read: a comment is sent
+as of it, and a file that is another one in the head by then (`Client::changed_since`) is not marked
+viewed. The pull request shows what waits (`outbox::show`): comments with a `not sent yet` mark and
+ids starting with `not-sent-`, which can be edited and deleted but not replied to, resolved, or
+reacted to, and files as marked. A reply whose thread is gone is shown as a comment on the pull
+request, with a Post as a comment button (`Outbox::post_as_comment`, `Write::as_comment`) that has
+it sent as one. The header counts them, with Send now. They are sent in order, those whose answer
+was lost or a server error after the others, as GitHub may fail at one each time, tried again every
+15 s and at the next start, whether the pull request is open or not; a comment for the review goes
+into the pending one, or starts one, and one being edited waits for that. Only what GitHub refuses
 (`github::Failure`) is not tried again by itself: a comment is marked `refused`, with the reason,
 until it is edited, deleted, or sent with Send now, which is for the shown pull request, and a
-viewed mark goes back. A rate limit, a token that is missing or not known, and an answer that is
-lost keep them waiting, and the header says why. A comment whose answer was lost is marked `maybe
+viewed mark goes back. A rate limit, a token that is missing, expired, or not known, and an answer that is
+lost keep them waiting, and the header says why. Each keeps the login of who wrote it
+(`Waiting::by`), and is not sent while someone else is signed in (`Client::viewer`, asked once a round):
+the header says whose it is, and it is looked at again every 5 minutes, or with Send now. A comment whose answer was lost is marked `maybe
 sent`, and looked for among the user's on GitHub before it is sent again. Discarding the review
 drops its comments that wait. A window that does not show the pull request says it in its notice. A
 review with comments that wait is not submitted (`crates/detente-gui/tests/unsent.rs`). Other
@@ -964,7 +1025,9 @@ sections do (REVIEW-5).
 
 Actions (REVIEW-1) offers what the card read: Revert for a merged pull request, which asks first and
 opens the pull request GitHub makes, Restore branch for a deleted head branch of the repository's
-own, and where the base has a merge queue, Add to merge queue before the ways to merge, or its place
+own, Delete branch beside Revert for a merged one whose head branch is still there in the repository
+and the viewer may delete (asked first, not while others are opened into it), and where the base has
+a merge queue, Add to merge queue before the ways to merge, or its place
 in the queue with Take out of the queue. A comment the viewer may hide has Hide, which asks for one
 of GitHub's reasons, and Unhide. A hidden one, here or on GitHub, shows its reason in place of its
 text until Show is pressed.
@@ -998,9 +1061,13 @@ themselves here.
 
 The mark of a test that passed when it was last run in the work tree is a tick, and of one that failed a
 cross, until the mouse is on it (`detente_core::test_here::outcomes`, `CodeView::test_passed`). They are
-told by where the output says a test failed, inside the test, and by what was run: one by itself; a group or
+told by where the output says a test failed, inside the test, by the names that cargo and nextest give those
+that ran (`Results::named`), and by what was run: one by itself; a group or
 file none of whose tests was skipped; those that failed before, run again. A test that goes unnamed in a run
-that passed has no other mark than before. When a failure cannot be placed in a test, the marks it could be
+that passed has no other mark than before: a cross stays, as it may not have been run (cargo stops at the
+first crate with a failure, and tests only the package it is in). Of a runner that names none, the usual command
+makes the crosses ticks when it passed with nothing skipped, and takes them back otherwise; one typed in the box
+leaves them. When a failure cannot be placed in a test, the marks it could be
 of are taken back. They go by the test's name and line's text, so they stay with it as the file is edited,
 and are forgotten when detente quits.
 

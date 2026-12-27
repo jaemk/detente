@@ -50,11 +50,14 @@ With `--dry-run` it says which side it would keep.
 
 ## CLI-4 `detente review [--window ID | --new-window] PR`
 
-Opens a pull request in the running app (REVIEW-1), starting it as `detente open` does (CLI-5).
-`PR` is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then
-`origin`), `OWNER/NAME#N`, or a URL. The pull request is read with the token of ARCH-3, and its
-commits are fetched into the current repository when missing. Prints `#N TITLE: window W, view
-V`; exits 2 when it can't be read, fetched, or shown (`crates/detente/tests/open.rs`).
+Opens a pull request in the running app (REVIEW-1), starting it as `detente open` does (CLI-5). `PR`
+is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then `origin`),
+`OWNER/NAME#N`, or a URL. The pull request is read with the token of ARCH-3, and its commits are
+fetched into the current repository when missing. With a URL of a comment it is gone to then
+(`Command::Follow`). Prints `#N TITLE: window W, view V`; exits 2 when it can't be read, fetched, or
+shown (`crates/detente/tests/open.rs`). After 2 s without an answer from GitHub, says on stderr what
+is being read, as `detente review` without a pull request and `detente issues` do
+(`say::while_reading`, `crates/detente/tests/auth.rs`).
 
 ## CLI-5 `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
@@ -109,7 +112,7 @@ Works on the settings file (WORKSP-12): `DETENTE_CONFIG`, else
 default) prints the file; it exits 1 when there is none. `path` prints the path, whether or not
 the file exists. `check` reads it as the app does (`Settings::load`) and exits 1 with what is
 wrong in it, or 0 when it is fine or there is none. `edit` creates the file's directory and runs the editor `$VISUAL` names, else
-`$EDITOR`, else `vi` (it may carry arguments, as in `code --wait`) on the file, and exits with
+`$EDITOR`, else `vi` (it may carry arguments, as in `code --wait`, and quotes) on the file, and exits with
 the editor's status. `socket` prints the app's socket path in effect (ARCH-6), creating its
 directory, for allowing it in a sandbox. All exit 2 when no settings directory is known, the
 editor can't run, or the socket path can't be used (`crates/detente/tests/config.rs`,

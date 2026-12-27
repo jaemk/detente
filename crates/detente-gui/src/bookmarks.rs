@@ -15,6 +15,7 @@ use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*, px};
 
+use crate::chrome::{name_text, path_text};
 use crate::code::{CodeView, Highlight, style_color};
 use crate::diff::{DiffView, Mark};
 use crate::ids::{self, Counted};
@@ -447,7 +448,7 @@ impl Workspace {
                 let root = root.clone();
                 let Row { what, detail } = row(&mark);
                 let folder = (mark.path.parent())
-                    .map(|folder| folder.display().to_string())
+                    .map(path_text)
                     .filter(|folder| !folder.is_empty());
                 let title = match folder {
                     Some(folder) => format!("{folder}/{what}"),
@@ -598,7 +599,7 @@ struct Row {
 }
 
 fn row(mark: &Bookmark) -> Row {
-    let name = mark.path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name_text(&mark.path);
     let mut what = format!("{name}:{}", mark.lines);
     if let Some(rev) = &mark.rev {
         what.push_str(&format!(" @ {}", crate::short_rev(rev)));
@@ -613,7 +614,7 @@ fn row(mark: &Bookmark) -> Row {
 
 /// Where a bookmark is, with its whole path, and its whole note.
 fn summary(mark: &Bookmark) -> String {
-    let mut line = format!("{}:{}", mark.path.display(), mark.lines);
+    let mut line = format!("{}:{}", path_text(&mark.path), mark.lines);
     if let Some(rev) = &mark.rev {
         line.push_str(&format!(" @ {}", crate::short_rev(rev)));
     }

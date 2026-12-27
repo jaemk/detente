@@ -3,12 +3,12 @@
 
 use detente_core::git::Repo;
 use detente_core::github::{
-    self, CloseReason, CommentKind, Event, Hiding, Issue, Reaction, Repository, TimelineItem,
+    self, CloseReason, CommentKind, Described, Edited, Event, Hiding, Issue, Reaction, Repository,
+    Saved, Task, Texts, TimelineItem, has_marks, same_text,
 };
-use detente_core::github::{Described, Task};
 use detente_core::links::Link;
 use detente_core::outbox::{self, Sending, Write};
-use detente_core::unsent::Unsent;
+use detente_core::unsent::{CommentEdit, TextsEdit, Unsent};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
@@ -18,15 +18,21 @@ use gpui::{
     prelude::*, px,
 };
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::QuoteInNewIssue;
+use crate::chrome::Answers as _;
 use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
+use crate::edits::{self, MARKED};
 use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
 use crate::sign_in;
 use crate::workspace::{View, Workspace};
+
+/// The repository an issue is read in, and its number.
+type IssueKey = (PathBuf, u64);
 
 /// An issue shown in the list panel, or in a tab.
 pub struct ShownIssue {
@@ -56,11 +62,13 @@ pub struct ShownIssue {
     pub changing: bool,
     /// What is asked before it is closed.
     pub closing: Option<Closing>,
+    /// What was asked of the closing that is being sent, to ask again when it is refused.
+    asked: Option<Closing>,
     /// The boxes its title and description are edited in, while they are.
     pub texts: Option<(Entity<InputState>, Entity<TextareaState>)>,
-    /// The title and description those boxes opened with, unless given back before it was read:
-    /// GitHub's may change while they are open.
-    texts_from: Option<(String, String)>,
+    /// The title and description those boxes opened with: GitHub's may change while they are
+    /// open.
+    texts_from: Texts,
     /// The list of the labels to add or of who can be assigned, while one is open.
     picking: Option<Picking>,
     /// The changes of labels and assignees to send after the one being sent, while one is.
@@ -73,6 +81,10 @@ pub struct ShownIssue {
     pub editing: Option<String>,
     /// The box it is edited in.
     pub edit: Entity<TextareaState>,
+    /// The comment's text as that opened.
+    edit_from: String,
+    /// The text of an edit whose comment was deleted, to go in the box to comment in.
+    give_back: Option<String>,
     /// Whether the edit is being sent.
     pub saving: bool,
     /// The node id of the comment asked about deleting.
@@ -105,6 +117,9 @@ pub(crate) struct IssuePage {
 
 /// How old what was read of an issue is when it is read again as it is come back to.
 const READ_AGAIN: Duration = Duration::from_secs(60);
+
+/// What is said of the text of an edit whose comment was deleted.
+const GIVEN_BACK: &str = "what you wrote is in the box to comment in";
 
 /// Why a change to an issue is not sent.
 const CHANGING: &str = "a change to the issue is being sent";
@@ -140,6 +155,11 @@ impl Ending {
 }
 
 impl ShownIssue {
+    /// Asks what a refused closing asked, again.
+    fn ask_again(&mut self) {
+        self.closing = self.closing.take().or(self.asked.take());
+    }
+
     /// Goes to the comment wanted when it was read. Returns whether it was.
     fn go_to_wanted(&mut self) -> bool {
         let comments = self.issue.as_ref().map_or(&[][..], |i| &i.comments[..]);
@@ -204,46 +224,47 @@ impl ShownIssue {
 
     /// The title and description in the boxes editing them, while they are not what those opened
     /// with nor the issue's.
-    fn unsaved_texts(&self, cx: &App) -> Option<(String, String)> {
-        let (title, body) = self.changed_texts(cx)?;
-        if title.is_none() && body.is_none() {
-            return None;
-        }
-        let (title, body) = self.texts.as_ref()?;
-        Some((
-            title.read(cx).value().to_string(),
-            body.read(cx).value().to_string(),
-        ))
+    fn unsaved_texts(&self, cx: &App) -> Option<Texts> {
+        let (written, from) = (self.written_texts(cx)?, &self.texts_from);
+        let issue = self.issue.as_ref()?;
+        let changed = edits::changed(&written.title, &from.title, &issue.title)
+            || edits::changed(&written.body, &from.body, &issue.body);
+        changed.then_some(written)
     }
 
-    /// Of the title and description in the boxes editing them, trimmed, each that was changed
-    /// here: so saving one does not undo an edit made on GitHub to the other.
-    fn changed_texts(&self, cx: &App) -> Option<(Option<String>, Option<String>)> {
-        let (title, body) = self.texts.as_ref()?;
-        let issue = self.issue.as_ref()?;
-        let from = self.texts_from.as_ref();
-        let changed = |written: &str, from: Option<&String>, now: &str| {
-            let written = written.trim();
-            let same = written == now.trim() || from.is_some_and(|from| written == from.trim());
-            (!same).then(|| written.to_owned())
+    /// Shows `written`, an edit of `from`, which GitHub has by now, and closes the boxes unless
+    /// more was typed in them.
+    fn take_saved(&mut self, from: &Texts, written: Texts, cx: &App) {
+        let Some(issue) = self.issue.as_mut() else {
+            return;
         };
-        Some((
-            changed(&title.read(cx).value(), from.map(|f| &f.0), &issue.title),
-            changed(&body.read(cx).value(), from.map(|f| &f.1), &issue.body),
-        ))
+        if !same_text(&written.title, &from.title) {
+            issue.title.clone_from(&written.title);
+        }
+        if !same_text(&written.body, &from.body) {
+            issue.body.clone_from(&written.body);
+        }
+        self.texts_from = written;
+        if self.unsaved_texts(cx).is_none() {
+            self.texts = None;
+        }
+    }
+
+    /// The title and description in the boxes editing them.
+    fn written_texts(&self, cx: &App) -> Option<Texts> {
+        let (title, body) = self.texts.as_ref()?;
+        Some(Texts::new(title.read(cx).value(), body.read(cx).value()))
     }
 
     /// What is written and not sent.
     fn kept(&self, cx: &App) -> Kept {
-        let texts = match self.unsaved_texts(cx) {
-            Some(texts) => Some(texts),
+        let written = match self.issue {
+            Some(_) => self.unsaved_texts(cx),
             // Not read yet: what was given back to the boxes stays kept.
-            None if self.issue.is_none() => self.texts.as_ref().map(|(title, body)| {
-                let (title, body) = (title.read(cx).value(), body.read(cx).value());
-                (title.to_string(), body.to_string())
-            }),
-            None => None,
+            None => self.written_texts(cx),
         };
+        let from = self.texts_from.clone();
+        let texts = written.map(|written| TextsEdit { from, written });
         Kept {
             reply: self.reply.read(cx).value().to_string(),
             texts,
@@ -269,15 +290,19 @@ impl ShownIssue {
     }
 
     /// The comment being edited and the text in its box, while that is not the comment's.
-    fn unsaved_edit(&self, cx: &App) -> Option<(String, String)> {
-        let id = self.editing.as_ref()?;
+    fn unsaved_edit(&self, cx: &App) -> Option<CommentEdit> {
+        let (id, from) = (self.editing.as_ref()?, &self.edit_from);
         let text = self.edit.read(cx).value().to_string();
-        let same = (self.issue.iter())
+        let now = (self.issue.iter())
             .flat_map(|issue| &issue.comments)
-            .any(|c| {
-                comment_id(c) == Some(id) && c.body().is_some_and(|b| b.trim() == text.trim())
-            });
-        (!same).then(|| (id.clone(), text))
+            .find(|c| comment_id(c) == Some(id))
+            .and_then(TimelineItem::body);
+        edits::changed(&text, from, now.unwrap_or(from)).then(|| CommentEdit {
+            id: id.clone(),
+            from: from.clone(),
+            text,
+            panel: true,
+        })
     }
 }
 
@@ -303,7 +328,7 @@ impl IssueTab {
     }
 
     /// What its issue is kept by.
-    fn key(&self) -> (PathBuf, u64) {
+    fn key(&self) -> IssueKey {
         (self.root.clone(), self.number)
     }
 }
@@ -369,10 +394,11 @@ impl Render for IssueTab {
 }
 
 /// What is written on an issue and not sent, kept while it is not shown.
+#[derive(Default)]
 struct Kept {
     reply: String,
-    texts: Option<(String, String)>,
-    edit: Option<(String, String)>,
+    texts: Option<TextsEdit>,
+    edit: Option<CommentEdit>,
 }
 
 /// The issue that `typed` names, by its number in repository `here` or a link.
@@ -456,8 +482,8 @@ impl Workspace {
             (list.creating, list.writing_issue) = (false, false);
         }
         self.read_issue_at(&root, number, cx);
-        if let Some((title, body)) = boxes {
-            self.make_issue_boxes(title, body, window, cx);
+        if let Some(kept) = boxes {
+            self.make_issue_boxes(kept, window, cx);
         }
     }
 
@@ -474,9 +500,14 @@ impl Workspace {
     ) -> ShownIssue {
         // The box holds the draft while the issue is shown.
         let key = (root.clone(), number);
-        let draft = (self.issue_drafts.remove(&key))
-            .or_else(|| crate::unsent::take_issue(&root, number, cx));
-        let (editing, edited) = self.issue_edits.remove(&key).unzip();
+        if let Some((reply, texts, edit)) = crate::unsent::take_issue(&root, number, cx) {
+            self.keep(key.clone(), Kept { reply, texts, edit });
+        }
+        let draft = self.issue_drafts.remove(&key);
+        let (editing, edit_from, edited) = match self.issue_edits.remove(&key) {
+            Some(edit) => (Some(edit.id), edit.from, Some(edit.text)),
+            None => (None, String::new(), None),
+        };
         let mut text_box = |placeholder: &'static str, text: Option<String>| {
             let state = cx.new(|cx| {
                 let mut state = TextareaState::new(window, cx)
@@ -537,14 +568,17 @@ impl Workspace {
             reply,
             changing: false,
             closing: None,
+            asked: None,
             texts: None,
-            texts_from: None,
+            texts_from: Texts::default(),
             picking: None,
             people: None,
             read_id: 0,
             posted: Vec::new(),
             editing,
             edit,
+            edit_from,
+            give_back: None,
             saving: false,
             deleting: None,
             reacting: None,
@@ -617,7 +651,7 @@ impl Workspace {
     /// Shows the tab of issue `key`, when one shows it. Returns its view.
     fn show_issue_tab_of(
         &mut self,
-        key: &(PathBuf, u64),
+        key: &IssueKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
@@ -670,8 +704,8 @@ impl Workspace {
             let boxes = self.issue_texts.remove(&key);
             let view = self.add_issue_tab(shown, window, cx)?;
             self.read_issue_at(&root, number, cx);
-            if let Some((title, body)) = boxes {
-                self.make_issue_boxes(title, body, window, cx);
+            if let Some(kept) = boxes {
+                self.make_issue_boxes(kept, window, cx);
             }
             Ok(view)
         }
@@ -697,7 +731,7 @@ impl Workspace {
     }
 
     /// Keeps what is written in a tab that is gone, and drops what it showed.
-    fn release_issue_tab(&mut self, key: &(PathBuf, u64), serial: u64, cx: &mut Context<Self>) {
+    fn release_issue_tab(&mut self, key: &IssueKey, serial: u64, cx: &mut Context<Self>) {
         let is = |shown: &ShownIssue| shown.tab.as_ref().is_some_and(|(s, _)| *s == serial);
         if !self.issue_tabs.get(key).is_some_and(is) {
             return;
@@ -733,7 +767,7 @@ impl Workspace {
     /// Reads the issues in view again, once the window is come back to.
     pub(crate) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
         let listed = self.pull_list.as_ref().and_then(|list| list.issue.as_ref());
-        let mut keys: Vec<(PathBuf, u64)> = (listed.iter())
+        let mut keys: Vec<IssueKey> = (listed.iter())
             .map(|shown| (shown.root.clone(), shown.number))
             .collect();
         for pane in self.panes() {
@@ -748,7 +782,7 @@ impl Workspace {
 
     /// Reads issue `key` again when it was read a while ago. Not while something is sent: the
     /// answer to that is newer.
-    fn refresh_issue(&mut self, key: &(PathBuf, u64), cx: &mut Context<Self>) {
+    fn refresh_issue(&mut self, key: &IssueKey, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let old = |at: Instant| now.duration_since(at) >= READ_AGAIN;
         let Some(shown) = self.shown_issue(&key.0, key.1) else {
@@ -847,6 +881,7 @@ impl Workspace {
                         // The issue's row in the search results shows it as now read.
                         if let Some(row) = this.issue_row(&root, number) {
                             row.state = issue.state.clone();
+                            row.state_reason = issue.state_reason.clone();
                             row.title = issue.title.clone();
                             row.labels = issue.labels.clone();
                             row.label_colors = issue.label_colors.clone();
@@ -864,8 +899,13 @@ impl Workspace {
                                 (issue.comments.iter()).any(|c| comment_id(c) == Some(id))
                             };
                             if shown.editing.as_ref().is_some_and(|id| !has(id)) {
+                                shown.give_back = shown.unsaved_edit(cx).map(|edit| edit.text);
                                 shown.editing = None;
-                                shown.error = Some("the comment being edited was deleted".into());
+                                let deleted = "the comment being edited was deleted";
+                                shown.error = Some(match &shown.give_back {
+                                    Some(_) => format!("{deleted}: {GIVEN_BACK}"),
+                                    None => deleted.into(),
+                                });
                             }
                             if let Some(tab) = shown.tab.as_ref().and_then(|t| t.1.upgrade()) {
                                 let title = format!("#{number} {}", issue.title);
@@ -902,7 +942,7 @@ impl Workspace {
         let cards: Vec<_> = shown.iter().filter_map(|s| s.about.clone()).collect();
         let failed =
             |shown: &&&ShownIssue| (shown.error.as_deref()).is_some_and(crate::sign_in::of_token);
-        let failed: Vec<(PathBuf, u64)> = (shown.iter().filter(failed))
+        let failed: Vec<IssueKey> = (shown.iter().filter(failed))
             .map(|shown| (shown.root.clone(), shown.number))
             .collect();
         for card in cards {
@@ -970,7 +1010,9 @@ impl Workspace {
         if shown.changing || shown.posting {
             return;
         }
-        shown.closing = None;
+        // The box for the issue it repeats is back when GitHub does not take that one.
+        let asked = shown.closing.take();
+        shown.asked = asked.filter(|asked| matches!(asked, Closing::Duplicate(_)));
         if shown.writes_comment(cx) {
             self.post_issue_comment_and(Some(to), window, cx);
         } else {
@@ -978,11 +1020,10 @@ impl Workspace {
         }
     }
 
-    /// Puts `title` and `body` in boxes over the shown issue's, to edit them.
+    /// Puts `written` in boxes over the shown issue's title and description, to edit those.
     fn make_issue_boxes(
         &mut self,
-        title: String,
-        body: String,
+        TextsEdit { from, written }: TextsEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -994,14 +1035,14 @@ impl Workspace {
         };
         let title_box = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder("Title");
-            state.set_value(title, window, cx);
+            state.set_value(written.title, window, cx);
             state
         });
         let body_box = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx)
                 .auto_grow(4, 16)
                 .placeholder("Description, in Markdown");
-            state.set_value(body, window, cx);
+            state.set_value(written.body, window, cx);
             state
         });
         cx.observe(&title_box, |_, _, cx| cx.notify()).detach();
@@ -1017,22 +1058,22 @@ impl Workspace {
             )
         };
         let of_title = at.clone();
-        cx.subscribe_in(&title_box, window, move |this, _, event, _, cx| {
+        cx.subscribe_in(&title_box, window, move |this, _, event, window, cx| {
             if sent(event) {
                 this.issue_at = of_title.clone();
-                this.save_issue_texts(cx);
+                this.save_issue_texts(window, cx);
             }
         })
         .detach();
-        cx.subscribe_in(&body_box, window, move |this, _, event, _, cx| {
+        cx.subscribe_in(&body_box, window, move |this, _, event, window, cx| {
             if sent(event) {
                 this.issue_at = at.clone();
-                this.save_issue_texts(cx);
+                this.save_issue_texts(window, cx);
             }
         })
         .detach();
         shown.texts = Some((title_box, body_box));
-        shown.texts_from = None;
+        shown.texts_from = from;
         cx.notify();
     }
 
@@ -1045,13 +1086,11 @@ impl Workspace {
         else {
             return;
         };
-        let (title, body) = (issue.title.clone(), issue.body.clone());
-        self.make_issue_boxes(title.clone(), body.clone(), window, cx);
-        let Some(shown) = self.acted_issue_mut() else {
-            return;
-        };
-        shown.texts_from = Some((title, body));
-        if let Some((title, _)) = shown.texts.clone() {
+        let from = Texts::new(&issue.title, &issue.body);
+        let written = from.clone();
+        self.make_issue_boxes(TextsEdit { from, written }, window, cx);
+        let boxes = self.acted_issue().and_then(|shown| shown.texts.clone());
+        if let Some((title, _)) = boxes {
             title.update(cx, |state, cx| state.focus(window, cx));
         }
     }
@@ -1060,42 +1099,85 @@ impl Workspace {
     pub fn cancel_issue_edit(&mut self, cx: &mut Context<Self>) {
         if let Some(shown) = self.acted_issue_mut() {
             shown.texts = None;
+            // What was said of saving them goes with them.
+            shown.error = None;
         }
         cx.notify();
     }
 
     /// Saves the title and description in the boxes: each that was changed. Once GitHub has them
-    /// the boxes close, unless more was typed meanwhile.
-    pub fn save_issue_texts(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = self.acted_issue_mut() else {
+    /// the boxes close, unless more was typed meanwhile. What was changed there too is not written
+    /// over: it goes in the boxes, to be saved again.
+    pub fn save_issue_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.acted_issue_mut().filter(|s| s.issue.is_some()) else {
             return;
         };
-        let Some((title, body)) = shown.changed_texts(cx) else {
+        let Some(written) = shown.written_texts(cx) else {
             return;
         };
-        if title.as_ref().is_some_and(String::is_empty) {
-            shown.error = Some("it needs a title".into());
+        let wrong = match written {
+            _ if written.title.trim().is_empty() => Some("it needs a title"),
+            _ if has_marks(&written.body) => Some(MARKED),
+            _ => None,
+        };
+        if let Some(wrong) = wrong {
+            shown.error = Some(wrong.into());
             cx.notify();
             return;
         }
-        if title.is_none() && body.is_none() {
+        if shown.unsaved_texts(cx).is_none() {
             return self.cancel_issue_edit(cx);
         }
-        let (sent_title, sent_body) = (title.clone(), body.clone());
-        self.change_issue_then(
-            cx,
-            move |client, id| client.update_issue(id, sent_title.as_deref(), sent_body.as_deref()),
-            move |shown, cx| {
-                let Some(issue) = shown.issue.as_mut() else {
+        let written = Texts::new(written.title.trim(), written.body.trim());
+        let from = shown.texts_from.clone();
+        let (sent_from, sent) = (from.clone(), written.clone());
+        let Some(((root, number), saved)) = self.begin_issue_change(cx, move |client, id| {
+            client.save_texts(Edited::Issue, id, &sent_from, &sent)
+        }) else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(shown) = this.shown_issue(&root, number) else {
+                    // Kept to be saved when the issue was left: saved, it is no longer that.
+                    let key = (root, number);
+                    let same = |kept: &TextsEdit| {
+                        Texts::new(kept.written.title.trim(), kept.written.body.trim()) == written
+                    };
+                    if matches!(saved, Ok(Saved::Done))
+                        && this.issue_texts.get(&key).is_some_and(same)
+                    {
+                        this.issue_texts.remove(&key);
+                    }
                     return;
                 };
-                issue.title = title.unwrap_or_else(|| issue.title.clone());
-                issue.body = body.unwrap_or_else(|| issue.body.clone());
-                if shown.unsaved_texts(cx).is_none() {
-                    shown.texts = None;
+                shown.changing = false;
+                cx.notify();
+                let now = match saved {
+                    Err(error) => {
+                        let may = "the title and description may have been saved";
+                        return this.say_failed(&(root, number), "not changed", may, &error, cx);
+                    }
+                    Ok(Saved::Meanwhile(now)) => now,
+                    Ok(Saved::Done) => {
+                        shown.take_saved(&from, written, cx);
+                        return this.read_issue_at(&root, number, cx);
+                    }
+                };
+                if let Some((title, body)) = &shown.texts {
+                    let texts = (&from, &now);
+                    let said = edits::take_in(Some(title), body, texts, "description", window, cx);
+                    shown.error = Some(said);
                 }
-            },
-        );
+                if let Some(issue) = shown.issue.as_mut() {
+                    issue.title.clone_from(&now.title);
+                    issue.body.clone_from(&now.body);
+                }
+                shown.texts_from = now;
+            });
+        })
+        .detach();
     }
 
     /// Ticks the `nth` task of the shown issue's description ([`Task`]), or takes its tick off.
@@ -1136,8 +1218,11 @@ impl Workspace {
                 {
                     issue.body = body;
                 }
-                shown.error = Some(format!("could not change the task: {error}"));
-                cx.notify();
+                let (not, may) = (
+                    "could not change the task",
+                    "the task may have been changed",
+                );
+                this.say_failed(&(root, number), not, may, &error, cx);
             });
         })
         .detach();
@@ -1280,39 +1365,9 @@ impl Workspace {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
     ) {
-        self.change_issue_then(cx, change, |_, _| {});
-    }
-
-    /// As `change_issue`, running `done` on the shown issue once GitHub has the change.
-    fn change_issue_then(
-        &mut self,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
-        done: impl FnOnce(&mut ShownIssue, &App) + 'static,
-    ) {
-        let Some((root, number)) = self.shown_key() else {
+        let Some(((root, number), changed)) = self.begin_issue_change(cx, change) else {
             return;
         };
-        let Some(shown) = self.shown_issue(&root, number) else {
-            return;
-        };
-        let Some(issue) = shown.issue.as_ref() else {
-            return;
-        };
-        if shown.changing {
-            shown.error = Some(CHANGING.into());
-            cx.notify();
-            return;
-        }
-        shown.changing = true;
-        shown.error = None;
-        let id = issue.id.clone();
-        let connect = cx.default_global::<GitHub>().clone();
-        let at = root.clone();
-        let changed = crate::busy::spawn("Saving to GitHub...", cx, async move {
-            change(&mut connect.0(&github::repo_host(&at)?)?, &id)
-        });
-        cx.notify();
         cx.spawn(async move |this, cx| {
             let changed = changed.await;
             let _ = this.update(cx, |this, cx| {
@@ -1322,15 +1377,64 @@ impl Workspace {
                 shown.changing = false;
                 match changed {
                     Ok(()) => {
-                        done(shown, cx);
-                        this.read_issue_at(&root, number, cx);
+                        shown.asked = None;
+                        this.read_issue_at(&root, number, cx)
                     }
-                    Err(error) => shown.error = Some(format!("not changed: {error}")),
+                    Err(error) => {
+                        shown.ask_again();
+                        let may = "the issue may have been changed";
+                        this.say_failed(&(root, number), "not changed", may, &error, cx);
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Says in the issue `key` what was `not` done, for `error`, or, when GitHub's answer was lost,
+    /// that it `may` have been, and reads the issue again to show it.
+    fn say_failed(
+        &mut self,
+        key: &IssueKey,
+        not: &str,
+        may: &str,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let lost = outbox::lost(may, error);
+        if lost.is_some() {
+            self.read_issue_at(&key.0, key.1, cx);
+        }
+        if let Some(shown) = self.shown_issue(&key.0, key.1) {
+            shown.error = Some(lost.unwrap_or_else(|| format!("{not}: {error}")));
+        }
+        cx.notify();
+    }
+
+    /// Runs `change` on the shown issue's node id off the UI thread. Returns which issue it is and
+    /// what comes of it, or nothing, saying so, while another change is being sent.
+    fn begin_issue_change<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut github::Client, &str) -> Result<T, String> + Send + 'static,
+    ) -> Option<(IssueKey, gpui::Task<Result<T, String>>)> {
+        let (root, number) = self.shown_key()?;
+        let shown = self.shown_issue(&root, number)?;
+        let id = shown.issue.as_ref()?.id.clone();
+        cx.notify();
+        if shown.changing {
+            shown.error = Some(CHANGING.into());
+            return None;
+        }
+        shown.changing = true;
+        shown.error = None;
+        let connect = cx.default_global::<GitHub>().clone();
+        let at = root.clone();
+        let changed = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            change(&mut connect.0(&github::repo_host(&at)?)?, &id)
+        });
+        Some(((root, number), changed))
     }
 
     /// Goes back from the shown issue to the list.
@@ -1387,13 +1491,18 @@ impl Workspace {
         let sent = body.clone();
         let sending = Sending::new(Write::Comment { body: body.clone() }, &id);
         let at = root.clone();
-        let posted = crate::busy::spawn("Posting comment...", cx, async move {
-            let mut client = connect.0(&github::repo_host(&at)?)?;
-            let comment = client.add_comment(&id, &sent);
-            let comment = sending.made(comment, &mut client)?;
-            let ended = ending.map(|ending| ending.send(&mut client, &id));
-            Ok::<_, String>((comment, ended))
-        });
+        let posted = crate::busy::let_finish(
+            crate::busy::changing("Posting comment...", cx),
+            cx,
+            async move {
+                let mut client = connect.0(&github::repo_host(&at)?)?;
+                let comment = client.add_comment(&id, &sent);
+                let comment = sending.made(comment, &mut client)?;
+                let ended = ending.map(|ending| ending.send(&mut client, &id));
+                Ok::<_, String>((comment, ended))
+            },
+            |sent| matches!(sent, Ok((_, None | Some(Ok(()))))),
+        );
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let posted = posted.await;
@@ -1402,9 +1511,16 @@ impl Workspace {
                     // Kept as a draft when the issue was left: posted, it is not kept to be
                     // posted again.
                     let key = (root, number);
-                    let draft = this.issue_drafts.get(&key);
-                    if posted.is_ok() && draft.is_some_and(|d| d.trim() == body) {
-                        this.issue_drafts.remove(&key);
+                    let draft = this.issue_drafts.get(&key).filter(|_| posted.is_ok());
+                    let rest = draft.and_then(|draft| comments::typed_since(draft, &body));
+                    match rest.map(str::to_owned) {
+                        Some(rest) if rest.is_empty() => {
+                            this.issue_drafts.remove(&key);
+                        }
+                        Some(rest) => {
+                            this.issue_drafts.insert(key, rest);
+                        }
+                        None => {}
                     }
                     return;
                 };
@@ -1423,11 +1539,8 @@ impl Workspace {
                             issue.comments.extend(new);
                             issue.comments.len() as u64
                         });
-                        // Emptied only while it holds what was posted, not what was typed since.
-                        let reply = shown.reply.clone();
-                        if reply.read(cx).value().trim() == body {
-                            reply.update(cx, |state, cx| state.set_value("", window, cx));
-                        }
+                        // What was typed since stays.
+                        comments::take_sent(&shown.reply.clone(), &body, window, cx);
                         if let Some(comments) = comments {
                             this.set_row_comments(&root, number, comments);
                         }
@@ -1436,10 +1549,13 @@ impl Workspace {
                             // Others may have answered since it was read.
                             false => this.refresh_issue(&(root.clone(), number), cx),
                         }
-                        if let Some(Err(error)) = ended
-                            && let Some(shown) = this.shown_issue(&root, number)
-                        {
-                            shown.error = Some(format!("commented, but not changed: {error}"));
+                        if let Some(Err(error)) = ended {
+                            if let Some(shown) = this.shown_issue(&root, number) {
+                                shown.ask_again();
+                            }
+                            let not = "commented, but not changed";
+                            let may = "commented; the issue may have been changed";
+                            this.say_failed(&(root, number), not, may, &error, cx);
                         }
                     }
                     Err(error) => {
@@ -1449,6 +1565,7 @@ impl Workspace {
                         }
                         if let Some(shown) = this.shown_issue(&root, number) {
                             let why = lost.unwrap_or_else(|| format!("not posted: {error}"));
+                            shown.ask_again();
                             shown.error = Some(why);
                         }
                     }
@@ -1476,7 +1593,7 @@ impl Workspace {
     }
 
     /// The work tree's root and the shown issue's number, naming the issue.
-    fn shown_key(&self) -> Option<(PathBuf, u64)> {
+    fn shown_key(&self) -> Option<IssueKey> {
         let shown = self.acted_issue()?;
         Some((shown.root.clone(), shown.number))
     }
@@ -1491,7 +1608,20 @@ impl Workspace {
         self.keep(key, kept);
     }
 
-    fn keep(&mut self, key: (PathBuf, u64), kept: Kept) {
+    /// Puts what was written in edits whose comments were deleted in the boxes to comment in.
+    pub(crate) fn give_back_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = self.pull_list.as_mut().and_then(|l| l.issue.as_mut());
+        for shown in self.issue_tabs.values_mut().chain(listed) {
+            if let Some(text) = shown.give_back.take() {
+                let reply = shown.reply.clone();
+                window.defer(cx, move |window, cx| {
+                    comments::add(&reply, &text, window, cx);
+                });
+            }
+        }
+    }
+
+    fn keep(&mut self, key: IssueKey, kept: Kept) {
         match kept.texts {
             Some(texts) => self.issue_texts.insert(key.clone(), texts),
             None => self.issue_texts.remove(&key),
@@ -1507,21 +1637,34 @@ impl Workspace {
         }
     }
 
-    /// The comments written on issues and not posted.
+    /// What is written on issues and not sent: comments, and edits.
     pub(crate) fn unposted(&self, cx: &App) -> Vec<Unsent> {
+        let mut unposted: BTreeMap<IssueKey, Kept> = BTreeMap::new();
+        for (key, text) in &self.issue_drafts {
+            unposted.entry(key.clone()).or_default().reply = text.clone();
+        }
+        for (key, texts) in &self.issue_texts {
+            unposted.entry(key.clone()).or_default().texts = Some(texts.clone());
+        }
+        for (key, edit) in &self.issue_edits {
+            unposted.entry(key.clone()).or_default().edit = Some(edit.clone());
+        }
         let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
-        let shown = (shown.into_iter().chain(self.issue_tabs.values())).map(|shown| {
-            let text = shown.reply.read(cx).value().to_string();
-            (shown.root.clone(), shown.number, text)
+        for shown in shown.into_iter().chain(self.issue_tabs.values()) {
+            unposted.insert((shown.root.clone(), shown.number), shown.kept(cx));
+        }
+        unposted.retain(|_, kept| {
+            let edited = kept.texts.is_some() || kept.edit.is_some();
+            edited || !kept.reply.trim().is_empty()
         });
-        let kept = (self.issue_drafts.iter())
-            .map(|((root, number), text)| (root.clone(), *number, text.clone()));
-        let mut unposted: Vec<_> = (shown.chain(kept))
-            .filter(|(.., text)| !text.trim().is_empty())
-            .collect();
-        unposted.sort();
         (unposted.into_iter())
-            .map(|(root, number, text)| Unsent::Issue { root, number, text })
+            .map(|((root, number), kept)| Unsent::Issue {
+                root,
+                number,
+                text: kept.reply,
+                texts: kept.texts,
+                edit: kept.edit,
+            })
             .collect()
     }
 
@@ -1558,15 +1701,16 @@ impl Workspace {
         let Some(body) = (shown.comment(id).filter(|c| c.can_edit)).map(|c| c.body.clone()) else {
             return;
         };
-        if let Some((open, _)) = shown.unsaved_edit(cx) {
-            if open == id {
+        if let Some(open) = shown.unsaved_edit(cx) {
+            if open.id == id {
                 return shown.edit.update(cx, |state, cx| state.focus(window, cx));
             }
-            if shown.comment(&open).is_some() {
+            if shown.comment(&open.id).is_some() {
                 return self.tell(crate::diff::OTHER_EDIT, cx);
             }
         }
         shown.editing = Some(id.to_owned());
+        shown.edit_from.clone_from(&body);
         shown.edit.update(cx, |state, cx| {
             state.set_value(body, window, cx);
             state.focus(window, cx);
@@ -1574,7 +1718,8 @@ impl Workspace {
     }
 
     /// Sends the edit box's text as its comment's. Once GitHub has it the comment shows it and,
-    /// unless more was typed meanwhile, the box closes.
+    /// unless more was typed meanwhile, the box closes. A comment that was changed there too is
+    /// not written over: that goes in the box, to be saved again.
     pub fn save_issue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shown) = self.acted_issue_mut() else {
             return;
@@ -1583,36 +1728,64 @@ impl Workspace {
             return;
         };
         let body = shown.edit.read(cx).value().trim().to_owned();
-        if body.is_empty() {
-            let error = "the comment is empty: delete it instead".into();
-            shown.comment_error = Some((id, error));
+        let wrong = match () {
+            _ if body.is_empty() => Some("the comment is empty: delete it instead"),
+            _ if has_marks(&body) => Some(MARKED),
+            _ => None,
+        };
+        if let Some(wrong) = wrong {
+            shown.comment_error = Some((id, wrong.into()));
             cx.notify();
             return;
         }
+        if shown.unsaved_edit(cx).is_none() {
+            return self.edit_issue_comment(None, window, cx);
+        }
         shown.saving = true;
-        let (sent_id, sent) = (id.clone(), body.clone());
+        let from = Texts::new("", &shown.edit_from);
+        let (sent_id, sent_from, sent) = (id.clone(), from.clone(), Texts::new("", &body));
         self.change_comment(
             &id,
             "edit the comment",
-            move |client| client.edit_comment(CommentKind::Issue, &sent_id, &sent),
-            move |this, key, id, ok, window, cx| {
+            move |client| {
+                let of = Edited::Comment(CommentKind::Issue);
+                client.save_texts(of, &sent_id, &sent_from, &sent)
+            },
+            move |this, key, id, saved, window, cx| {
                 let Some(shown) = this.shown_issue(&key.0, key.1) else {
                     // Kept when the issue was left: saved, it is not kept to be saved again.
                     let kept = this.issue_edits.get(key);
-                    if ok && kept.is_some_and(|(e, text)| e == id && text.trim() == body) {
+                    let same = kept.is_some_and(|e| e.id == id && e.text.trim() == body);
+                    if same && saved == Some(Saved::Done) {
                         this.issue_edits.remove(key);
                     }
                     return;
                 };
                 shown.saving = false;
-                if !ok {
+                let Some(saved) = saved else {
                     return;
-                }
-                if let Some(found) = shown.comment(id) {
-                    *found.body = body.clone();
-                }
+                };
                 let open = shown.editing.as_deref() == Some(id);
-                if open && shown.edit.read(cx).value().trim() == body {
+                let done = saved == Saved::Done;
+                let now = match saved {
+                    Saved::Done => body.clone(),
+                    Saved::Meanwhile(now) => {
+                        if open {
+                            let texts = (&from, &now);
+                            let said =
+                                edits::take_in(None, &shown.edit, texts, "comment", window, cx);
+                            shown.comment_error = Some((id.to_owned(), said));
+                        }
+                        now.body
+                    }
+                };
+                if let Some(found) = shown.comment(id) {
+                    found.body.clone_from(&now);
+                }
+                if open {
+                    shown.edit_from = now;
+                }
+                if done && open && shown.edit.read(cx).value().trim() == body {
                     this.edit_issue_comment(None, window, cx);
                 }
             },
@@ -1636,7 +1809,7 @@ impl Workspace {
             "delete the comment",
             move |client| client.delete_comment(CommentKind::Issue, &sent),
             |this, key, id, ok, _, _| {
-                let Some(shown) = this.shown_issue(&key.0, key.1).filter(|_| ok) else {
+                let Some(shown) = this.shown_issue(&key.0, key.1).filter(|_| ok.is_some()) else {
                     return;
                 };
                 if shown.editing.as_deref() == Some(id) {
@@ -1680,7 +1853,7 @@ impl Workspace {
             },
             move |client| client.hide_comment(&sent, reason),
             move |this, key, id, ok, _, _| {
-                let shown = this.shown_issue(&key.0, key.1).filter(|_| ok);
+                let shown = this.shown_issue(&key.0, key.1).filter(|_| ok.is_some());
                 if let Some(found) = shown.and_then(|s| s.comment(id)) {
                     found.hide(reason);
                 }
@@ -1723,7 +1896,7 @@ impl Workspace {
                 // Also when it went: the issue may have been read meanwhile, from before it.
                 let shown = this.shown_issue(&key.0, key.1);
                 if let Some(found) = shown.and_then(|s| s.comment(id)) {
-                    flip(found.reactions, &content, add == ok);
+                    flip(found.reactions, &content, add == ok.is_some());
                 }
             },
             window,
@@ -1732,14 +1905,14 @@ impl Workspace {
     }
 
     /// Runs `change` about the shown issue's comment `id` off the UI thread, then `done` with
-    /// the issue's key, the comment, and whether GitHub took it. A failure shows under the
-    /// comment as `could not {what}`.
-    fn change_comment(
+    /// the issue's key, the comment, and what came of it when GitHub took it. A failure shows
+    /// under the comment as `could not {what}`.
+    fn change_comment<T: Send + 'static>(
         &mut self,
         id: &str,
         what: &'static str,
-        change: impl FnOnce(&mut github::Client) -> Result<(), String> + Send + 'static,
-        done: impl FnOnce(&mut Self, &(PathBuf, u64), &str, bool, &mut Window, &mut Context<Self>)
+        change: impl FnOnce(&mut github::Client) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, &IssueKey, &str, Option<T>, &mut Window, &mut Context<Self>)
         + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1760,15 +1933,19 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let changed = changed.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let (done_with, error) = match changed {
+                    Ok(done_with) => (Some(done_with), None),
+                    Err(error) => (None, Some(error)),
+                };
                 let before = this.issue_at.replace(key.clone());
-                done(this, &key, &id, changed.is_ok(), window, cx);
+                done(this, &key, &id, done_with, window, cx);
                 this.issue_at = before;
                 if let Some(shown) = this.shown_issue(&key.0, key.1) {
-                    match changed {
+                    match error {
                         // A read running now may be from before the change.
-                        Ok(()) if shown.loading => this.read_issue_at(&key.0, key.1, cx),
-                        Ok(()) => {}
-                        Err(error) => {
+                        None if shown.loading => this.read_issue_at(&key.0, key.1, cx),
+                        None => {}
+                        Some(error) => {
                             shown.comment_error = Some((id, format!("could not {what}: {error}")));
                         }
                     }
@@ -1873,15 +2050,12 @@ impl Workspace {
         let error = shown.error.as_deref();
         if let Some(issue) = &shown.issue {
             let open = issue.state == "open";
+            let (icon, color) = crate::chrome::issue_icon(open, issue.state_reason.as_deref(), cx);
             let state = match issue.state_reason.as_deref() {
                 Some(reason @ ("not planned" | "duplicate")) => {
-                    let icon = crate::chrome::closed_icon(Some(reason));
-                    crate::chrome::state(icon, reason.to_owned(), muted).into_any_element()
+                    crate::chrome::state(icon, reason.to_owned(), color).into_any_element()
                 }
-                _ => {
-                    let (icon, color) = crate::chrome::issue_icon(open, cx);
-                    crate::chrome::state(icon, issue.state.clone(), color).into_any_element()
-                }
+                _ => crate::chrome::state(icon, issue.state.clone(), color).into_any_element(),
             };
             let author = issue.author.clone().unwrap_or("someone".into());
             let about = self.issue_assignees(shown, issue, cx);
@@ -1960,7 +2134,7 @@ impl Workspace {
                     .label(if shown.changing { "Saving..." } else { "Save" })
                     .loading(shown.changing)
                     .disabled(shown.changing)
-                    .on_click(cx.listener(|this, _, _, cx| this.save_issue_texts(cx)));
+                    .on_click(cx.listener(|this, _, window, cx| this.save_issue_texts(window, cx)));
                 let cancel = Button::new("issue-cancel")
                     .ghost()
                     .small()
@@ -2203,7 +2377,7 @@ impl Workspace {
                         .label(label)
                         .disabled(sending)
                         .debug_selector(move || id.into())
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_answer(cx.listener(move |this, _, window, cx| {
                             this.end_issue(Ending::Close(reason), window, cx)
                         }))
                 };
@@ -2349,14 +2523,16 @@ impl Workspace {
         }
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
-            let pick = |this: &mut Self, user, _: &mut Window, cx: &mut Context<Self>| {
-                this.change_issue_people(PeopleChange::adding(Pick::Assignee, user), cx)
+            let pick = |this: &mut Self, user, add, _: &mut Window, cx: &mut Context<Self>| {
+                this.change_issue_people(PeopleChange::choosing(Pick::Assignee, user, add), cx)
             };
             picking.list(applied, cx, pick, |this, window, cx| {
                 this.pick_for_issue(Pick::Assignee, window, cx)
             })
         });
-        let row = crate::chrome::field("Assignees", assigned, cx).children(add);
+        let row = crate::chrome::field("Assignees", assigned, cx).child(crate::chrome::field_end(
+            add.map(|add| add.into_any_element()),
+        ));
         Some(
             v_flex()
                 .gap_1()
@@ -2411,14 +2587,16 @@ impl Workspace {
         });
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.label_ids.iter().any(|label| label == id);
-            let pick = |this: &mut Self, label, _: &mut Window, cx: &mut Context<Self>| {
-                this.change_issue_people(PeopleChange::adding(Pick::Label, label), cx)
+            let pick = |this: &mut Self, label, add, _: &mut Window, cx: &mut Context<Self>| {
+                this.change_issue_people(PeopleChange::choosing(Pick::Label, label, add), cx)
             };
             picking.list(applied, cx, pick, |this, window, cx| {
                 this.pick_for_issue(Pick::Label, window, cx)
             })
         });
-        let row = crate::chrome::field("Labels", labels, cx).children(add);
+        let row = crate::chrome::field("Labels", labels, cx).child(crate::chrome::field_end(
+            add.map(|add| add.into_any_element()),
+        ));
         Some(
             v_flex()
                 .gap_1()

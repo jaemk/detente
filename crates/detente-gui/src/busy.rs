@@ -45,6 +45,15 @@ enum Ends {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Id(u64);
 
+/// What a work leaves when the app ends before it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// The user's changes, in the stash.
+    Stashed,
+    /// What GitHub was not sent yet.
+    Unsent,
+}
+
 struct Job {
     id: Id,
     label: SharedString,
@@ -54,8 +63,8 @@ struct Job {
     wait: Wait,
     progress: Option<String>,
     ends: Ends,
-    /// Whether it would leave things half done if it was not let finish ([`steps`]).
-    finishes: bool,
+    /// What it would leave if it was not let finish ([`steps`], [`change`]).
+    finishes: Option<Left>,
 }
 
 impl Job {
@@ -126,7 +135,7 @@ impl State {
             wait,
             progress: None,
             ends,
-            finishes: false,
+            finishes: None,
         });
         id
     }
@@ -205,14 +214,24 @@ pub struct Waiting {
     busy: Option<Busy>,
     id: Id,
     wait: Wait,
-    /// Whether what it is for was done, of one that is let finish ([`steps`]).
+    /// Whether what it is for was done, of one that is let finish ([`steps`], [`change`]).
     went: bool,
 }
 
 impl Waiting {
     /// Says whether what was asked for is what it `went` to, before it ends.
-    fn came_to(&mut self, went: bool) {
+    pub(crate) fn came_to(&mut self, went: bool) {
         self.went = went;
+    }
+
+    /// Has quitting wait for it ([`once_finished`]), as `left` says what it would leave.
+    fn finishes(self, left: Left) -> Waiting {
+        if let Some(busy) = &self.busy
+            && let Some(job) = (busy.state().jobs.iter_mut()).find(|job| job.id == self.id)
+        {
+            job.finishes = Some(left);
+        }
+        self
     }
 }
 
@@ -220,7 +239,8 @@ impl Drop for Waiting {
     fn drop(&mut self) {
         if let Some(busy) = &self.busy {
             let mut state = busy.state();
-            let falls_short = !self.went && state.job(self.id).is_some_and(|job| job.finishes);
+            let falls_short =
+                !self.went && state.job(self.id).is_some_and(|job| job.finishes.is_some());
             state.fell_short += u64::from(falls_short);
             state.jobs.retain(|job| job.id != self.id);
         }
@@ -331,12 +351,55 @@ pub fn steps<R: Send + 'static>(
         true => Ends::Git,
         false => Ends::Nothing,
     };
-    let mut waiting = begin(label.into(), ends, cx);
-    if let Some(busy) = &waiting.busy
-        && let Some(job) = (busy.state().jobs.iter_mut()).find(|job| job.id == waiting.id)
-    {
-        job.finishes = true;
+    let waiting = begin(label.into(), ends, cx).finishes(Left::Stashed);
+    let_finish(waiting, cx, work, went)
+}
+
+/// [`spawn`] for a change on GitHub that is more than one request, or has text of the user's:
+/// quitting waits for it as for [`steps`].
+pub(crate) fn change<R: Went + Send + 'static>(
+    label: impl Into<SharedString>,
+    cx: &App,
+    work: impl Future<Output = R> + Send + 'static,
+) -> Task<R> {
+    let_finish(changing(label, cx), cx, work, R::went)
+}
+
+/// What comes of a [`change`].
+pub(crate) trait Went {
+    /// Whether it is what was asked for.
+    fn went(&self) -> bool;
+}
+
+impl<T> Went for Result<T, String> {
+    fn went(&self) -> bool {
+        self.is_ok()
     }
+}
+
+/// With the pending review as it is by then.
+impl<A, T> Went for (A, Result<T, String>) {
+    fn went(&self) -> bool {
+        self.1.is_ok()
+    }
+}
+
+/// [`start`] for several of [`change`] that follow each other, which have quitting wait for the
+/// next: they say how they went, so this one did unless it is told otherwise.
+pub(crate) fn changing(label: impl Into<SharedString>, cx: &App) -> Waiting {
+    let mut waiting = start(label, cx).finishes(Left::Unsent);
+    waiting.came_to(true);
+    waiting
+}
+
+/// `work` as `waiting`, which quitting waits for, and which came to what was asked for if it `went`.
+pub(crate) fn let_finish<R: Send + 'static>(
+    mut waiting: Waiting,
+    cx: &App,
+    work: impl Future<Output = R> + Send + 'static,
+    went: fn(&R) -> bool,
+) -> Task<R> {
+    waiting.came_to(false);
     cx.background_spawn(async move {
         let made = part_of(&waiting, work).await;
         waiting.came_to(went(&made));
@@ -344,11 +407,12 @@ pub fn steps<R: Send + 'static>(
     })
 }
 
-/// What is under way that has to finish before the app ends ([`steps`]), if anything.
-pub fn unfinished(cx: &App) -> Option<SharedString> {
+/// What is under way that has to finish before the app ends ([`steps`], [`change`]), if anything,
+/// and what it leaves if it does not.
+pub fn unfinished(cx: &App) -> Option<(SharedString, Left)> {
     let state = cx.try_global::<Busy>()?.state();
-    let job = state.jobs.iter().rfind(|job| job.finishes)?;
-    Some(job.label.clone())
+    let mut jobs = state.jobs.iter().rev();
+    jobs.find_map(|job| Some((job.label.clone(), job.finishes?)))
 }
 
 /// How many of those came to something else than was asked for, for [`once_finished`].

@@ -71,6 +71,22 @@ impl Workspace {
         self.panel_boxes(cx).contains(&focused).then_some(focused)
     }
 
+    /// Whether a text box of the side panel has the keys, of any of its sections, in the window the
+    /// user is in, or typed in within [`BUSY`].
+    pub(crate) fn writes_beside(&self, window: &Window, cx: &App) -> bool {
+        let of_panel = || {
+            let mut shown =
+                (self.panes().into_iter()).filter_map(|pane| pane.tabs.get(pane.active));
+            let in_view = shown.any(|tab| tab.view.focus_handle(cx).contains_focused(window, cx));
+            let tree = self.tree.focus.as_ref();
+            !in_view && !tree.is_some_and(|tree| tree.contains_focused(window, cx))
+        };
+        crate::chrome::in_text(window)
+            && self.palette.is_none()
+            && (window.is_window_active() || self.writing(window))
+            && of_panel()
+    }
+
     /// Runs `show`, which may move the focus to what it shows, and gives the focus back to the
     /// side panel's box when that had it: what is typed next is still meant for it. For an
     /// agent's move (`of_agent`) only while the user writes there.

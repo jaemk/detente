@@ -55,7 +55,7 @@ Finding ignores case unless you type a capital. The bar's buttons, or `alt-c`, `
 
 - **Folds**: unchanged rows more than 3 rows from a change are folded. A fold names the declaration the next change is in. Click it to open it, or use its arrows for 20 rows at a time.
 - **Moved code**, of three lines or more, to another file or within one, is gray in both places, with only the lines edited on the way in red and green. A line over it says where it came from or went to, and a click on it goes there.
-- **Left out until you choose Show diff**: generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`), and those over 5,000 changed lines or 1 MiB on a side. Binary files have no diff.
+- **Left out until you choose Show diff**: generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`), text files that `.gitattributes` leaves out of diffs (`-diff`), and those over 5,000 changed lines or 1 MiB on a side. Binary files have no diff.
 - **Images** show the old version beside the new one. Swipe lays one over the other with a line to drag between them, and Onion skin blends them.
 - **A submodule** shows the commit it was at and the one it is at. A file that became executable, a symbolic link, or a submodule says so beside its path.
 
@@ -142,8 +142,8 @@ Go > Open in GitHub (`ctrl-shift-b`, `cmd-ctrl-b` on macOS) opens the selected l
 - **Blame and history**: see [Who changed a line](git.md#who-changed-a-line).
 - **Markdown** files show drawn with `secondary-shift-v` (View > Preview Markdown), or as text again. Links to files of the repository open in the tab. The README a repository opens on is drawn.
 - **Images** up to 20 MB are drawn. An SVG file opens as text, and Show Image draws it.
-- **Long lines** are wrapped, except in a file over 5,000 lines or 1 MiB. `alt-z` (`cmd-alt-z` on macOS) turns that on or off for the file, and `wrap_lines` in the settings for all.
-- **Hidden characters**, which are not drawn or reorder the code around them ("Trojan Source"), show as a filled box in diffs and conflicts. A file that has some says so in a bar over it, with a button that goes to the next one.
+- **Long lines** are wrapped, except in a file over 5,000 lines or 1 MiB. `alt-z` (`cmd-alt-z` on macOS) turns that on or off for the file, and `wrap_lines` in the settings for all. A file with a line of more than 256 KB, as minified JSON is, is shown once you choose Show Anyway: each key takes seconds there.
+- **Hidden characters**, which are not drawn or reorder the code around them ("Trojan Source"), show as a filled box in diffs and conflicts. A file that has some says so in a bar over it, with a button that goes to the next one. In a file's name each shows as its number, `[U+202E]`, and so does a line break. It can be typed so when the file is renamed.
 - **A file that is not text** says so, with buttons to open it on GitHub or show it in the file tree.
 - **The status bar** has the cursor's position (click it to go to a line), the language, its server, and the line ending.
 

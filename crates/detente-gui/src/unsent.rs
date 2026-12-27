@@ -10,7 +10,7 @@ use std::time::Duration;
 use detente_core::command::Message;
 use detente_core::github::Repository;
 use detente_core::recent::Reopen;
-use detente_core::unsent::{self, PullText, Unsent};
+use detente_core::unsent::{self, CommentEdit, PullText, TextsEdit, Unsent};
 use gpui::{App, AppContext as _, Context, EntityId, Global, PromptLevel, Window};
 
 use crate::workspace::{NoticeMore, Workspace};
@@ -58,20 +58,7 @@ pub fn init_at(path: PathBuf, log: Option<PathBuf>, cx: &mut App) {
     let mut left = unsent::load(&path);
     left.retain(|unsent| !unsent.is_saved());
     let crashed = log.filter(|log| detente_core::crash::ended(log));
-    let kept = (!left.is_empty()).then(|| {
-        format!(
-            "What you had not {} is kept for {}, and is back when you open it.",
-            unsent::undone(&left),
-            unsent::places(&left)
-        )
-    });
-    let quit = (crashed.is_some()).then(|| "detente quit unexpectedly.".to_owned());
-    let said: Vec<String> = quit.into_iter().chain(kept).collect();
-    let notice = (!said.is_empty()).then(|| {
-        let more = [NoticeMore::OpenKept, NoticeMore::DropKept];
-        let more = more.into_iter().chain(crashed.map(NoticeMore::Log));
-        (said.join(" "), more.collect())
-    });
+    let notice = last_run(&left, crashed);
     cx.set_global(Texts {
         path,
         left,
@@ -89,6 +76,25 @@ pub fn init_at(path: PathBuf, log: Option<PathBuf>, cx: &mut App) {
         async {}
     })
     .detach();
+}
+
+/// What there is to say of the last run: that it crashed, when its log is at `crashed`, and where
+/// what it `left` is.
+fn last_run(left: &[Unsent], crashed: Option<PathBuf>) -> Option<(String, Vec<NoticeMore>)> {
+    let kept = (!left.is_empty()).then(|| {
+        format!(
+            "What you had not {} is kept for {}, and is back when you open it.",
+            unsent::undone(left),
+            unsent::places(left)
+        )
+    });
+    let quit = (crashed.is_some()).then(|| "detente quit unexpectedly.".to_owned());
+    let said: Vec<String> = quit.into_iter().chain(kept).collect();
+    (!said.is_empty()).then(|| {
+        let more = [NoticeMore::OpenKept, NoticeMore::DropKept];
+        let more = more.into_iter().chain(crashed.map(NoticeMore::Log));
+        (said.join(" "), more.collect())
+    })
 }
 
 /// Says that the user was asked about what is in the boxes, and that the app is about to quit.
@@ -161,15 +167,22 @@ fn take<T>(wanted: impl Fn(&Unsent) -> Option<T>, cx: &mut App) -> Option<T> {
     Some(found)
 }
 
-/// The comment left on issue `number` of the repository of the work tree `root`.
-pub(crate) fn take_issue(root: &Path, number: u64, cx: &mut App) -> Option<String> {
+/// What was left in the boxes of issue `number` of the repository of the work tree `root`: the
+/// comment, the title and description, and the edit of a comment.
+pub(crate) fn take_issue(
+    root: &Path,
+    number: u64,
+    cx: &mut App,
+) -> Option<(String, Option<TextsEdit>, Option<CommentEdit>)> {
     take(
         |unsent| match unsent {
             Unsent::Issue {
                 root: r,
                 number: n,
                 text,
-            } if r == root && *n == number => Some(text.clone()),
+                texts,
+                edit,
+            } if r == root && *n == number => Some((text.clone(), texts.clone(), edit.clone())),
             _ => None,
         },
         cx,
@@ -284,6 +297,25 @@ impl Workspace {
         }
     }
 
+    /// Has the notice of the last run, while it shows, name what is still kept.
+    fn follow_kept(&mut self, cx: &App) {
+        let Some((said, more)) = &self.notice_more else {
+            return;
+        };
+        if self.notice.as_ref() != Some(said) || !more.contains(&NoticeMore::OpenKept) {
+            return;
+        }
+        let log = more.iter().find_map(|more| match more {
+            NoticeMore::Log(log) => Some(log.clone()),
+            _ => None,
+        });
+        let now = last_run(&cx.global::<Texts>().left, log);
+        if now != self.notice_more {
+            self.notice = now.as_ref().map(|(said, _)| said.clone());
+            self.notice_more = now;
+        }
+    }
+
     /// Opens each file with edits left, which gives them back.
     pub(crate) fn open_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
@@ -307,10 +339,11 @@ impl Workspace {
         let edits: Vec<_> = files(cx).cloned().collect();
         let title = "Discard the edits kept?";
         let detail = format!("Those of {} are lost.", unsent::places(&edits));
-        let answers = ["Discard", "Cancel"];
+        // The first is enter's.
+        let answers = ["Cancel", "Discard"];
         let answer = window.prompt(PromptLevel::Warning, title, Some(&detail), &answers, cx);
         cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
+            if answer.await == Ok(1) {
                 let _ = this.update(cx, |this, cx| {
                     drop_files(&edits, cx);
                     this.notice = None;
@@ -336,6 +369,7 @@ impl Workspace {
                 }
             }
         }
+        self.follow_kept(cx);
         let now = self.unsent(cx);
         hold(cx.entity_id(), now, cx);
     }

@@ -9,6 +9,7 @@ use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
+use crate::chrome::Answers as _;
 use crate::workspace::{SideTab, Workspace};
 
 /// A message being written: the selection when it was started, and the note box.
@@ -249,7 +250,7 @@ impl Workspace {
                     .child(
                         button("confirm-remove-message", "Confirm: remove")
                             .danger()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_answer(cx.listener(move |this, _, _, cx| {
                                 if let Err(error) = this.remove_message(at, &note, cx) {
                                     this.tell(error, cx);
                                 }

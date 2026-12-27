@@ -336,6 +336,8 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let picking = self.picking();
+        // The editor takes the keys, which a question over the window is waiting for.
+        let asked = (window.focused(cx)).filter(|_| window.has_active_prompt());
         self.editor.update(cx, |state, cx| {
             state.unfold_at(at, cx);
             let seen = match landing {
@@ -363,6 +365,9 @@ impl CodeView {
                 scroll(state, left, y, cx);
             }
         });
+        if let Some(asked) = asked {
+            window.focus(&asked, cx);
+        }
     }
 
     /// Drawn after the editor: scrolls it to the place gone to. Else remembers the row of the

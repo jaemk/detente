@@ -132,6 +132,8 @@ pub struct TestRun {
     pub results: Results,
     /// The command `results` are of, but for a run of only those that failed: the one before.
     ran: String,
+    /// Whether that is the command known to run the repository's tests, not one typed.
+    of_all: bool,
     pub which: Which,
     /// The test last run by itself, since all were.
     one: Option<Test>,
@@ -205,6 +207,7 @@ impl TestRun {
             seen: 0,
             results: Results::default(),
             ran: String::new(),
+            of_all: false,
             which: Which::All,
             one: None,
             places: BTreeMap::new(),
@@ -363,17 +366,17 @@ impl TestRun {
         );
         let which = self.which.clone();
         let starting = cx.background_spawn(async move {
-            let usual = known.or_else(|| {
-                let github = github.or_else(|| {
-                    let (_, repository) = repo.github().ok()?;
-                    Some(repository.full_name())
-                });
-                let dir = repo.root().file_name();
-                let names: Vec<String> = (github.into_iter())
-                    .chain(dir.map(|name| name.to_string_lossy().into_owned()))
-                    .collect();
-                runs::command(&settings, &names, &root)
+            let github = github.or_else(|| {
+                let (_, repository) = repo.github().ok()?;
+                Some(repository.full_name())
             });
+            let dir = repo.root().file_name();
+            let names: Vec<String> = (github.into_iter())
+                .chain(dir.map(|name| name.to_string_lossy().into_owned()))
+                .collect();
+            let own = runs::command(&settings, &names, &root);
+            let of_all = known.is_none() || known == own;
+            let usual = known.or(own);
             let command = match (which, &usual) {
                 (Which::Failed(command), _) => command,
                 (Which::One(test), usual) => test.command(usual.as_deref(), &root)?,
@@ -383,12 +386,12 @@ impl TestRun {
             let files = repo.files(rev.as_deref()).map_err(|e| e.to_string())?;
             let files = Files::new(&root, files);
             let run = Run::start(&command, &root)?;
-            Ok::<_, String>(Some((command, usual, run, files)))
+            Ok::<_, String>(Some((command, usual, of_all, run, files)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let started = starting.await;
             let run = match &started {
-                Ok(Some((_, _, run, _))) => Some(run.clone()),
+                Ok(Some((_, _, _, run, _))) => Some(run.clone()),
                 _ => None,
             };
             let shown = this.update_in(cx, |this, window, cx| {
@@ -396,8 +399,9 @@ impl TestRun {
                     return false;
                 }
                 match started {
-                    Ok(Some((command, usual, run, files))) => {
+                    Ok(Some((command, usual, of_all, run, files))) => {
                         this.state = State::Running;
+                        this.of_all = of_all;
                         this.started = Instant::now();
                         this.run = Some(run);
                         this.command.update(cx, |input, cx| {
@@ -524,10 +528,12 @@ impl TestRun {
                 Which::All | Which::Failed(_) => None,
             },
             again: matches!(self.which, Which::Failed(_)),
+            usual: self.of_all,
             passed: *end == End::Passed,
             ran: self.results.any_passed(),
             every: tally.passed > 0 && tally.skipped == 0,
             failed: (0..self.results.failures().len()).map(place).collect(),
+            named: self.results.named().clone(),
         };
         let root = self.repo.root().to_owned();
         let of = root.clone();
@@ -661,6 +667,7 @@ impl TestRun {
             State::Preparing => "starting...".into(),
             State::Running => format!("running, {}{so_far}", seconds(self.started.elapsed())),
             State::Ended(End::Passed) => match tests {
+                _ if self.none_ran() => format!("no test ran{so_far} ({took})"),
                 Some(tests) => format!("{tests} in {took}"),
                 None => format!("passed in {took}"),
             },
@@ -674,10 +681,16 @@ impl TestRun {
         }
     }
 
+    /// Whether it ended well without running a test, as when a name is no test's any more.
+    pub(crate) fn none_ran(&self) -> bool {
+        self.state == State::Ended(End::Passed) && self.results.none_ran()
+    }
+
     /// The color that says how the tests do, once some failed or the run ended.
     pub(crate) fn color(&self, cx: &App) -> Option<Hsla> {
         let theme = cx.theme();
         match &self.state {
+            State::Ended(End::Passed) if self.none_ran() => Some(theme.warning),
             State::Ended(End::Passed) => Some(theme.success),
             State::Ended(End::Failed(_)) | State::Refused(_) => Some(theme.danger),
             _ => (self.results.tally().failed > 0).then_some(theme.danger),
@@ -793,11 +806,12 @@ fn said(tally: Tally) -> Option<String> {
     (!said.is_empty()).then(|| said.join(", "))
 }
 
-/// `time` as it is said: `12 s`, `3 min 5 s`.
+/// `time` as it is said: `12 s`, `3 min 5 s`, `2 h 5 min`.
 pub(crate) fn seconds(time: Duration) -> String {
     match time.as_secs() {
         s @ ..60 => format!("{s} s"),
-        s => format!("{} min {} s", s / 60, s % 60),
+        s @ ..3600 => format!("{} min {} s", s / 60, s % 60),
+        s => format!("{} h {} min", s / 3600, s / 60 % 60),
     }
 }
 
@@ -1254,5 +1268,6 @@ mod tests {
     fn times_are_said_in_minutes_past_one() {
         assert_eq!(seconds(Duration::from_millis(1900)), "1 s");
         assert_eq!(seconds(Duration::from_secs(185)), "3 min 5 s");
+        assert_eq!(seconds(Duration::from_secs(88311)), "24 h 31 min");
     }
 }

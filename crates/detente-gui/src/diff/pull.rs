@@ -1,7 +1,7 @@
 //! A diff view of a pull request (REVIEW-1): the state it keeps for it, reading it again when
 //! it changes on GitHub, its review threads and their replies, and files marked viewed.
 
-use detente_core::github::MergeState;
+use detente_core::github::{MergeState, Texts};
 use detente_core::outbox::{Sending, Write};
 use gpui::ScrollHandle;
 use gpui::component::spinner::Spinner;
@@ -35,9 +35,9 @@ struct Asked {
 struct Holding {
     /// The commits the diff is limited to, or is about to be.
     range: Option<(String, Option<String>)>,
-    /// Whether a reply is written, a comment is, the title and description are, one of these is
-    /// being sent, and any write runs.
-    rest: [bool; 5],
+    /// Whether a reply is written, a comment is, the title and description are, a comment is
+    /// edited, one of these is being sent, and any write runs.
+    rest: [bool; 6],
 }
 
 impl Holding {
@@ -170,6 +170,8 @@ pub struct PullViewState {
     pub editing: Option<(String, bool)>,
     /// The box a comment is edited in.
     pub(super) edit: Entity<TextareaState>,
+    /// The comment's text as that opened.
+    pub(super) edit_from: String,
     /// The comment whose Delete button asks to confirm.
     pub deleting: Option<String>,
     /// The review (node id) being dismissed, while the box asking why is open.
@@ -193,6 +195,8 @@ pub struct PullViewState {
     pub delete_branch: bool,
     /// Whether the title and description are open in `pull_title` and `pull_description`.
     pub editing_pull: bool,
+    /// The title and description those opened with.
+    pub(super) pull_from: Texts,
     pub pull_title: Entity<InputState>,
     pub pull_description: Entity<TextareaState>,
     /// The base waiting to be confirmed.
@@ -301,7 +305,7 @@ impl PullViewState {
             expanded: HashSet::new(),
             reply: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(4)
+                    .auto_grow(4, 16)
                     .placeholder("Reply to this thread")
             }),
             finishing: false,
@@ -309,7 +313,7 @@ impl PullViewState {
             discarding: false,
             summary: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(3)
+                    .auto_grow(3, 12)
                     .placeholder("Summary (optional)")
             }),
             committed: HashMap::new(),
@@ -318,7 +322,7 @@ impl PullViewState {
             threads_open: false,
             comment: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(3)
+                    .auto_grow(3, 12)
                     .placeholder("Comment on the pull request")
             }),
             timeline_scroll: ScrollHandle::new(),
@@ -329,7 +333,8 @@ impl PullViewState {
             limiting: None,
             range_start: None,
             editing: None,
-            edit: cx.new(|cx| TextareaState::new(window, cx).rows(4)),
+            edit: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 16)),
+            edit_from: String::new(),
             deleting: None,
             dismissing: None,
             dismiss_why,
@@ -341,16 +346,17 @@ impl PullViewState {
             merge_title: cx.new(|cx| InputState::new(window, cx).placeholder("Commit title")),
             merge_body: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(5)
+                    .auto_grow(5, 16)
                     .placeholder("Commit message")
             }),
             merge_filled: None,
             delete_branch: false,
             editing_pull: false,
+            pull_from: Texts::default(),
             pull_title: cx.new(|cx| InputState::new(window, cx).placeholder("Title")),
             pull_description: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(8)
+                    .auto_grow(8, 24)
                     .placeholder("Description, in Markdown")
             }),
             rebasing: None,
@@ -433,10 +439,10 @@ impl DiffView {
     /// Shows the view as pull request `pull`.
     pub fn set_pull(&mut self, mut pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         // The reply box stays on its thread, found by id: thread indexes change with the list.
-        let replying = self.replied_thread();
-        self.pr.replying = replying.and_then(|id| pull.threads.iter().position(|t| t.id == id));
-        if self.pr.replying.is_none() {
-            self.pr.reply_in_panel = false;
+        let replied = self.replied_thread();
+        match replied.and_then(|id| pull.threads.iter().position(|t| t.id == id)) {
+            Some(thread) => self.pr.replying = Some(thread),
+            None => self.set_reply_aside(cx),
         }
         // Checks compare against when it changed as read: a change before the first check is
         // one too.
@@ -651,6 +657,7 @@ impl DiffView {
                 self.pr.replying.is_some(),
                 self.drafting.is_some(),
                 self.pr.editing_pull,
+                self.pr.editing.is_some(),
                 self.sending,
                 self.writing(),
             ],
@@ -918,6 +925,7 @@ impl DiffView {
                 let failed = format!("could not {what}: {error}");
                 self.pr.read_failed = Some(failed.clone());
                 self.pr.sync_error.get_or_insert(failed);
+                self.open_draft_again(cx);
                 return;
             }
         };
@@ -1004,8 +1012,10 @@ impl DiffView {
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.pr.panel_threads.retain(|id| ids.contains(id));
-        self.drop_replies_to_gone_threads();
+        self.give_back_what_is_on_nothing(window, cx);
         self.keep_unsent(cx);
+        self.find_sent_review(window, cx);
+        self.find_dismissed(window, cx);
         if let Some(pull) = &self.pull {
             keep_copy(pull, &self.base, cx);
         }
@@ -1097,6 +1107,8 @@ impl DiffView {
             self.stop_following();
             self.cursor = rows.start;
         }
+        self.stay_at_thread(index);
+        cx.notify();
     }
 
     /// The rows of the shown file that thread `index` is on.
@@ -1445,12 +1457,38 @@ impl DiffView {
         self.pr.reply_in_panel = false;
     }
 
-    /// Forgets the replies kept for threads the pull request no longer has.
-    pub(super) fn drop_replies_to_gone_threads(&mut self) {
+    /// Puts the replies to threads the pull request no longer has, and an edit of a comment it no
+    /// longer has, in the box for a comment on all of it, and says so.
+    pub(super) fn give_back_what_is_on_nothing(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
-        self.pr
-            .replies
-            .retain(|id, _| threads.iter().any(|t| t.id == *id));
+        let there: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
+        let replies = std::mem::take(&mut self.pr.replies);
+        let (kept, gone): (HashMap<_, _>, HashMap<_, _>) =
+            (replies.into_iter()).partition(|(id, _)| there.contains(id));
+        self.pr.replies = kept;
+        let mut texts: Vec<String> = gone.into_values().collect();
+        texts.sort();
+        let mut on = "the thread you were replying to";
+        let edited = self.pr.editing.clone().map(|(id, _)| id);
+        if edited.is_some_and(|id| self.find_comment(&id).is_none()) {
+            if self.unsaved_edit(cx) {
+                on = "the comment you were editing";
+                texts.push(self.edit_text(cx));
+            }
+            self.pr.editing = None;
+            self.hold_edited(cx);
+        }
+        if texts.is_empty() {
+            return;
+        }
+        crate::comments::add(&self.pr.comment, &texts.join("\n\n"), window, cx);
+        self.notice = Some(format!(
+            "{on} was deleted: what you wrote is in the box for a comment on the pull request"
+        ));
     }
 
     /// Opens the reply box on thread `index`, or closes it with `None`, which drops its text
@@ -1540,19 +1578,21 @@ impl DiffView {
             let _ = this.update_in(cx, |this, window, cx| {
                 cx.emit(done);
                 // Another thread was replied to meanwhile: what was posted is not kept.
-                if (this.pr.replies.get(&id)).is_some_and(|text| text.trim() == sent_body) {
-                    this.pr.replies.remove(&id);
+                let kept = this.pr.replies.get(&id);
+                let rest = kept.and_then(|text| crate::comments::typed_since(text, &sent_body));
+                if let Some(rest) = rest.map(str::to_owned) {
+                    match rest.is_empty() {
+                        true => this.pr.replies.remove(&id),
+                        false => this.pr.replies.insert(id.clone(), rest),
+                    };
                     this.keep_unsent(cx);
                 }
-                // Closed only while it holds what was posted: text typed while it was sent
-                // stays, in the box still open.
+                // Closed once nothing is left in it: text typed while it was sent stays, in the
+                // box still open.
                 let open = this.replied_thread().as_ref() == Some(&id);
-                if open && this.reply_text(cx).trim() == sent_body {
+                if open && crate::comments::take_sent(&this.pr.reply, &sent_body, window, cx) {
                     this.pr.replying = None;
                     this.pr.reply_in_panel = false;
-                    this.pr
-                        .reply
-                        .update(cx, |state, cx| state.set_value("", window, cx));
                     this.refocus(window, cx);
                     this.lay_out();
                     cx.notify();
@@ -1599,7 +1639,7 @@ impl DiffView {
             let sent = client.reply(&thread, &body, review);
             sending.made(sent, client)
         };
-        let sent = crate::busy::spawn("Posting reply...", cx, async move {
+        let sent = crate::busy::change("Posting reply...", cx, async move {
             if in_review {
                 review::send_in_review(connect, target, |client, pending| {
                     reply(client, Some(&pending.review))
@@ -2133,7 +2173,6 @@ impl DiffView {
             return div().into_any_element();
         };
         let rows = self.thread_rows(thread);
-        let at = self.cursor;
         let theme = cx.theme();
         let (muted, border, active, info, bg, warning) = (
             theme.muted_foreground,
@@ -2144,21 +2183,11 @@ impl DiffView {
             theme.warning,
         );
         {
-            let line = |l: Option<u64>| l.map_or("?".into(), |l| l.to_string());
-            let old = |side: Side| match side {
-                Side::Left => "old ",
-                Side::Right => "",
-            };
-            let side = old(thread.side);
-            let lines = match (thread.start_line, thread.line) {
-                (Some(start), Some(end)) if thread.start_side.is_some() => {
-                    let start_side = old(thread.start_side.unwrap_or(thread.side));
-                    format!("{start_side}line {start} to {side}line {end}")
-                }
-                (Some(start), Some(end)) if start != end => format!("{side}lines {start}-{end}"),
-                (_, Some(end)) => format!("{side}line {end}"),
-                (_, None) if thread.file => "on the file".into(),
-                (_, None) => format!("was {side}line {}", line(thread.original_line)),
+            let lines = match thread.lines() {
+                Some(lines) if thread.line.is_some() => lines,
+                _ if thread.file => "on the file".into(),
+                Some(lines) => format!("was {lines}"),
+                None => "was line ?".into(),
             };
             let (success, fg) = (theme.success, theme.foreground);
             let tags = || {
@@ -2173,7 +2202,7 @@ impl DiffView {
                 .into_iter()
                 .flatten()
             };
-            let here = rows.as_ref().is_some_and(|r| r.contains(&at));
+            let here = self.is_at_cursor(i, rows.as_ref());
             let toggle = thread.resolved.then(|| {
                 let collapsed = self.collapsed(i);
                 Button::new(("toggle-thread", i))
@@ -2235,10 +2264,8 @@ impl DiffView {
                             .child(format!("{author}   {count}")),
                     )
                     .children(toggle.map(|t| div().flex_none().child(t)))
-                    .when(rows.is_some(), |d| {
-                        d.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.pick_thread(i, cx)))
-                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_thread(i, cx)))
                     .into_any_element();
             }
             let comments: Vec<_> = thread
@@ -2318,10 +2345,8 @@ impl DiffView {
                 )
                 .children(comments)
                 .child(self.thread_actions(i, thread.resolved, false, cx))
-                .when(rows.is_some(), |d| {
-                    d.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick_thread(i, cx)))
-                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_thread(i, cx)))
                 .into_any_element()
         }
     }

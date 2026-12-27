@@ -71,18 +71,19 @@ pub enum From {
 }
 
 /// Where a branch is pushed to.
-struct Place {
+pub(crate) struct Place {
     branch: String,
-    /// As it is said (`origin/fix`).
-    to: String,
+    /// As it is said (`origin/fix`), and the remote that is of.
+    pub(crate) to: String,
+    pub(crate) remote: String,
     /// What `git push` is given for that, when git does not know.
     args: Vec<String>,
     /// The branch there by its full name, and the ref here with the commit it was last seen at.
     /// `None` when git decides, and not on one.
-    seen: Option<(String, String)>,
-    from: From,
+    pub(crate) seen: Option<(String, String)>,
+    pub(crate) from: From,
     /// Whether git keeps no ref for it.
-    of_pull: bool,
+    pub(crate) of_pull: bool,
 }
 
 /// A commit a push would take from the remote's branch.
@@ -107,7 +108,7 @@ pub enum Kept {
 }
 
 /// What a push with force may replace.
-enum Lease {
+pub(crate) enum Lease {
     /// The options that say so, and the commit the branch there was last seen at.
     Held(Vec<String>, Option<String>),
     /// The branch there has these commits of others, up to this one.
@@ -131,7 +132,7 @@ pub(crate) fn cancelled_late(error: &Error, to: &str) -> Option<String> {
 
 /// What `error` says of git's, without the lines that are advice, name the remote's URL, or say
 /// what git set out to do, and with what to do when git would have asked for a password.
-fn said(error: &Error) -> String {
+pub(crate) fn said(error: &Error) -> String {
     let noise = ["hint: ", "To ", "Updating "];
     let lines: Vec<&str> = (error.message.lines())
         .filter(|line| *line != "hint:" && !noise.iter().any(|noise| line.starts_with(noise)))
@@ -418,7 +419,7 @@ impl Repo {
     }
 
     /// Where the branch of `head` is pushed to.
-    fn place(&self, head: &Head) -> Result<Place, String> {
+    pub(crate) fn place(&self, head: &Head) -> Result<Place, String> {
         let branch = (head.branch.clone()).ok_or("no branch is checked out")?;
         let (full, here) = (format!("refs/heads/{branch}"), branch.clone());
         let at = |remote: &str| Some((full.clone(), format!("refs/remotes/{remote}/{here}")));
@@ -426,13 +427,14 @@ impl Repo {
             if let Some(remote) = upstream.pushed_to {
                 let (seen, from) = (at(&remote), From::Other(remote.clone()));
                 let name = full.clone();
-                let args = vec!["--".into(), remote.clone(), branch.clone()];
+                let args = vec!["--".into(), remote.clone(), full];
                 let to = Upstream {
-                    remote,
+                    remote: remote.clone(),
                     name,
                     pushed_to: None,
                 };
                 return Ok(Place {
+                    remote,
                     to: to.shown(),
                     branch,
                     args,
@@ -450,6 +452,7 @@ impl Repo {
             })?;
             let spec = format!("{full}:refs/heads/{there}");
             return Ok(Place {
+                remote: upstream.remote.clone(),
                 to: upstream.shown(),
                 args: vec!["--".into(), upstream.remote.clone(), spec],
                 seen: Some((upstream.name.clone(), self.seen(&branch))),
@@ -466,9 +469,10 @@ impl Repo {
             let remote = self.push_remote(&branch)?;
             return Ok(Place {
                 to: format!("{remote}/{branch}"),
-                args: vec!["--set-upstream".into(), remote.clone(), branch.clone()],
+                args: vec!["--set-upstream".into(), remote.clone(), full.clone()],
                 seen: at(&remote),
                 branch,
+                remote: remote.clone(),
                 from: From::New(remote),
                 of_pull: false,
             });
@@ -492,6 +496,7 @@ impl Repo {
                 true => From::Upstream,
                 false => From::Other(remote.to_owned()),
             },
+            remote: remote.to_owned(),
             to,
             args: Vec::new(),
             seen,
@@ -601,7 +606,7 @@ impl Repo {
     }
 
     /// What keeps a push with force to `place` from replacing more than `how` says.
-    fn lease(&self, place: &Place, how: &Push) -> Result<Lease, Error> {
+    pub(crate) fn lease(&self, place: &Place, how: &Push) -> Result<Lease, Error> {
         let Some((name, seen)) = &place.seen else {
             let options = ["--force-with-lease", "--force-if-includes"];
             return Ok(Lease::Held(options.map(String::from).to_vec(), None));
@@ -622,7 +627,7 @@ impl Repo {
     }
 
     /// Whether git keeps where the branch there was seen last, as it is pushed and fetched.
-    fn tracks(&self, place: &Place) -> bool {
+    pub(crate) fn tracks(&self, place: &Place) -> bool {
         match (&place.from, &place.seen) {
             (From::New(remote) | From::Other(remote), Some((name, _))) => {
                 self.fetches(remote, name)
@@ -747,7 +752,7 @@ pub(crate) mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -759,14 +764,14 @@ pub(crate) mod tests {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
-    fn commit(dir: &Path, file: &str, text: &str) {
+    pub(crate) fn commit(dir: &Path, file: &str, text: &str) {
         std::fs::write(dir.join(file), text).unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-qm", &format!("{file}: {}", text.trim())]);
     }
 
     /// A bare repository, `ours` cloned from it with a commit on `main`, and `theirs`.
-    fn clones() -> (tempfile::TempDir, Repo, std::path::PathBuf) {
+    pub(crate) fn clones() -> (tempfile::TempDir, Repo, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         git(d, &["init", "-q", "--bare", "-b", "main", "hub"]);

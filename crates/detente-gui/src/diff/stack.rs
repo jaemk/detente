@@ -2,8 +2,8 @@
 //! and stepped through.
 
 use detente_core::github::{
-    Client, Joining, MergeState, PullRequest, PullState, Repository, Reviewer, Reviews, Stack,
-    Stacked,
+    Client, Joining, Landed, MergeState, PullRequest, PullState, Repository, Reviewer, Reviews,
+    Stack, Stacked,
 };
 use detente_core::recent::Section;
 use gpui::assets::IconName;
@@ -12,6 +12,7 @@ use gpui::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex
 use gpui::{AnyElement, Context, Div, EventEmitter, div, prelude::*, px};
 
 use super::{DiffView, GitHub};
+use crate::chrome::Answers as _;
 use crate::palette::Entry;
 
 /// Shows pull request `number` of the shown one's stack.
@@ -35,7 +36,12 @@ impl EventEmitter<ListStack> for DiffView {}
 
 /// The numbers of `pulls`, as `#1, #2 and #3`. `None` when there are none.
 pub(super) fn numbers<'a>(pulls: impl Iterator<Item = &'a Stacked>) -> Option<String> {
-    let mut numbers: Vec<String> = pulls.map(|p| format!("#{}", p.number)).collect();
+    listed(pulls.map(|p| p.number))
+}
+
+/// `numbers`, as [`numbers`] gives them.
+pub(super) fn listed(numbers: impl Iterator<Item = u64>) -> Option<String> {
+    let mut numbers: Vec<String> = numbers.map(|n| format!("#{n}")).collect();
     let last = numbers.pop()?;
     Some(match numbers.is_empty() {
         true => last,
@@ -257,7 +263,13 @@ impl DiffView {
                     .truncate()
                     .text_xs()
                     .text_color(muted)
-                    .child(base.clone()),
+                    .child(match &stack.landed {
+                        Some(landed) => {
+                            let Landed { number, base_ref } = landed;
+                            format!("{base}, merged into {base_ref} by #{number}")
+                        }
+                        None => base.clone(),
+                    }),
             );
         Some(
             v_flex()
@@ -391,7 +403,7 @@ impl DiffView {
             .label("Confirm: unlink")
             .loading(self.pending("confirm-unstack"))
             .disabled(acting)
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_answer(cx.listener(|this, _, _, cx| {
                 let result = this.unstack(cx);
                 this.pressed("confirm-unstack", result, cx);
             }));
@@ -436,7 +448,7 @@ impl DiffView {
         let repository = pull.repository.clone();
         let changing = self.begin("Changing the stack on GitHub...", cx)?;
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = crate::busy::spawn(changing, cx, async move {
+        let sent = crate::busy::change(changing, cx, async move {
             write(&mut connect.client()?, &repository)
         });
         cx.spawn(async move |this, cx| {
@@ -450,13 +462,30 @@ impl DiffView {
                         this.read_stack(cx);
                         this.say_done(format!("the pull requests were {done}"), cx);
                     }
-                    Err(error) => this.report(Err(error), cx),
+                    Err(error) => {
+                        let may = "the stack may have been changed";
+                        this.say_failed("change the stack", may, &error);
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
         Ok(())
+    }
+
+    /// What merging the pull request takes, and into which branch: its commits into its base. One
+    /// in a stack on GitHub is merged with those below it, into the branch the lowest is for.
+    pub(super) fn merged_what(&self) -> (String, String) {
+        let stack = &self.pr.stack;
+        let own = self.pull.as_ref();
+        if let (Some(lowest), Some(pull)) = (stack.merges_with().next(), own) {
+            let below = stack.merges_with().map(|p| p.number);
+            let named = listed(below.chain([pull.number])).unwrap_or_default();
+            return (named, lowest.base_ref.clone());
+        }
+        let commits = super::actions::commits_or_it(self.commit_count());
+        (commits, own.map_or(String::new(), |p| p.base_ref.clone()))
     }
 
     /// What merging the pull request does to those below it, and which of them stand in its way.
@@ -499,10 +528,16 @@ impl DiffView {
                 under.number,
                 stack.below.first().map_or("", |lowest| &lowest.base_ref),
             ),
-            _ => return None,
+            _ => match (&stack.landed, &self.pull) {
+                (Some(landed), Some(pull)) => format!(
+                    "#{} merged {} into {}. Merged here, it goes into {}, not into {}.",
+                    landed.number, pull.base_ref, landed.base_ref, pull.base_ref, landed.base_ref
+                ),
+                _ => return None,
+            },
         };
         let theme = cx.theme();
-        let color = match held.is_empty() {
+        let color = match held.is_empty() && stack.landed.is_none() {
             true => theme.muted_foreground,
             false => theme.warning,
         };

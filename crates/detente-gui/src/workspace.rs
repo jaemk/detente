@@ -22,7 +22,7 @@ use gpui::{
 };
 
 use crate::branches::{GitChoice, Pick};
-use crate::chrome::PathText;
+use crate::chrome::{PathText, name_text, path_text};
 use crate::code::{CodeView, GoBeside, RunTestAt};
 use crate::conflicts::ConflictView;
 use crate::diff::{ChecksFinished, DiffView};
@@ -505,10 +505,10 @@ pub struct Workspace {
     /// number: an issue shown again has its own back.
     pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
     /// The comment being edited and its unsaved text on issues shown before, by the same.
-    pub issue_edits: HashMap<(std::path::PathBuf, u64), (String, String)>,
+    pub(crate) issue_edits: HashMap<(std::path::PathBuf, u64), detente_core::unsent::CommentEdit>,
     /// The title and description of an issue edited and not saved, by the work tree's root and
     /// the issue's number.
-    pub issue_texts: HashMap<(std::path::PathBuf, u64), (String, String)>,
+    pub(crate) issue_texts: HashMap<(std::path::PathBuf, u64), detente_core::unsent::TextsEdit>,
     /// The issues shown in tabs, by the work tree's root and the issue's number.
     pub issue_tabs: HashMap<(std::path::PathBuf, u64), ShownIssue>,
     /// The issue last acted on in a tab, which the issue's methods are about.
@@ -2254,17 +2254,22 @@ impl Workspace {
     /// Notifies that the checks of `diff`'s pull request finished.
     fn notify_checks(
         &mut self,
-        _: &Entity<DiffView>,
+        diff: &Entity<DiffView>,
         done: &ChecksFinished,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Its tab may be closed since.
+        let mut tabs = self.tabs();
+        let Some(view) = tabs.find(|tab| tab.view.diff() == Some(diff)) else {
+            return;
+        };
+        let subject = Subject::Pull(view.id);
         let title = match done.passed {
             true => "detente: checks passed",
             false => "detente: checks failed",
         };
         let body = format!("#{} {}", done.number, done.title);
-        let subject = Subject::Pull(done.number);
         let active = window.is_window_active();
         notify(active, self.id, subject, title, &body, cx);
     }
@@ -2286,6 +2291,7 @@ impl Workspace {
         };
         let shown = run.read(cx);
         let title = match shown.state {
+            _ if shown.none_ran() => "detente: no test ran",
             TestState::Ended(detente_core::runs::End::Passed) => "detente: tests passed",
             _ => "detente: tests failed",
         };
@@ -2312,16 +2318,10 @@ impl Workspace {
                 SideTab::Patch
             }
             Subject::Findings => SideTab::Findings,
-            Subject::Pull(number) => {
-                let shows = |view: &View, cx: &gpui::App| {
-                    let pull = view.diff().and_then(|v| v.read(cx).pull.as_ref());
-                    pull.is_some_and(|p| p.number == number)
-                };
-                if let Some((pane, index, _, view)) = self.find_tab(None, cx, shows) {
-                    self.activate(pane, index, window, cx);
-                    if let Some(diff) = view.diff() {
-                        diff.update(cx, |diff, cx| diff.read_finished_checks(window, cx));
-                    }
+            Subject::Pull(id) => {
+                let _ = self.focus_view(Some(id), None, window, cx);
+                if let Some(diff) = self.diff(id).cloned() {
+                    diff.update(cx, |diff, cx| diff.read_finished_checks(window, cx));
                 }
                 return;
             }
@@ -2841,11 +2841,12 @@ impl Workspace {
             self.tell("no repository is shown", cx);
             return;
         };
-        // What the diff in front is from, among what does not depend on the repository.
+        // What the diff in front is from, among the first two choices.
         let shown = self.active_view().and_then(View::diff).map(|v| v.read(cx));
         let shown = shown.filter(|diff| diff.local());
         let from_head = shown.is_some_and(|diff| diff.base == "HEAD");
         let from_review = shown.is_some_and(|diff| diff.since_reviewed);
+        let root = repo.root().to_path_buf();
         let read = move || {
             let branches = repo.branches().map_err(|e| e.to_string())?;
             let commits = repo.history(0, 50).map_err(|e| e.to_string())?;
@@ -2856,22 +2857,24 @@ impl Workspace {
             "no branches or commits match",
             read,
             move |(reviewed, branches, commits)| {
-                let last = |action: Box<dyn gpui::Action>, title: &str, doc: String, is| {
-                    crate::palette::Entry::of(action, title.into(), Some(doc)).in_use(is)
+                let last = |base, title: &str, doc: String, is| {
+                    let root = root.clone();
+                    let action = crate::ShowChangesSince { root, base };
+                    crate::palette::Entry::new(action, title, Some(doc)).in_use(is)
                 };
                 let commit = commits.first().map(|c| {
                     let doc = format!("{} {}", c.hash, c.subject);
-                    last(Box::new(crate::ShowChanges), "Last commit", doc, from_head)
+                    last("HEAD", "Last commit", doc, from_head)
                 });
                 let review = reviewed.and_then(|at| {
                     let at = jiff::Timestamp::from_second(at).ok()?.to_string();
                     let doc = crate::chrome::when(&at, jiff::Timestamp::now());
-                    let action = Box::new(crate::ChangesSinceReviewed);
-                    Some(last(action, "Last review", doc, from_review))
+                    Some(last("reviewed", "Last review", doc, from_review))
                 });
                 let first: Vec<_> = commit.into_iter().chain(review).collect();
                 let entry = |rev: String, title: String, doc: String| {
-                    let action = crate::CompareWithRevision { rev };
+                    let root = root.clone();
+                    let action = crate::CompareWithRevision { root, rev };
                     crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                 };
                 let branches = (branches.into_iter())
@@ -2963,7 +2966,8 @@ impl Workspace {
                             doc.push_str(&format!(", as {}", c.path.display()));
                         }
                         let (rev, path) = (c.hash, c.path);
-                        let action = crate::ShowCommit { rev, path };
+                        let root = next.root.clone();
+                        let action = crate::ShowCommit { root, rev, path };
                         crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                     })
                     .collect();
@@ -3069,13 +3073,24 @@ impl Workspace {
         }
     }
 
-    /// Lists the commits of the shown repository's checked out branch in the palette, 200
-    /// after the newest `skip`, read off the UI thread (NAVIGA-12).
-    pub fn show_history(&mut self, skip: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(repo) = self.shown_repo(cx) else {
-            self.tell("no repository is shown", cx);
-            return;
-        };
+    /// Lists the commits of the shown repository's checked out branch in the palette, the newest
+    /// 200 first, read off the UI thread (NAVIGA-12).
+    pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shown_repo(cx) {
+            Some(repo) => self.branch_history(repo, 0, window, cx),
+            None => self.tell("no repository is shown", cx),
+        }
+    }
+
+    /// Lists the commits of the branch checked out in `repo`, 200 after the newest `skip`.
+    fn branch_history(
+        &mut self,
+        repo: Repo,
+        skip: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = repo.root().to_path_buf();
         // One more than listed says whether there are older ones.
         self.palette_read(
             "Commits of the branch, newest first",
@@ -3091,14 +3106,14 @@ impl Workspace {
                     .map(|c| {
                         let title = format!("{} {}", c.hash, c.subject);
                         let doc = format!("{} {}", crate::code::history::date(c.time), c.author);
-                        let action = crate::ShowCommitDiff { rev: c.hash };
+                        let (root, rev) = (root.clone(), c.hash);
+                        let action = crate::ShowCommitDiff { root, rev };
                         crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                     })
                     .collect();
                 if older {
-                    let next = crate::MoreHistory {
-                        skip: skip + HISTORY_PAGE,
-                    };
+                    let skip = skip + HISTORY_PAGE;
+                    let next = crate::MoreHistory { root, skip };
                     entries.push(crate::palette::Entry::new(next, "More...", None));
                 }
                 Ok((entries, None))
@@ -3157,9 +3172,10 @@ impl Workspace {
                     let added = crate::short_rev(&blamed.hash);
                     return this.tell(format!("nothing before {added}, which added the file"), cx);
                 };
+                // Where the commit that changed it has it: later ones moved the line.
                 let location = Location {
                     path,
-                    line,
+                    line: blamed.line,
                     column: 0,
                 };
                 let opened = this
@@ -3207,14 +3223,6 @@ impl Workspace {
         self.find_pull(repo, of, window, cx);
     }
 
-    /// Opens the pull request that commit `rev` came from ([`crate::PullOfCommit`]).
-    pub fn pull_of_commit(&mut self, rev: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(repo) = self.shown_repo(cx) else {
-            return self.tell("no repository is shown", cx);
-        };
-        self.find_pull(repo, move || Ok(rev), window, cx);
-    }
-
     /// Opens the pull request that the commit of `repo` which `of` finds came from, asked of
     /// GitHub off the UI thread. What stops it is said with a link to the commit on GitHub.
     fn find_pull(
@@ -3226,6 +3234,7 @@ impl Workspace {
     ) {
         let github = cx.default_global::<crate::diff::GitHub>().clone();
         let read = repo.clone();
+        let (asked, here) = (self.next_show(), self.shown());
         let finding = crate::busy::read("Finding the pull request...", cx, async move {
             let sha = read.commit_hash(&of()?)?;
             let (_, repository) = read.github()?;
@@ -3236,6 +3245,9 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let found = finding.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
                 let (repository, sha, number) = match found {
                     Ok(found) => found,
                     Err(error) => return this.tell(error, cx),
@@ -3269,7 +3281,10 @@ impl Workspace {
                     comment: None,
                 };
                 let found = crate::links::Found::Pull(repo, repository, number);
-                if let Err(error) = this.open_found(found, &link, None, window, cx) {
+                let opened = this.keep_front(here, window, cx, |this, window, cx| {
+                    this.open_found(found, &link, None, window, cx)
+                });
+                if let Err(error) = opened {
                     this.tell(error, cx);
                 }
             });
@@ -3277,43 +3292,18 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows what commit `rev` changed, in file `path` when given, in a diff tab (NAVIGA-12),
-    /// read off the UI thread: from its first parent, or from nothing for a first commit.
+    /// Shows what commit `rev` of the repository at `root` changed, in file `path` when given, in
+    /// a diff tab (NAVIGA-12), read off the UI thread: from its first parent, or from nothing for a
+    /// first commit.
     pub fn show_commit(
         &mut self,
+        root: std::path::PathBuf,
         rev: String,
         path: Option<std::path::PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_scoped_diff(Some(rev), path, window, cx);
-    }
-
-    /// Shows what changed in file `path` in a diff tab, read off the UI thread: in commit
-    /// `rev`, from its first parent, or in the work tree, from `HEAD`, when `None`.
-    pub fn show_file_diff(
-        &mut self,
-        rev: Option<String>,
-        path: std::path::PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_scoped_diff(rev, Some(path), window, cx);
-    }
-
-    /// [`Self::show_file_diff`], of the whole repository when `path` is `None`.
-    fn show_scoped_diff(
-        &mut self,
-        rev: Option<String>,
-        path: Option<std::path::PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(repo) = self.shown_repo(cx) else {
-            self.tell("no repository is shown", cx);
-            return;
-        };
-        self.show_diff_in(repo, None, rev, path, window, cx);
+        self.show_diff_in(Repo::at(root), None, Some(rev), path, window, cx);
     }
 
     /// Shows in a diff tab what changed in `repo` from `base` to `rev` (the work tree when
@@ -3368,7 +3358,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_changes_then(base, |_, _, _| {}, window, cx)
+        self.show_changes_then(None, base, |_, _, _| {}, window, cx)
     }
 
     /// Goes to the box the commit message is written in, showing the changes since `HEAD` first
@@ -3384,7 +3374,7 @@ impl Workspace {
                     this.write_commit(window, cx);
                 }
             };
-            return self.show_changes_then(base, then, window, cx);
+            return self.show_changes_then(None, base, then, window, cx);
         };
         // It is under the list of changed files.
         self.tree.hidden = false;
@@ -3393,14 +3383,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// [`Self::show_changes_from`] for `of`, the shown repository without one, then `then`.
     fn show_changes_then(
         &mut self,
+        of: Option<Repo>,
         base: impl FnOnce(&Repo) -> Result<String, String> + Send + 'static,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(repo) = self.shown_repo(cx) else {
+        let Some(repo) = of.or_else(|| self.shown_repo(cx)) else {
             self.tell("no repository is shown", cx);
             return;
         };
@@ -3470,7 +3462,7 @@ impl Workspace {
                 if let Some(view) = view.diff() {
                     view.update(cx, |view, cx| match read {
                         Some(read) if view.base != base => {
-                            view.start_from_review(base, Ok(read.files), window, cx);
+                            view.start_from(base, Ok(read.files), window, cx);
                             Ok(())
                         }
                         Some(read) => {
@@ -3684,6 +3676,7 @@ impl Workspace {
         cx.subscribe_in(view, window, Self::show_pull_conflicts)
             .detach();
         cx.subscribe_in(view, window, Self::review_sent).detach();
+        cx.subscribe(view, Self::say_settled).detach();
         cx.subscribe_in(view, window, Self::choose_pull_base)
             .detach();
         cx.subscribe_in(view, window, Self::choose_changed).detach();
@@ -3691,6 +3684,20 @@ impl Workspace {
         cx.subscribe_in(view, window, Self::list_pull_commits)
             .detach();
         cx.subscribe_in(view, window, Self::open_stacked).detach();
+    }
+
+    /// Says what came of a change of `diff`'s pull request once no tab shows it, in the notice bar.
+    fn say_settled(
+        &mut self,
+        diff: Entity<DiffView>,
+        settled: &crate::diff::ChangeSaid,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.tabs().any(|tab| tab.view.diff() == Some(&diff));
+        let number = diff.read(cx).pull.as_ref().map(|pull| pull.number);
+        if let Some(number) = number.filter(|_| !shown) {
+            self.tell(format!("#{number}: {}", settled.0), cx);
+        }
     }
 
     /// Lists the branches `diff`'s pull request can be opened into, in the palette.
@@ -3825,7 +3832,8 @@ impl Workspace {
         self.show_conflicts_read(Repo::at(root), none, window, cx);
     }
 
-    /// Shows the conflicts of `repo`, unless `refused` says why not once they are read.
+    /// Shows the conflicts of `repo`, unless `refused` says why not once they are read, in the
+    /// window that has them open already.
     fn show_conflicts_read(
         &mut self,
         repo: Repo,
@@ -3833,6 +3841,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (asked, here) = (self.next_show(), self.shown());
         let loading = cx.background_spawn(async move {
             let session = detente_core::resolution::Session::load(&repo);
             let loaded = (session.map_err(|e| e.to_string())?, repo);
@@ -3844,8 +3853,17 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok((_, repo)) = &loaded
+                    && this.conflicts_elsewhere(repo.root(), cx)
+                {
+                    return;
+                }
+                // Something asked for since stays in front.
+                let here = here.filter(|_| this.shows_asked == asked);
                 let shown = loaded.and_then(|(session, repo)| {
-                    this.open_conflicts(session, Some(repo), window, cx)
+                    this.keep_front(here, window, cx, |this, window, cx| {
+                        this.open_conflicts(session, Some(repo), window, cx)
+                    })
                 });
                 match shown {
                     // One open before the merge reads its files now, not when it next looks.
@@ -3951,6 +3969,43 @@ impl Workspace {
         self.side_tab = Some(side);
         cx.notify();
         Ok(id)
+    }
+
+    /// Brings another window forward that has the conflicts of the repository at `root` open,
+    /// reading its files again: whether there is one.
+    pub(crate) fn conflicts_elsewhere(
+        &self,
+        root: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(view) = crate::conflicts::view_of(root, cx) else {
+            return false;
+        };
+        let has = |ws: &Self| ws.tabs().any(|tab| tab.view.conflicts() == Some(&view));
+        if has(self) {
+            return false;
+        }
+        let own = cx.entity_id();
+        let windows = &cx.global::<crate::instance::Instance>().windows;
+        let mut others = windows.iter().filter(|w| w.workspace.entity_id() != own);
+        let Some(window) = others.find(|w| has(w.workspace.read(cx))).cloned() else {
+            return false;
+        };
+        let shown = window.handle.update(cx, |_, handle, cx| {
+            window.workspace.update(cx, |ws, cx| {
+                let of_view = |tab: &&Tab| tab.view.conflicts() == Some(&view);
+                let tab = ws.tabs().find(of_view).map(|tab| tab.id);
+                if let Some(id) = tab {
+                    let _ = ws.focus_view(Some(id), None, handle, cx);
+                }
+            });
+            handle.activate_window();
+            cx.activate(true);
+        });
+        if let Some(reading) = view.update(cx, |view, cx| view.check_index(cx)) {
+            reading.detach();
+        }
+        shown.is_ok()
     }
 
     /// Shows `session`'s conflicts, which are in `repo`: in the tab showing that repository's
@@ -4130,7 +4185,7 @@ impl Workspace {
     ) -> R {
         let front = self.shown().filter(|front| Some(*front) != here);
         let (visited, revisit) = (self.visited.clone(), self.revisit.clone());
-        let focus = window.focused(cx);
+        let (keys, side) = (self.keys(window, cx), (self.side_tab, self.side_hidden));
         let opened = open(self, window, cx);
         let Some((front, title)) = front
             .filter(|front| self.shown() != Some(*front))
@@ -4141,12 +4196,43 @@ impl Workspace {
         if let Some((pane, index)) = self.place_of(front) {
             self.show_tab(pane, index, window, cx);
             (self.visited, self.revisit) = (visited, revisit);
-            if let Some(focus) = focus {
-                window.focus(&focus, cx);
-            }
+            (self.side_tab, self.side_hidden) = side;
+            self.give_keys(keys, window, cx);
+            // A pull request not read yet has only its number.
+            let title = title.trim_end();
             self.tell(format!("{title} is open in another tab"), cx);
         }
         opened
+    }
+
+    /// What has the keys, and what the palette gives them back to.
+    fn keys(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> (Option<gpui::FocusHandle>, Option<gpui::FocusHandle>) {
+        let under = self.palette.as_ref().and_then(|palette| palette.under());
+        // The window itself has them when nothing in it does.
+        let focused = window.focused(cx);
+        (
+            focused.filter(|focus| self.focus.as_ref() != Some(focus)),
+            under,
+        )
+    }
+
+    /// Gives the keys back to what [`Self::keys`] said had them.
+    fn give_keys(
+        &mut self,
+        (focus, under): (Option<gpui::FocusHandle>, Option<gpui::FocusHandle>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((palette, under)) = self.palette.as_mut().zip(under) {
+            palette.gives_back(under, window, cx);
+        }
+        if let Some(focus) = focus {
+            window.focus(&focus, cx);
+        }
     }
 
     /// Counts one more thing asked to be shown, replacing what is still being read.
@@ -4456,7 +4542,8 @@ impl Workspace {
     }
 
     /// [`Self::activate`] without remembering the view shown before. The keys go to the box of
-    /// the view they were in when it was left, else to the view.
+    /// the view they were in when it was left, else to the view; with the palette or a question
+    /// over the window, once that is closed.
     fn show_tab(&mut self, pane: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.pane_mut(pane) else {
             return;
@@ -4471,7 +4558,14 @@ impl Workspace {
             self.note_keys(id, &view, window, cx);
             let last = self.keys_in.get_mut(&id).and_then(|keys| keys.last.take());
             let focus = last.and_then(|last| last.upgrade());
-            window.focus(&focus.unwrap_or_else(|| view.focus_handle(cx)), cx);
+            let focus = focus.unwrap_or_else(|| view.focus_handle(cx));
+            match &mut self.palette {
+                // What is over the window keeps the keys until it is closed. The cursor put in a
+                // file just opened takes them.
+                Some(palette) => palette.gives_back(focus, window, cx),
+                None if window.has_active_prompt() => {}
+                None => window.focus(&focus, cx),
+            }
             // A view behind another was not polled: what changed meanwhile shows at once.
             match &view {
                 View::Code(v) if !v.read(cx).in_front.replace(true) => {
@@ -4675,7 +4769,11 @@ impl Workspace {
             let holding = self.holding;
             self.holding &= !had_focus;
             self.refocused |= holding && had_focus;
+            let keys = (!had_focus).then(|| self.keys(window, cx));
             self.activate(pane, index, window, cx);
+            if let Some(keys) = keys {
+                self.give_keys(keys, window, cx);
+            }
             self.holding = holding;
         }
         // With no tab left to take the keys, the workspace does, not the closed view.
@@ -5140,7 +5238,13 @@ impl Workspace {
                 Some((root, code.location.path.clone()))
             })
             .collect();
-        let hints = tab_hints(&labels, &files);
+        let pulls: Vec<_> = (pane.tabs.iter())
+            .map(|t| Some(t.view.diff()?.read(cx).pull.as_ref()?.repository.clone()))
+            .collect();
+        let hints = tab_hints(&labels, &files).into_iter();
+        let hints: Vec<_> = (hints.zip(pull_hints(&pulls)))
+            .map(|(file, pull)| file.or(pull))
+            .collect();
         for (i, tab) in pane.tabs.iter().enumerate() {
             tab.view.set_in_front(i == pane.active, cx);
         }
@@ -5237,10 +5341,7 @@ impl Workspace {
                         });
                     let file = tab.view.code().map(|c| {
                         let c = c.read(cx);
-                        (
-                            c.repo().root().join(&c.location.path),
-                            c.location.path.clone(),
-                        )
+                        (c.repo().root().to_path_buf(), c.location.path.clone())
                     });
                     move |event, window, cx| {
                         use crate::TabsToClose::*;
@@ -5250,17 +5351,19 @@ impl Workspace {
                             .menu("Close Others", close(Others))
                             .menu("Close to the Right", close(ToTheRight))
                             .menu("Close All", close(All));
-                        if let Some((absolute, relative)) = &file {
+                        if let Some((root, relative)) = &file {
                             let text = |path: &std::path::Path| crate::CopyText {
                                 text: path.to_string_lossy().into_owned(),
                             };
+                            let absolute = root.join(relative);
                             let reveal = crate::RevealPath {
+                                root: root.clone(),
                                 path: relative.clone(),
                                 dir: false,
                             };
                             menu = menu
                                 .separator()
-                                .menu("Copy Path", Box::new(text(absolute)))
+                                .menu("Copy Path", Box::new(text(&absolute)))
                                 .menu("Copy Relative Path", Box::new(text(relative)))
                                 .menu("Reveal in File Tree", Box::new(reveal));
                         }
@@ -5750,7 +5853,7 @@ pub fn tab_hints(
             if same().count() < 2 {
                 return None;
             }
-            let dir = path.parent()?.display().to_string();
+            let dir = path_text(path.parent()?);
             let elsewhere = |other: &Option<(std::path::PathBuf, _)>| {
                 other.as_ref().is_some_and(|(other, _)| other != root)
             };
@@ -5767,17 +5870,34 @@ pub fn tab_hints(
         .collect()
 }
 
+/// The repository each of `pulls` is of, when they are of more than one, as two may have the same
+/// number: its name, with its owner where another has the name too. Others get none.
+pub fn pull_hints(pulls: &[Option<detente_core::github::Repository>]) -> Vec<Option<String>> {
+    use detente_core::github::Repository;
+    let others = |of: &Repository| {
+        let of = of.clone();
+        (pulls.iter().flatten()).filter(move |other| !other.same(&of))
+    };
+    (pulls.iter())
+        .map(|pull| {
+            let pull = pull.as_ref()?;
+            others(pull).next()?;
+            Some(
+                match others(pull).any(|other| other.name.eq_ignore_ascii_case(&pull.name)) {
+                    true => pull.to_string(),
+                    false => pull.name.clone(),
+                },
+            )
+        })
+        .collect()
+}
+
 /// Says that a link's commit is on no branch of `remote`.
 fn not_pushed(remote: String) -> String {
     format!("This commit is on no branch of {remote}: GitHub may not have it.")
 }
 
 fn label(view: &View, cx: &gpui::App) -> String {
-    let name = |path: &std::path::Path| {
-        path.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
     match view {
         View::Code(view) => {
             let view = view.read(cx);
@@ -5787,7 +5907,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
                 .map(|rev| format!(" @ {}", crate::short_rev(rev)))
                 .unwrap_or_default();
             let modified = if view.has_unsaved(cx) { " *" } else { "" };
-            format!("{}{rev}{modified}", name(&view.location.path))
+            format!("{}{rev}{modified}", name_text(&view.location.path))
         }
         View::Diff(view) => {
             let view = view.read(cx);
@@ -5808,7 +5928,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
                     crate::truncate(&crate::chrome::plain_title(commit.subject()), LABEL)
                 );
             }
-            let scope = name(view.scope.as_deref().unwrap_or(view.repo().root()));
+            let scope = name_text(view.scope.as_deref().unwrap_or(view.repo().root()));
             // What the diff is opened for most.
             if view.label.is_none() && view.base == "HEAD" && view.rev.is_none() {
                 return format!("Changes ({scope})");
@@ -5848,6 +5968,7 @@ impl Render for Workspace {
         self.hold_splits(cx);
         self.note_used(cx);
         self.keep_tabs(cx);
+        self.give_back_edits(window, cx);
         self.keep_unsent(window, cx);
         if self.panes().iter().any(|pane| pane.tabs.is_empty()) {
             crate::first_run::prepare(cx);
@@ -5913,7 +6034,9 @@ impl Render for Workspace {
             .iter()
             .copied()
             .filter(|tab| *tab != SideTab::Activity && !self.side_present.contains(tab));
-        if let Some(tab) = added.chain(came).find(|tab| present.contains(tab)) {
+        // Not over a box of the panel being written in: the section's tab is marked.
+        let comes = added.chain(came).find(|tab| present.contains(tab));
+        if let Some(tab) = comes.filter(|_| !self.writes_beside(window, cx)) {
             self.side_tab = Some(tab);
             if waiting.contains(&tab) {
                 self.side_put_away = false;
@@ -6173,7 +6296,7 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|this, files: &crate::files::ChangeFiles, window, cx| {
-                    this.change_files(files.0.clone(), window, cx)
+                    this.change_files(files.root.clone(), files.change.clone(), window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
@@ -6263,7 +6386,7 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, reveal: &crate::RevealPath, window, cx| {
-                this.reveal_in_tree(Some(reveal.path.clone()), reveal.dir, window, cx)
+                this.reveal_path(reveal, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
                 this.focus_file_tree(window, cx)
@@ -6576,6 +6699,11 @@ impl Render for Workspace {
                 }),
             )
             .on_action(
+                cx.listener(|this, _: &crate::PushStack, window, cx| {
+                    this.ask_push_stack(window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &crate::RunTests, window, cx| this.run_tests(window, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::RunTestHere, window, cx| {
@@ -6636,6 +6764,15 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::ChangesSinceReviewed, window, cx| {
                     this.show_changes(Some("reviewed".into()), window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, since: &crate::ShowChangesSince, window, cx| {
+                    let (of, since) = (Some(Repo::at(since.root.clone())), since.base);
+                    let base = move |repo: &Repo| {
+                        crate::instance::diff_base(repo, Some(since.into()), None)
+                    };
+                    this.show_changes_then(of, base, |_, _, _| {}, window, cx)
                 }),
             )
             .on_action(
@@ -6714,19 +6851,22 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, of: &crate::PullOfCommit, window, cx| {
-                this.pull_of_commit(of.rev.clone(), window, cx)
+                let crate::PullOfCommit { root, rev } = of.clone();
+                this.find_pull(Repo::at(root), move || Ok(rev), window, cx)
             }))
             .on_action(
                 cx.listener(|this, shown: &crate::ShowFileChanges, window, cx| {
-                    this.show_file_diff(None, shown.path.clone(), window, cx);
+                    let crate::ShowFileChanges { root, path } = shown.clone();
+                    this.show_diff_in(Repo::at(root), None, None, Some(path), window, cx);
                 }),
             )
             .on_action(cx.listener(|this, shown: &crate::ShowCommit, window, cx| {
-                this.show_commit(shown.rev.clone(), Some(shown.path.clone()), window, cx)
+                let crate::ShowCommit { root, rev, path } = shown.clone();
+                this.show_commit(root, rev, Some(path), window, cx)
             }))
             .on_action(
                 cx.listener(|this, shown: &crate::ShowCommitDiff, window, cx| {
-                    this.show_commit(shown.rev.clone(), None, window, cx)
+                    this.show_commit(shown.root.clone(), shown.rev.clone(), None, window, cx)
                 }),
             )
             .on_action(cx.listener(|this, run: &crate::OpenRun, window, cx| {
@@ -6768,9 +6908,11 @@ impl Render for Workspace {
                     this.show_settings(Some(crate::settings_view::GITHUB), window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &crate::ShowHistory, window, cx| {
-                this.show_history(0, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::ShowHistory, window, cx| {
+                    this.show_history(window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, more: &crate::MoreFileHistory, window, cx| {
                     let crate::MoreFileHistory {
@@ -6783,7 +6925,7 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, more: &crate::MoreHistory, window, cx| {
-                this.show_history(more.skip, window, cx)
+                this.branch_history(Repo::at(more.root.clone()), more.skip, window, cx)
             }))
             .on_action(
                 cx.listener(|this, chosen: &crate::LimitToCommit, window, cx| {
@@ -6792,12 +6934,11 @@ impl Render for Workspace {
             )
             .on_action(
                 cx.listener(|this, chosen: &crate::CompareWithRevision, window, cx| {
-                    let rev = chosen.rev.clone();
-                    this.show_changes_from(
-                        move |repo| repo.merge_base(&rev, "HEAD").map_err(|e| e.to_string()),
-                        window,
-                        cx,
-                    )
+                    let crate::CompareWithRevision { root, rev } = chosen.clone();
+                    let base =
+                        move |repo: &Repo| repo.merge_base(&rev, "HEAD").map_err(|e| e.to_string());
+                    let of = Some(Repo::at(root));
+                    this.show_changes_then(of, base, |_, _, _| {}, window, cx)
                 }),
             )
             .when(self.open_question().is_some(), |root| {

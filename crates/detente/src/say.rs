@@ -2,6 +2,8 @@
 //! on, so control characters are written as JSON writes them.
 
 use std::io::{ErrorKind, Write};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::Duration;
 
 /// `std::print`, for text of others.
 macro_rules! print {
@@ -39,6 +41,24 @@ pub fn out(text: &str) {
 /// Writes `text` to stderr.
 pub fn error(text: &str) {
     let _ = std::io::stderr().write_all(shown(text).as_bytes());
+}
+
+/// How long GitHub may take before it is said that it is waited for.
+const SLOW: Duration = Duration::from_secs(2);
+
+/// Runs `read`, which reads `what` from GitHub, and says so on stderr when that takes a while: a
+/// slow answer would look like a command that hangs.
+pub fn while_reading<T>(what: &str, read: impl FnOnce() -> T) -> T {
+    let said = format!("reading {what} from GitHub...\n");
+    let (reading, ended) = channel::<()>();
+    std::thread::spawn(move || {
+        if ended.recv_timeout(SLOW) == Err(RecvTimeoutError::Timeout) {
+            error(&said);
+        }
+    });
+    let answer = read();
+    drop(reading);
+    answer
 }
 
 /// `text` without what a terminal would act on. Line breaks and tabs stay, and what is escaped in

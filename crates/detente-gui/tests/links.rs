@@ -12,7 +12,7 @@ use detente_gui::instance::Instance;
 use detente_gui::links::StandIns;
 use detente_gui::pulls::Recent;
 use detente_gui::start::RecentFolders;
-use detente_gui::workspace::Workspace;
+use detente_gui::workspace::{View, Workspace};
 use gpui::{ClipboardItem, Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -394,6 +394,12 @@ fn the_palette_opens_a_link_copied_or_pasted(cx: &mut TestAppContext) {
     cx.write_to_clipboard(ClipboardItem::new_string(copied.into()));
     cx.dispatch_action(detente_gui::OpenLink);
     assert_eq!(titles(cx), ["Open o/one#5"]);
+    // Typing another takes its place.
+    cx.simulate_input("#8");
+    assert_eq!(titles(cx), ["Open #8"]);
+    cx.simulate_keystrokes("escape");
+    cx.dispatch_action(detente_gui::OpenLink);
+    assert_eq!(titles(cx), ["Open o/one#5"]);
     cx.simulate_keystrokes("enter");
     assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#5"));
 
@@ -586,4 +592,52 @@ fn a_removed_line_of_a_renamed_file_is_of_the_old_path(cx: &mut TestAppContext) 
     cx.dispatch_action(detente_gui::PullOfLine);
     assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#5"));
     assert_eq!(*asked.lock().unwrap(), [base]);
+}
+
+/// What the user went on to while a link's repository was looked for stays in front of it.
+#[gpui::test]
+fn what_a_link_leads_to_opens_behind_what_was_gone_on_to(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    let (ws, cx) = open(cx, &[&one], clones.path(), "o/one#1");
+    // Of two links handed over at once, the last is in front, in an empty window too.
+    let close = |cx: &mut VisualTestContext, id: u64| {
+        let closed = cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close(id, window, cx)));
+        closed.unwrap();
+    };
+    close(cx, 1);
+    for (first, last) in [("o/one#1", "o/one#2"), ("o/one#3", "o/one#4")] {
+        let urls = [first, last].map(String::from).to_vec();
+        cx.update(|_, cx| detente_gui::links::open_all(urls, cx));
+        assert_eq!(shown(&ws, cx).as_deref(), Some(last));
+    }
+    let tabs = |cx: &mut VisualTestContext| cx.update(|_, cx| ws.read(cx).tabs().count());
+    assert_eq!(tabs(cx), 4);
+
+    let front = |cx: &mut VisualTestContext, ask: &dyn Fn(&mut VisualTestContext)| {
+        ask(cx);
+        cx.update(|window, cx| ws.update(cx, |ws, cx| ws.show_settings(None, window, cx)));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let settings = matches!(ws.read(cx).active_view(), Some(View::Settings(_)));
+            assert!(settings, "what was gone on to");
+        });
+        notice(&ws, cx)
+    };
+    let file = "detente://open?repo=o/one&path=a.rs&line=2";
+    let said = front(cx, &|cx| {
+        cx.update(|window, cx| ws.update(cx, |ws, cx| ws.follow_link(file, window, cx)))
+    });
+    assert_eq!(said, "a.rs is open in another tab");
+    assert_eq!(tabs(cx), 6);
+
+    // So does the pull request a line came from.
+    follow(&ws, cx, file);
+    commits_of(cx, Some(5));
+    let said = front(cx, &|cx| {
+        cx.update(|window, cx| ws.update(cx, |ws, cx| ws.pull_of_line(window, cx)))
+    });
+    assert_eq!(said, "#5 is open in another tab");
+    assert_eq!(tabs(cx), 7);
 }

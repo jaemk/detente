@@ -5,6 +5,8 @@ use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App, Global, PromptLevel, SharedString, Window};
 
+use crate::busy::Left;
+
 /// What closing would lose.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Loss {
@@ -121,27 +123,33 @@ fn leave_last(cx: &mut App) {
 
 /// What is under way that the app is to finish before it ends, when one window is left, which it
 /// ends with.
-fn finishing(cx: &App) -> Option<SharedString> {
+fn finishing(cx: &App) -> Option<(SharedString, Left)> {
     crate::busy::unfinished(cx).filter(|_| cx.windows().len() <= 1)
 }
 
-/// Says that the user's changes are set aside while it is `doing` something, and once that came to
-/// what was asked for, or at once, runs `then` with whether that is now. When it came to something
+/// Says what is `left` when the app ends while it is `doing` something, and once that came to what
+/// was asked for, or at once, runs `then` with whether that is now. When it came to something
 /// else, the window that shows is where that is said.
 fn ask_to_finish(
-    doing: &str,
+    (doing, left): (SharedString, Left),
     window: &mut Window,
     cx: &mut App,
     then: impl FnOnce(bool, &mut App) + 'static,
 ) {
-    let detail = format!(
-        "{doing} Your changes are in the stash until that is done, and stay there if detente quits \
-         now."
-    );
+    let (title, why) = match left {
+        Left::Stashed => (
+            "Quit before your changes are put back?",
+            "Your changes are in the stash until that is done, and stay there if detente quits now.",
+        ),
+        Left::Unsent => (
+            "Quit before GitHub has it?",
+            "GitHub may not get all of it if detente quits now.",
+        ),
+    };
+    let detail = format!("{doing} {why}");
     let answers = ["Quit When Done", "Quit Now", "Cancel"];
     // It may end before the answer.
     let before = crate::busy::fell_short(cx);
-    let title = "Quit before your changes are put back?";
     let answer = window.prompt(PromptLevel::Warning, title, Some(&detail), &answers, cx);
     cx.spawn(async move |cx| {
         let answer = answer.await;
@@ -168,7 +176,7 @@ fn close_asking(now: bool, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     // Before what it would lose, which may be more by the time that is done.
     if let Some(doing) = finishing(cx).filter(|_| !now) {
-        return ask_to_finish(&doing, window, cx, move |now, cx| {
+        return ask_to_finish(doing, window, cx, move |now, cx| {
             let _ = handle.update(cx, |_, window, cx| close_asking(now, window, cx));
         });
     }
@@ -210,7 +218,7 @@ fn quit_asking(now: bool, end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
     let then = move |now: bool, cx: &mut App| quit_asking(now, end, cx);
     match cx.active_window().or_else(|| cx.windows().first().copied()) {
         Some(window) => {
-            let _ = window.update(cx, |_, window, cx| ask_to_finish(&doing, window, cx, then));
+            let _ = window.update(cx, |_, window, cx| ask_to_finish(doing, window, cx, then));
         }
         None => crate::busy::once_finished(crate::busy::fell_short(cx), cx, |went, cx| {
             if went {
@@ -306,7 +314,7 @@ pub(crate) fn ask_to_save(
 
 /// Asks whether to discard `loss`, which closing would lose, and runs `then` on Discard. With
 /// `save`, which writes the unsaved files, Save is offered first and `then` follows when it
-/// succeeds.
+/// succeeds. The first answer is enter's, which loses nothing.
 pub(crate) fn confirm_discard(
     window: &mut Window,
     cx: &mut App,
@@ -315,7 +323,7 @@ pub(crate) fn confirm_discard(
     then: impl FnOnce(&mut Window, &mut App) + 'static,
 ) {
     let handle = window.window_handle();
-    let discard: &[&str] = &["Discard", "Cancel"];
+    let discard: &[&str] = &["Cancel", "Discard"];
     let (title, buttons): (_, &[&str]) = match (&save, loss.text, loss.conflicts.is_empty()) {
         (Some(_), ..) => ("Save unsaved edits?", &["Save", "Discard", "Cancel"]),
         (None, true, _) => ("Discard text not sent?", discard),

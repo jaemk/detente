@@ -8,18 +8,23 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::command::Message;
-use crate::github::Repository;
+use crate::github::{Repository, Side, Texts, same_text};
 
 /// What was written at one place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "at", rename_all = "snake_case")]
 pub enum Unsent {
     Pull(PullText),
-    /// The comment box of issue `number` of the repository of the work tree `root`.
+    /// The boxes of issue `number` of the repository of the work tree `root`: the comment, the
+    /// title and description, and the comment being edited.
     Issue {
         root: PathBuf,
         number: u64,
         text: String,
+        #[serde(default)]
+        texts: Option<TextsEdit>,
+        #[serde(default)]
+        edit: Option<CommentEdit>,
     },
     /// The form for a pull request from the work tree `root`.
     NewPull {
@@ -72,6 +77,38 @@ impl Unsent {
     }
 }
 
+/// A title and description edited and not saved, and what the edit was made to, as GitHub may
+/// have others by then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextsEdit {
+    pub from: Texts,
+    pub written: Texts,
+}
+
+impl TextsEdit {
+    /// Which are edited, in words.
+    fn said(&self) -> &'static str {
+        let title = !same_text(&self.from.title, &self.written.title);
+        let body = !same_text(&self.from.body, &self.written.body);
+        match (title, body) {
+            (true, false) => "an edit of the title",
+            (true, true) => "an edit of the title and description",
+            (false, _) => "an edit of the description",
+        }
+    }
+}
+
+/// The text of comment `id` edited and not saved, and what the edit was made to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentEdit {
+    pub id: String,
+    pub from: String,
+    pub text: String,
+    /// Whether its box is in the conversation, where a comment on lines is too.
+    #[serde(default)]
+    pub panel: bool,
+}
+
 /// The boxes of a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullText {
@@ -86,9 +123,26 @@ pub struct PullText {
     /// The new comment on lines, and the lines (`src/a.rs:12`).
     #[serde(default)]
     pub on_lines: Option<(String, String)>,
+    /// Those lines, to open its box on them again.
+    #[serde(default)]
+    pub comment_on: Option<CommentOn>,
     /// The replies, by their thread's node id.
     #[serde(default)]
     pub replies: BTreeMap<String, String>,
+    #[serde(default)]
+    pub texts: Option<TextsEdit>,
+    #[serde(default)]
+    pub edit: Option<CommentEdit>,
+}
+
+/// What a new comment is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentOn {
+    pub path: String,
+    /// The first and the last line, each of the old or the new version; none for the whole file.
+    pub lines: Option<[(Side, usize); 2]>,
+    /// What the lines say, as others may be there later.
+    pub text: String,
 }
 
 impl PullText {
@@ -100,7 +154,10 @@ impl PullText {
             summary: String::new(),
             comment: String::new(),
             on_lines: None,
+            comment_on: None,
             replies: BTreeMap::new(),
+            texts: None,
+            edit: None,
         }
     }
 
@@ -109,6 +166,8 @@ impl PullText {
             && self.comment.trim().is_empty()
             && self.on_lines.is_none()
             && self.replies.is_empty()
+            && self.texts.is_none()
+            && self.edit.is_none()
     }
 
     /// What is written, in words: "a review summary and 2 replies".
@@ -128,13 +187,15 @@ impl PullText {
             .chain(written(&self.comment).then(|| "a comment".to_owned()))
             .chain(on_lines)
             .chain(replies)
+            .chain(self.texts.as_ref().map(|edit| edit.said().to_owned()))
+            .chain((self.edit.is_some()).then(|| "an edit of a comment".to_owned()))
             .collect();
         listed(&parts)
     }
 }
 
 /// `parts` in a sentence: "a, b, and c".
-fn listed(parts: &[String]) -> String {
+pub fn listed(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [one] => one.clone(),
@@ -198,6 +259,21 @@ mod tests {
         PullText::new(Repository::new("o", "n"), 5)
     }
 
+    /// Edits of a title and description that were "Fix" and "Why", and of a comment.
+    fn edits(title: &str, body: &str) -> (Option<TextsEdit>, Option<CommentEdit>) {
+        let texts = TextsEdit {
+            from: Texts::new("Fix", "Why"),
+            written: Texts::new(title, body),
+        };
+        let edit = CommentEdit {
+            id: "C_1".into(),
+            from: "hm".into(),
+            text: "hmm".into(),
+            panel: true,
+        };
+        (Some(texts), Some(edit))
+    }
+
     #[test]
     fn what_is_written_is_read_back_and_nothing_leaves_no_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -206,17 +282,25 @@ mod tests {
         save(&path, &[]).unwrap();
         let mut text = pull();
         text.on_lines = Some(("a.rs:3".into(), "why?".into()));
+        text.comment_on = Some(CommentOn {
+            path: "a.rs".into(),
+            lines: Some([(Side::Left, 3), (Side::Right, 3)]),
+            text: "old\nnew\n".into(),
+        });
         text.replies.insert("T1".into(), "done".into());
+        (text.texts, text.edit) = edits("Fix it", "Why");
         let message = |note: &str| Message {
             note: note.into(),
             selection: None,
         };
         let unsent = [
-            Unsent::Pull(text),
+            Unsent::Pull(text.clone()),
             Unsent::Issue {
                 root: "/r".into(),
                 number: 2,
                 text: "me too".into(),
+                texts: text.texts,
+                edit: text.edit,
             },
             Unsent::NewPull {
                 root: "/r".into(),
@@ -292,6 +376,19 @@ mod tests {
             text.said(),
             "a review summary, a comment, a new comment on a.rs:3, and 2 replies"
         );
+        for (title, body, said) in [
+            ("Fix it", "Why", "an edit of the title"),
+            ("Fix", "Why not", "an edit of the description"),
+            ("Fix it", "Why not", "an edit of the title and description"),
+        ] {
+            let mut text = pull();
+            text.texts = edits(title, body).0;
+            assert!(!text.is_empty());
+            assert_eq!(text.said(), said);
+        }
+        let mut text = pull();
+        text.edit = edits("", "").1;
+        assert_eq!(text.said(), "an edit of a comment");
         assert!(!text.is_empty());
     }
 }

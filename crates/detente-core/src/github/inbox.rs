@@ -44,6 +44,8 @@ pub struct Notice {
     /// `open`, `closed`, or `merged`, of a pull request or an issue; empty when it could not be
     /// read.
     pub state: String,
+    /// As [`super::Issue::state_reason`].
+    pub state_reason: Option<String>,
     pub draft: bool,
 }
 
@@ -88,7 +90,7 @@ impl Client {
             let (owner, name) = (&notice.repository.owner, &notice.repository.name);
             query.push_str(&format!(
                 " n{i}: repository(owner: {}, name: {}) {{ it: issueOrPullRequest(number: {number}) \
-                 {{ ... on PullRequest {{ state isDraft }} ... on Issue {{ state }} }} }}",
+                 {{ ... on PullRequest {{ state isDraft }} ... on Issue {{ state stateReason }} }} }}",
                 json!(owner),
                 json!(name)
             ));
@@ -105,6 +107,7 @@ impl Client {
         for (i, notice) in notices.iter_mut().enumerate() {
             let it = &data[format!("n{i}")]["it"];
             notice.state = it["state"].as_str().unwrap_or("").to_ascii_lowercase();
+            notice.state_reason = super::timeline::closed_as(&it["stateReason"]);
             notice.draft = it["isDraft"].as_bool() == Some(true);
         }
     }
@@ -169,6 +172,7 @@ fn notice(row: &Value, host: &str) -> Option<Notice> {
         updated_at: row["updated_at"].as_str().unwrap_or_default().to_owned(),
         url,
         state: String::new(),
+        state_reason: None,
         draft: false,
     })
 }

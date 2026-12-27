@@ -437,7 +437,7 @@ impl Workspace {
         form.error = None;
         form.picking = None;
         form.replacing = None;
-        let created = crate::busy::spawn("Opening the issue...", cx, async move {
+        let created = crate::busy::change("Opening the issue...", cx, async move {
             connect.0(&host)?.create_issue(&repository, &issue)
         });
         cx.notify();

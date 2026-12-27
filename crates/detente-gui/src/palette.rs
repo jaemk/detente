@@ -7,9 +7,9 @@ use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ListSizingBehavior,
-    ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    Action, AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding,
+    ListSizingBehavior, ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 
 use crate::appearance::SetSetting;
@@ -196,6 +196,19 @@ fn first_sentence(doc: &str) -> String {
     match doc.find(". ") {
         Some(end) => doc[..=end].to_owned(),
         None => doc,
+    }
+}
+
+impl Palette {
+    /// What gets the keys once it is closed.
+    pub(crate) fn under(&self) -> Option<FocusHandle> {
+        self.restore.clone()
+    }
+
+    /// Has it give the keys to `focus` once it is closed, and has them until then.
+    pub(crate) fn gives_back(&mut self, focus: FocusHandle, window: &mut Window, cx: &mut App) {
+        self.restore = Some(focus);
+        window.focus(&self.input.focus_handle(cx), cx);
     }
 }
 
@@ -402,6 +415,14 @@ impl Workspace {
         if let Some(palette) = self.palette.as_mut() {
             palette.typed = Some(typed);
             self.palette_text(text.to_owned(), window, cx);
+        }
+    }
+
+    /// Selects what is typed in the palette.
+    pub(crate) fn palette_select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = self.palette.as_ref() {
+            let input = palette.input.clone();
+            input.update(cx, |input, cx| input.select_all(window, cx));
         }
     }
 

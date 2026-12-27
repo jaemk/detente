@@ -3,12 +3,14 @@
 
 use crate::comments::markdown_box;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use detente_core::diff::Row;
 use detente_core::github::{
     self, BodyPart, Client, Failure, NewThread, PullState, ReviewEvent, ReviewThread, Side,
 };
 use detente_core::outbox::{self, Sending, Write};
+use detente_core::unsent::CommentOn;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
@@ -19,12 +21,27 @@ use gpui::{
 
 use super::{DiffView, Finish, Item, Writer};
 use crate::activity::{Did, UserDid};
+use crate::chrome::Answers as _;
 
 const OWN_PULL: &str = "GitHub does not take this on your own pull request";
 
 /// The thread a comment `body` on `rows` of file `path` starts: on the new side, unless the
-/// last row was removed, from the first of the rows with a line on that side to the last.
+/// last row was removed, from the first of the rows with a line on that side to the last. A
+/// selection that starts on a removed row and ends on a new line starts on the old side, as
+/// GitHub takes it, unless `body` has a suggestion, which GitHub takes on new lines only: then
+/// the removed rows are left out.
 pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, String> {
+    let new_only: Vec<Row>;
+    let suggests = (github::body_parts(body).iter()).any(|p| matches!(p, BodyPart::Suggestion(_)));
+    let rows = match rows.last() {
+        Some(Row::Same { .. } | Row::Added { .. }) if suggests => {
+            new_only = (rows.iter().copied())
+                .filter(|row| !matches!(row, Row::Removed { .. }))
+                .collect();
+            &new_only[..]
+        }
+        _ => rows,
+    };
     let last = *rows.last().ok_or("no lines are selected")?;
     let side = match last {
         Row::Removed { .. } => Side::Left,
@@ -36,12 +53,19 @@ pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, Str
         _ => None,
     };
     let line = line_of(&last).ok_or("the last line has no number")?;
-    let start_line = rows.iter().find_map(line_of).filter(|&start| start != line);
+    let (start_line, start_side) = match (side, rows.first()) {
+        (Side::Right, Some(&Row::Removed { old })) => (Some(old as u64), Some(Side::Left)),
+        _ => (
+            rows.iter().find_map(line_of).filter(|&start| start != line),
+            None,
+        ),
+    };
     Ok(NewThread {
         path: path.to_owned(),
         side,
         line: Some(line),
         start_line,
+        start_side,
         body: body.to_owned(),
     })
 }
@@ -219,6 +243,58 @@ pub(super) fn takes_suggestion(state: PullState, thread: &ReviewThread) -> bool 
         && !thread.outdated
         && !thread.resolved
         && thread.line.is_some()
+}
+
+/// A review that was sent and whose answer was lost: what to look for when the pull request is
+/// read again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SentReview {
+    finish: Finish,
+    body: String,
+    /// When it was sent (RFC 3339).
+    at: String,
+    /// The head it was sent for.
+    head: String,
+    /// The ids of the reviews the timeline had then, which are not it.
+    before: Vec<String>,
+    /// When the merge it is to be followed by is no longer to be made unasked; `None` once the
+    /// pull request was read without the review, or its box was closed. A later approval, made
+    /// elsewhere, is then not one to merge on.
+    merge_until: Option<Instant>,
+}
+
+/// How long after an approval was sent that got no answer the pull request is merged on finding it.
+const MERGE_WITHIN: Duration = Duration::from_secs(120);
+
+impl SentReview {
+    /// Whether `item` of the timeline is the review, by `viewer`.
+    fn is_in(&self, item: &github::TimelineItem, viewer: &str) -> bool {
+        let state = match self.finish.event() {
+            ReviewEvent::Comment => "commented",
+            ReviewEvent::Approve => "approved",
+            ReviewEvent::RequestChanges => "changes_requested",
+        };
+        let github::Event::Review {
+            id,
+            state: has,
+            body,
+            ..
+        } = &item.event
+        else {
+            return false;
+        };
+        if self.before.contains(id) {
+            return false;
+        }
+        let seconds = |at: &str| at.parse::<jiff::Timestamp>().ok().map(|at| at.as_second());
+        // The clocks of GitHub and this machine can be apart.
+        let new = match (seconds(&item.at), seconds(&self.at)) {
+            (Some(item), Some(sent)) => item >= sent - 10 * 60,
+            _ => true,
+        };
+        let actor = item.actor.as_deref().map(crate::chrome::login);
+        has == state && body.trim() == self.body && new && actor == Some(viewer)
+    }
 }
 
 /// What a review submitted as `event` is called.
@@ -426,7 +502,11 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         // The box keeps its text: Cancel and posting clear it.
-        self.draft_on = self.lines_said(&rows);
+        let was = self.put_draft_on(&rows);
+        let written = !self.draft_text(cx).trim().is_empty();
+        if self.drafting.is_none() && written && !was.is_empty() && was != self.draft_on {
+            self.notice = Some(format!("this is the comment you began on {was}"));
+        }
         self.drafting = Some(rows);
         self.lay_out();
         if let Some(item) = self.items.iter().position(|item| *item == Item::Draft) {
@@ -436,7 +516,57 @@ impl DiffView {
         cx.notify();
     }
 
-    /// The shown file and the lines `rows` are, in words: `src/a.rs:12`.
+    /// Says that the new comment is on `rows` of the shown file. Returns what it was on.
+    pub(super) fn put_draft_on(&mut self, rows: &std::ops::Range<usize>) -> String {
+        let place = |row: &Row| match *row {
+            Row::Same { new, .. } | Row::Added { new } => (Side::Right, new),
+            Row::Removed { old } => (Side::Left, old),
+        };
+        let on = &self.diff.rows[rows.clone()];
+        self.draft_at = Some(CommentOn {
+            path: self.path().to_string_lossy().into_owned(),
+            lines: (on.first().zip(on.last())).map(|(first, last)| [place(first), place(last)]),
+            text: self.rows_text(rows.clone()),
+        });
+        let said = self.lines_said(rows);
+        std::mem::replace(&mut self.draft_on, said)
+    }
+
+    /// Opens the box of the new comment that is written on the lines it was begun on, when those
+    /// show and say what they did. Not while the pull request is read, which it would hold.
+    pub(super) fn open_draft_again(&mut self, cx: &App) {
+        if self.drafting.is_some() || self.pr.refreshing || self.draft_text(cx).trim().is_empty() {
+            return;
+        }
+        let Some(on) = &self.draft_at else {
+            return;
+        };
+        let here = on.path == self.path().to_string_lossy();
+        if !here || self.pull.is_some() && self.check_takes_comments().is_err() {
+            return;
+        }
+        let row = |(side, line): (Side, usize)| {
+            self.diff.rows.iter().position(|row| match (side, row) {
+                (Side::Right, Row::Same { new, .. } | Row::Added { new }) => *new == line,
+                (Side::Left, Row::Removed { old }) => *old == line,
+                _ => false,
+            })
+        };
+        let rows = match on.lines {
+            None => 0..0,
+            Some([first, last]) => match (row(first), row(last)) {
+                (Some(first), Some(last)) if first <= last => first..last + 1,
+                _ => return,
+            },
+        };
+        if self.rows_text(rows.clone()) == on.text {
+            self.drafting = Some(rows);
+            self.lay_out();
+        }
+    }
+
+    /// The shown file and the lines `rows` are, in words: `src/a.rs:12`, and
+    /// `src/a.rs, old line 12` for one that was removed.
     pub(super) fn lines_said(&self, rows: &std::ops::Range<usize>) -> String {
         let path = self.path().display();
         let line = |row: &Row| match *row {
@@ -444,8 +574,13 @@ impl DiffView {
             Row::Removed { old } => old,
         };
         let on = &self.diff.rows[rows.clone()];
+        let removed = on.iter().all(|row| matches!(row, Row::Removed { .. }));
         match (on.first().map(line), on.last().map(line)) {
-            (Some(first), Some(last)) if first != last => format!("{path}:{first}-{last}"),
+            (Some(first), Some(last)) if first != last => match removed {
+                true => format!("{path}, old lines {first}-{last}"),
+                false => format!("{path}:{first}-{last}"),
+            },
+            (Some(line), _) if removed => format!("{path}, old line {line}"),
             (Some(line), _) => format!("{path}:{line}"),
             _ => path.to_string(),
         }
@@ -527,6 +662,7 @@ impl DiffView {
                 side: Side::Right,
                 line: None,
                 start_line: None,
+                start_side: None,
                 body: body.clone(),
             },
             false => new_thread(&path, &self.diff.rows[rows.clone()], &body)?,
@@ -534,7 +670,7 @@ impl DiffView {
         let sent_body = body;
         let path = Some(PathBuf::from(&new.path));
         let lines = new.line.map(|end| super::Lines {
-            start: new.start_line.unwrap_or(end) as usize,
+            start: new.start_on_side().unwrap_or(end) as usize,
             end: end as usize,
         });
         let write = Write::Thread {
@@ -547,7 +683,7 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = crate::busy::spawn("Posting comment...", cx, async move {
+        let sent = crate::busy::change("Posting comment...", cx, async move {
             if in_review {
                 return send_in_review(connect, target, |client, pending| {
                     let sent = client.add_thread(&pending.review, &new);
@@ -604,8 +740,7 @@ impl DiffView {
                         }
                         // Text typed while it was sent stays, in the box still open. What was
                         // posted goes, also from a box closed or moved to other rows meanwhile.
-                        if this.draft_text(cx).trim() == sent_body {
-                            this.set_draft_text("", window, cx);
+                        if crate::comments::take_sent(&this.draft, &sent_body, window, cx) {
                             if this.drafting.is_none()
                                 && this.notice.as_deref() == Some(super::KEPT_DRAFT)
                             {
@@ -671,16 +806,21 @@ impl DiffView {
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let places: Vec<String> = new.iter().map(NewThread::place).collect();
         let pull = target.pull.clone();
-        let sent = crate::busy::spawn("Posting comments...", cx, async move {
-            send_in_review(connect, target, |client, pending| {
-                let add = |new: NewThread| {
-                    let sent = client.add_thread(&pending.review, &new);
-                    let in_review = true;
-                    Sending::new(Write::Thread { new, in_review }, &pull).made(sent, client)
-                };
-                Ok(new.into_iter().map(add).collect::<Vec<_>>())
-            })
-        });
+        let sent = crate::busy::let_finish(
+            crate::busy::changing("Posting comments...", cx),
+            cx,
+            async move {
+                send_in_review(connect, target, |client, pending| {
+                    let add = |new: NewThread| {
+                        let sent = client.add_thread(&pending.review, &new);
+                        let in_review = true;
+                        Sending::new(Write::Thread { new, in_review }, &pull).made(sent, client)
+                    };
+                    Ok(new.into_iter().map(add).collect::<Vec<_>>())
+                })
+            },
+            |(_, sent)| matches!(sent, Ok(sent) if sent.iter().all(Result::is_ok)),
+        );
         Ok(cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -738,6 +878,9 @@ impl DiffView {
         }
         self.pr.finishing = open;
         self.pr.finish = Finish::Comment;
+        if let Some(sent) = self.sent_review.as_mut().filter(|_| !open) {
+            sent.merge_until = None;
+        }
         if open && self.pr.actions_open {
             self.show_actions(false, cx);
         }
@@ -786,7 +929,11 @@ impl DiffView {
         let result = self
             .submit_review_with(finish, None, window, cx)
             .map(|sent| {
+                // The merge follows it, also when its tab is closed meanwhile.
+                let merges = matches!(finish, Finish::Merge(_))
+                    .then(|| (crate::busy::changing("Sending review...", cx), cx.entity()));
                 cx.spawn_in(window, async move |this, cx| {
+                    let _merges = merges;
                     if sent.await {
                         let did = Did::Submitted { number, event };
                         let _ = this.update_in(cx, |this, window, cx| {
@@ -800,6 +947,51 @@ impl DiffView {
                 .detach()
             });
         self.report(result, cx);
+    }
+
+    /// Once the pull request is read and has the review whose submitting got no answer (same
+    /// state and text, by the viewer, new since it was sent), closes its box and takes the
+    /// warning away, and goes on with the merge it was sent with, if there was one.
+    pub(super) fn find_sent_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(sent), Some(pull)) = (&self.sent_review, &self.pull) else {
+            return;
+        };
+        let viewer = match (&pull.viewer, crate::account::current(cx)) {
+            (Some(viewer), _) => viewer.login.clone(),
+            (None, Some(Ok(account))) => account.login.clone(),
+            _ => return,
+        };
+        let found = pull.timeline.iter().any(|item| sent.is_in(item, &viewer));
+        let Some(mut sent) = self.sent_review.take() else {
+            return;
+        };
+        if !found {
+            sent.merge_until = None;
+            self.sent_review = Some(sent);
+            return;
+        }
+        crate::comments::take_sent(&self.pr.summary, &sent.body, window, cx);
+        self.pr.finishing = false;
+        self.pr.sync_error.take_if(|error| {
+            // Sending it once more is refused.
+            error.contains("the review may have been submitted")
+                || error.starts_with("could not submit the review")
+        });
+        cx.emit(super::ReviewSent);
+        let now = cx.background_executor().now();
+        match sent.finish {
+            // Says that it is approved, and what is left.
+            Finish::Merge(method) if sent.merge_until.is_some_and(|until| now < until) => {
+                self.merge_approved(sent.head, method, window, cx)
+            }
+            Finish::Merge(_) => {
+                self.say_done("submitted the approval, and did not merge after it", cx)
+            }
+            finish => {
+                let name = event_name(finish.event());
+                self.say_done(format!("submitted the {name}"), cx);
+            }
+        }
     }
 
     /// Submits the pending review (starting one when there is none) as `event`, with the
@@ -834,12 +1026,26 @@ impl DiffView {
             return Err("comments of the review are not sent yet: send them first".into());
         }
         let sent_body = body.clone();
+        let sent_at = jiff::Timestamp::now().to_string();
+        let sent_head = target.head.clone();
+        let reviews = self.pull.iter().flat_map(|pull| &pull.timeline);
+        let sent_before: Vec<String> = (reviews.filter_map(|item| match &item.event {
+            github::Event::Review { id, .. } => Some(id.clone()),
+            _ => None,
+        }))
+        .collect();
+        let merge_until = cx.background_executor().now() + MERGE_WITHIN;
+        // One sent before, whose answer was lost, is looked for still: when GitHub has it, it
+        // refuses this one. What follows it is what is asked for now.
+        if let Some(before) = &mut self.sent_review {
+            before.merge_until = (before.finish == finish).then_some(merge_until);
+        }
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = crate::busy::spawn("Sending review...", cx, async move {
+        let sent = crate::busy::change("Sending review...", cx, async move {
             send_in_review(connect, target, |client, pending| match pending.elsewhere {
                 true => Err(ELSEWHERE.into()),
                 false => client.submit_review(&pending.review, event, &body),
@@ -856,6 +1062,7 @@ impl DiffView {
                 let taken = result.is_ok();
                 match result {
                     Ok(()) => {
+                        this.sent_review = None;
                         if window.focused(cx) == focused {
                             this.refocus(window, cx);
                         }
@@ -867,9 +1074,7 @@ impl DiffView {
                             }
                         }
                         // Text typed while it was sent stays.
-                        if this.summary_text(cx).trim() == sent_body {
-                            this.set_summary_text("", window, cx);
-                        }
+                        crate::comments::take_sent(&this.pr.summary, &sent_body, window, cx);
                         this.pr.finishing = false;
                         // How it stands now shows at once. A merge reads it once it is merged.
                         if !matches!(finish, Finish::Merge(_)) {
@@ -881,6 +1086,18 @@ impl DiffView {
                     Err(error) => {
                         let may = "the review may have been submitted";
                         this.say_failed("submit the review", may, &error);
+                        // The read it asks for looks for the review.
+                        if Failure::of(&error) == Failure::Unknown {
+                            this.sent_review = Some(SentReview {
+                                finish,
+                                body: sent_body,
+                                at: sent_at,
+                                head: sent_head,
+                                before: sent_before,
+                                merge_until: Some(merge_until),
+                            });
+                        }
+                        this.look_again(this.sent_review.is_some());
                     }
                 }
                 cx.notify();
@@ -929,10 +1146,10 @@ impl DiffView {
                             };
                             cx.emit(UserDid { path: None, did });
                         }
-                        this.drop_replies_to_gone_threads();
                         this.pr.discarding = false;
                         this.pr.finishing = false;
                         this.say_done("discarded the pending review", cx);
+                        this.give_back_what_is_on_nothing(window, cx);
                         this.lay_out();
                     }
                     Err(error) => {
@@ -1018,7 +1235,7 @@ impl DiffView {
         } else {
             "new comment"
         };
-        let lines = match new_thread(&path, &self.diff.rows[rows], "") {
+        let lines = match new_thread(&path, &self.diff.rows[rows], &self.draft_text(cx)) {
             _ if on_file => format!("{what} on the file"),
             Ok(new) => {
                 let side = match new.side {
@@ -1026,9 +1243,12 @@ impl DiffView {
                     Side::Right => "",
                 };
                 let end = new.line.unwrap_or_default();
-                match new.start_line {
-                    Some(start) => format!("{what} on {side}lines {start}-{end}"),
-                    None => format!("{what} on {side}line {end}"),
+                match (new.start_line, new.start_side) {
+                    (Some(start), Some(_)) => {
+                        format!("{what} on old line {start} to line {end}")
+                    }
+                    (Some(start), None) => format!("{what} on {side}lines {start}-{end}"),
+                    _ => format!("{what} on {side}line {end}"),
                 }
             }
             Err(error) => error,
@@ -1168,7 +1388,7 @@ impl DiffView {
                 .loading(self.pending(id))
                 .disabled(sending || why.is_some())
                 .when_some(why, |button, why| button.tooltip(why))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_answer(cx.listener(move |this, _, window, cx| {
                     this.submit_from_box(finish, window, cx);
                     this.pressed(id, Ok(()), cx);
                 }))
@@ -1177,10 +1397,10 @@ impl DiffView {
         // Merging cannot be taken back, so it asks first, saying how.
         let submits = match leads {
             Finish::Merge(method) => {
-                let base = self.pull.as_ref().map_or("", |pull| &pull.base_ref);
+                let (what, base) = self.merged_what();
                 let how = match queues {
                     true => "add it to the merge queue".to_owned(),
-                    false => super::actions::merges(method, self.commit_count(), base),
+                    false => super::actions::merges(method, (&what, &base)),
                 };
                 let confirm = format!("Confirm: approve, then {how}");
                 let back = Button::new("not-merge")
@@ -1269,7 +1489,7 @@ impl DiffView {
                 .label(label)
                 .loading(self.pending("confirm-discard-review"))
                 .disabled(sending)
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_answer(cx.listener(|this, _, window, cx| {
                     let result = this.discard_review(window, cx);
                     this.pressed("confirm-discard-review", result, cx);
                 }));
