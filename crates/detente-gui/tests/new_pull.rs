@@ -824,3 +824,74 @@ fn the_description_starts_from_a_template_or_the_commits(cx: &mut TestAppContext
     assert_eq!(body(vcx), "## What");
     assert!(vcx.debug_bounds("new-pull-replace").is_none());
 }
+
+#[gpui::test]
+fn what_is_chosen_for_one_branch_is_not_for_the_next(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (_bare, work) = work_tree(dir.path());
+    let d = work.as_path();
+    git(d, &["switch", "-q", "-c", "next"]);
+    commit(d, "on next");
+    git(d, &["push", "-q", "origin", "next"]);
+    git(
+        d,
+        &[
+            "fetch",
+            "-q",
+            &dir.path().join("bare").display().to_string(),
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    );
+    git(d, &["switch", "-q", "-c", "fix"]);
+    commit(d, "on fix");
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.contains("pullRequestTemplates") {
+                    return Ok(json!({"data": {"viewer": {"id": "U_me", "login": "Me"},
+                        "repository": {"id": "R_1",
+                        "defaultBranchRef": {"name": "main"}, "pullRequestTemplates": [],
+                        "pullRequests": {"nodes": []}}}}));
+                }
+                if query.contains("requested") {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                }
+                Err("not faked".into())
+            })))
+        })));
+    });
+    let (vcx, ws) = opened(d, cx);
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let form = form(&ws, cx);
+            let subjects = form.commits.iter().map(|c| c.subject().to_owned());
+            (form.base.clone(), subjects.collect::<Vec<_>>(), form.draft)
+        })
+    };
+    vcx.dispatch_action(detente_gui::NewPull);
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_new_pull_base("next", window, cx);
+            ws.new_pulls.values_mut().next().unwrap().draft = true;
+        })
+    });
+    assert_eq!(shown(vcx), ("next".into(), vec!["on fix".into()], true));
+    // Read again, the branch keeps them.
+    let reread = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.read_new_pull(window, cx)));
+    };
+    reread(vcx);
+    assert_eq!(shown(vcx), ("next".into(), vec!["on fix".into()], true));
+
+    git(d, &["switch", "-q", "-c", "other", "main"]);
+    commit(d, "on other");
+    reread(vcx);
+    assert_eq!(shown(vcx), ("main".into(), vec!["on other".into()], false));
+}

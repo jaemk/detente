@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::diff::Row;
 use detente_core::staging::Staged;
 use detente_gui::diff::DiffView;
 use detente_gui::instance::Instance;
@@ -1194,4 +1195,87 @@ fn amend_is_for_the_commit_it_was_ticked_for(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(git(d, &["log", "--format=%s"]), "three\ntwo\none\n");
     assert_eq!(of(vcx), (false, "mine".into()));
+}
+
+#[gpui::test]
+fn the_lines_ticked_are_those_staged_once_a_commit_is_undone(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let text = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    let text = text.replace("line 10\n", "line ten\n");
+    std::fs::write(d.join("a.rs"), text).unwrap();
+    let (diff, vcx) = open(cx, d);
+    // The new lines ticked.
+    let ticked = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            let shown = &diff.diff;
+            (0..shown.rows.len())
+                .filter(|&row| matches!(shown.rows[row], Row::Added { .. }) && diff.row_staged(row))
+                .map(|row| shown.text[shown.spans[row].clone()].to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    let stage = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(detente_gui::ToggleStaged);
+        vcx.run_until_parked();
+    };
+    stage(vcx);
+    assert_eq!(ticked(vcx), ["line two"]);
+    write(vcx, &diff, "change");
+    click(vcx, "commit");
+    assert_eq!(ticked(vcx), [""; 0]);
+    vcx.update(|window, cx| {
+        let focus = diff.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        diff.update(cx, |diff, cx| {
+            let ten = (diff.diff.spans.iter())
+                .position(|span| diff.diff.text[span.clone()] == *"line ten");
+            // Puts the cursor there.
+            diff.comment_on(ten.unwrap(), window, cx);
+            diff.close_draft(window, cx);
+        });
+    });
+    stage(vcx);
+    assert_eq!(ticked(vcx), ["line ten"]);
+
+    // The index is the same after, and the commit to compare it with is not.
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+    assert_eq!(ticked(vcx), ["line two", "line ten"]);
+}
+
+#[gpui::test]
+fn a_commit_starts_from_the_template(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    std::fs::write(d.join(".git/template"), "# Say why.\nTicket:\n").unwrap();
+    git(d, &["config", "commit.template", ".git/template"]);
+    let (diff, vcx) = open(cx, d);
+    // What the box holds, whether closing would lose it, and why it can not be committed.
+    let holds = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            let message = diff.staging.message.read(cx).value().to_string();
+            (message, diff.has_unsent(cx), diff.uncommittable(cx))
+        })
+    };
+    let nothing = Some("nothing is staged");
+    assert_eq!(holds(vcx), ("Ticket:".into(), false, nothing));
+
+    click(vcx, "stage-1");
+    vcx.update(|window, cx| diff.update(cx, |diff, cx| diff.commit(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let why = vcx.update(|_, cx| diff.read(cx).staging.error.clone());
+    let why = why.unwrap();
+    assert!(why.contains("template"), "{why}");
+    assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+
+    // The next one starts from it too.
+    write(vcx, &diff, "Ticket: 12");
+    click(vcx, "commit");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "Ticket: 12\n");
+    assert_eq!(holds(vcx), ("Ticket:".into(), false, nothing));
 }

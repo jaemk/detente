@@ -831,3 +831,89 @@ fn the_branches_at_the_commits_move_along_when_ticked(cx: &mut TestAppContext) {
         git(d, &["rev-parse", "HEAD~1"])
     );
 }
+
+/// Puts 600 commits on `main` of [`repo`], more than are read at first: "first" and "second" are
+/// past those.
+fn lengthen(d: &Path) {
+    let mut stream = String::new();
+    for i in 0..600 {
+        let from = if i == 0 {
+            "from refs/heads/main^0\n"
+        } else {
+            ""
+        };
+        let at = 1_700_000_000 + i;
+        stream += &format!(
+            "commit refs/heads/main\ncommitter Me <me@example.com> {at} +0000\ndata 4\nc{i:03}\n{from}\n"
+        );
+    }
+    let commits = d.join(".git/commits");
+    std::fs::write(&commits, stream).unwrap();
+    let done = Std::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(d)
+        .stdin(std::fs::File::open(&commits).unwrap())
+        .status()
+        .unwrap();
+    assert!(done.success());
+}
+
+fn look_again(vcx: &mut VisualTestContext) {
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn names_of_commits_not_listed_are_known(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let first = git(d, &["rev-parse", "main~1"]);
+    lengthen(d);
+    git(
+        d,
+        &["remote", "add", "origin", "https://example.com/o/n.git"],
+    );
+    git(d, &["update-ref", "refs/remotes/origin/fix", "topic"]);
+    let (ws, graph, vcx) = open(cx, d);
+    assert!(!subjects(vcx, &graph).contains(&"first".to_owned()));
+    let switches = |vcx: &mut VisualTestContext| {
+        let menu = menu(vcx, &graph, "aside").into_iter();
+        menu.filter(|title| title.starts_with("Switch to "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(switches(vcx).len(), 2, "{:?}", switches(vcx));
+
+    // A branch of that name is there, so it can not be made of the remote's.
+    git(d, &["branch", "fix", &first]);
+    look_again(vcx);
+    assert_eq!(switches(vcx), ["Switch to topic"]);
+
+    // A tag with the branch's name is not what is merged.
+    git(d, &["tag", "topic", &first]);
+    look_again(vcx);
+    choose(vcx, &ws, &graph, "aside", "Merge heads/topic into main");
+    let merged = git(d, &["rev-parse", "main^2"]);
+    assert_eq!(merged, git(d, &["rev-parse", "refs/heads/topic"]));
+}
+
+#[gpui::test]
+fn older_commits_that_can_not_be_read_are_asked_for_once_a_look(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    lengthen(d);
+    let (_ws, graph, vcx) = open(cx, d);
+    let count = |vcx: &mut VisualTestContext| subjects(vcx, &graph).len();
+    assert_eq!(count(vcx), 500);
+    // Asked for over and over, this would not end.
+    let (objects, away) = (d.join(".git/objects"), d.join(".git/away"));
+    std::fs::rename(&objects, &away).unwrap();
+    vcx.dispatch_action(detente_gui::vim::FileEnd);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| assert!(graph.read(cx).error.is_some()));
+    assert_eq!(count(vcx), 500);
+
+    std::fs::rename(&away, &objects).unwrap();
+    look_again(vcx);
+    vcx.update(|_, cx| assert_eq!(graph.read(cx).error, None));
+    assert_eq!(count(vcx), 603);
+}

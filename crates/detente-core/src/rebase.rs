@@ -570,6 +570,29 @@ mod tests {
     }
 
     #[test]
+    fn commits_seen_in_a_pull_requests_branch_are_pushed() {
+        let (_dir, d, repo) = repo();
+        let seen = format!("{}main", crate::github::SEEN);
+        git(&d, &["update-ref", &seen, "HEAD~"]);
+        let plan = repo.rebase_plan(Some("HEAD~")).unwrap();
+        let pushed: Vec<bool> = plan.steps.iter().map(|s| s.pushed).collect();
+        assert_eq!(pushed, [true, false]);
+    }
+
+    #[test]
+    fn a_branch_that_shares_no_commit_with_its_upstream_is_said_to() {
+        let (_dir, d, repo) = repo();
+        git(&d, &["switch", "-q", "--orphan", "other"]);
+        commit(&d, "other", "other", "other");
+        git(&d, &["branch", "-q", "--set-upstream-to=main"]);
+        let refused = repo.rebase_plan(None).unwrap_err();
+        assert_eq!(
+            refused,
+            "the branch and its upstream have no commit in common"
+        );
+    }
+
+    #[test]
     fn every_commit_can_be_dropped() {
         let (_dir, d, repo) = repo();
         let mut plan = repo.rebase_plan(Some("HEAD~")).unwrap();

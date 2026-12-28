@@ -2617,6 +2617,102 @@ fn an_operation_ended_outside_the_view_is_noticed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_merge_quit_outside_the_view_leaves_its_conflicts(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+
+    // The index stays as it is.
+    git(d, &["merge", "--quit"]);
+    tick(cx);
+    let said = "the merge was quit outside the view; 2 conflicts left";
+    assert_eq!(status(&view, cx), said);
+    view.read_with(cx, |v, _| assert_eq!(v.operation, None));
+    assert_eq!(paths(&view, cx), ["f", "g"]);
+    assert!(cx.debug_bounds("conflicts-ended").is_none());
+}
+
+#[gpui::test]
+fn a_file_git_did_not_add_is_not_taken_for_edited_by_hand(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-left");
+    view.update(cx, |v, _| v.select_file(0));
+
+    let lock = d.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    cx.dispatch_action(MarkResolved);
+    cx.run_until_parked();
+    let refused = status(&view, cx);
+    let said = "f was written, but not staged: ";
+    assert!(refused.starts_with(said), "{refused}");
+    assert!(refused.contains("index.lock"), "{refused}");
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "main\n");
+    view.read_with(cx, |v, _| assert!(v.staged.is_empty()));
+
+    std::fs::remove_file(&lock).unwrap();
+    cx.dispatch_action(MarkResolved);
+    cx.run_until_parked();
+    let done = status(&view, cx);
+    assert!(done.starts_with("f resolved and staged"), "{done}");
+    view.read_with(cx, |v, _| assert!(v.staged.contains(&0)));
+}
+
+#[gpui::test]
+fn a_skip_or_an_abort_git_refuses_keeps_the_choices(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["cherry-pick", "topic~1"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-right");
+    let theirs = State::Chosen(Choice::Theirs);
+    view.read_with(cx, |v, _| assert_eq!(state(v, 0, 0), theirs));
+
+    let lock = d.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    for step in [conflicts::Step::Skip, conflicts::Step::Abort] {
+        // Asked, then done.
+        for _ in 0..2 {
+            view.update(cx, |v, cx| v.step(step, cx));
+            cx.run_until_parked();
+        }
+        let refused = status(&view, cx);
+        assert!(refused.contains("index.lock"), "{refused}");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.operation, Some(Operation::CherryPick));
+            assert_eq!(state(v, 0, 0), theirs);
+        });
+    }
+}
+
+#[gpui::test]
+fn an_agent_that_continues_takes_the_message_being_typed(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-right alt-right");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    let input = view.read_with(cx, |v, _| v.message.clone().unwrap());
+    let mine = "typed so far";
+    cx.update(|window, cx| input.update(cx, |state, cx| state.set_value(mine, window, cx)));
+
+    // As an agent's command does, past the box.
+    view.update(cx, |v, cx| v.step(conflicts::Step::Continue, cx));
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), finished(d, "merge"));
+    assert_eq!(git(d, &["log", "-1", "--format=%B"]).trim_end(), mine);
+}
+
+#[gpui::test]
 fn conflicts_after_the_operation_take_the_place_of_the_page_that_it_ended(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();

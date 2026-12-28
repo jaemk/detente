@@ -11,8 +11,8 @@ use detente_core::github::{
 use detente_gui::diff::{DiffView, GitHub};
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
-use detente_gui::workspace::{SideTab, View};
-use gpui::{Focusable, TestAppContext, VisualTestContext};
+use detente_gui::workspace::{SideTab, View, Workspace};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 /// The description of an issue with a task.
@@ -3276,4 +3276,260 @@ fn stacked_pull_requests_are_joined_in_the_lists(cx: &mut TestAppContext) {
         assert_eq!(rows(vcx).len(), 4);
         assert_eq!(lines(vcx), [false, true, false, false]);
     }
+}
+
+/// A repository whose remote is `name` on GitHub.
+fn remote_repo(name: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let url = format!("https://github.com/{name}.git");
+    git(d, &["remote", "add", "origin", &url]);
+    dir
+}
+
+fn open_file(d: &Path) -> Command {
+    Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    }
+}
+
+/// A window on `d` with its lists shown, on a GitHub that answers what `answer` and `rest` do.
+fn listing<'a>(
+    d: &Path,
+    cx: &'a mut TestAppContext,
+    answer: impl Fn(&Value) -> Result<Value, String> + Send + Sync + 'static,
+    rest: impl Fn(RestMethod, &str) -> Result<Vec<u8>, String> + Send + Sync + 'static,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (answer, rest) = (Arc::new(answer), Arc::new(rest));
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let (answer, rest) = (answer.clone(), rest.clone());
+            let client = Client::new(Box::new(move |body: Value| answer(&body)));
+            Ok(client.with_rest(Box::new(move |method, path| rest(method, path))))
+        })));
+    });
+    run(cx, open_file(d)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    (ws, vcx)
+}
+
+fn press(vcx: &mut VisualTestContext, name: &'static str) {
+    let bounds = vcx.debug_bounds(name).expect(name);
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// The lists of pull requests that ask for the viewer's review and of theirs, `mine` being the
+/// latter's numbers.
+fn lists(mine: &[u64]) -> Value {
+    let mine: Vec<Value> = (mine.iter())
+        .map(|n| json!({"number": n, "title": "T", "url": "u", "author": {"login": "me"}}))
+        .collect();
+    json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": mine}}})
+}
+
+fn no_rest(_: RestMethod, path: &str) -> Result<Vec<u8>, String> {
+    Err(format!("404: {path}"))
+}
+
+#[gpui::test]
+fn a_request_opens_from_a_folder_whose_remote_has_the_old_name(cx: &mut TestAppContext) {
+    let (here, old) = (remote_repo("o/n"), remote_repo("them/old"));
+    let folder = old.path().to_path_buf();
+    let answer = |body: &Value| {
+        let vars = &body["variables"];
+        if vars["q0"].is_string() {
+            let request = json!({"number": 3, "title": "Fix", "url": "u3", "state": "OPEN",
+                "author": {"login": "ann"},
+                "repository": {"name": "tool", "owner": {"login": "them"}}});
+            return Ok(json!({"data": {"s0": {"issueCount": 1, "nodes": [request]}}}));
+        }
+        if vars["requested"].is_string() {
+            return Ok(lists(&[]));
+        }
+        if vars["o0"].is_string() {
+            let mut now = json!({});
+            for i in 0..3 {
+                let part = |of: &str| vars[format!("{of}{i}")].as_str().unwrap_or_default();
+                let was = format!("{}/{}", part("o"), part("n"));
+                let is = if was == "them/old" {
+                    "them/tool".into()
+                } else {
+                    was
+                };
+                now[format!("r{i}")] = json!({"nameWithOwner": is});
+            }
+            return Ok(json!({ "data": now }));
+        }
+        Err("offline".into())
+    };
+    cx.update(|cx| {
+        cx.set_global(detente_gui::start::RecentFolders {
+            file: None,
+            folders: vec![folder],
+        });
+    });
+    let (ws, vcx) = listing(here.path(), cx, answer, no_rest);
+    press(vcx, "tab-for-you");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_request(0, window, cx)));
+    vcx.run_until_parked();
+    let root = vcx.update(|_, cx| {
+        let view = ws.read(cx).active_view().and_then(|v| v.diff().cloned());
+        view.map(|view| view.read(cx).repo().root().to_path_buf())
+    });
+    assert_eq!(root, Some(old.path().canonicalize().unwrap()));
+}
+
+#[gpui::test]
+fn the_next_notifications_are_read_once_all_shown_are_done(cx: &mut TestAppContext) {
+    let dir = remote_repo("o/n");
+    // One more than are read at once.
+    let left = Arc::new(Mutex::new((1..=51).collect::<Vec<u64>>()));
+    let state = left.clone();
+    let rest = move |method: RestMethod, path: &str| {
+        let mut left = state.lock().unwrap();
+        if method == RestMethod::Delete {
+            let id = path.rsplit('/').next().unwrap().parse::<u64>().unwrap();
+            left.retain(|other| *other != id);
+            return Ok(Vec::new());
+        }
+        if !path.starts_with("/notifications") {
+            return Err(format!("404: {path}"));
+        }
+        let rows: Vec<Value> = (left.iter().take(50))
+            .map(|id| {
+                json!({"id": id.to_string(), "reason": "subscribed", "unread": true,
+                    "updated_at": "2026-01-02T00:00:00Z",
+                    "repository": {"name": "n", "owner": {"login": "o"}},
+                    "subject": {"title": "T", "type": "Issue",
+                        "url": format!("https://api.github.com/repos/o/n/issues/{id}")}})
+            })
+            .collect();
+        Ok(json!(rows).to_string().into_bytes())
+    };
+    let answer = |body: &Value| match body["variables"]["requested"].is_string() {
+        true => Ok(lists(&[21, 22, 23])),
+        false => Err("offline".into()),
+    };
+    let (ws, vcx) = listing(dir.path(), cx, answer, rest);
+    press(vcx, "tab-for-you");
+    press(vcx, "show-inbox");
+    let ids = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let inbox = &ws.read(cx).pull_list.as_ref().unwrap().inbox;
+            inbox
+                .notices
+                .iter()
+                .map(|n| n.id.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(ids(vcx).len(), 50);
+    press(vcx, "finish-group-0");
+    assert_eq!(*left.lock().unwrap(), [51]);
+    assert_eq!(ids(vcx), ["51"]);
+
+    // What is read of them once another list shows leaves its row.
+    let cursor = |cx: &gpui::App| ws.read(cx).pull_list.as_ref().unwrap().cursor;
+    let at = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.refresh_list(window, cx).unwrap();
+            ws.set_list_tab(ListTab::Yours, window, cx);
+            for _ in 0..2 {
+                ws.list_move(1, window, cx);
+            }
+        });
+        cursor(cx)
+    });
+    assert_eq!(at, Some(1));
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| cursor(cx)), Some(1));
+}
+
+#[gpui::test]
+fn a_search_that_fails_has_no_more_to_load(cx: &mut TestAppContext) {
+    let dir = remote_repo("o/n");
+    let away = Arc::new(Mutex::new(false));
+    let fails = away.clone();
+    let answer = move |body: &Value| {
+        if !body["variables"]["q"].is_string() {
+            return Ok(lists(&[]));
+        }
+        if *fails.lock().unwrap() {
+            return Err("offline".into());
+        }
+        let item = json!({"number": 1, "title": "T", "url": "u", "state": "OPEN",
+            "updatedAt": "t", "author": null, "labels": {"nodes": []},
+            "comments": {"totalCount": 0}});
+        Ok(json!({"data": {"search": {"issueCount": 2, "nodes": [item],
+            "pageInfo": {"hasNextPage": true, "endCursor": "c1"}}}}))
+    };
+    let (ws, vcx) = listing(dir.path(), cx, answer, no_rest);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
+    let next = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let search = list.search.as_ref().unwrap();
+            (search.next.clone(), search.error.is_some())
+        })
+    };
+    assert_eq!(next(vcx), (Some("c1".into()), false));
+    *away.lock().unwrap() = true;
+    vcx.update(|window, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let input = list.search.as_ref().unwrap().input.clone();
+        input.update(cx, |state, cx| state.focus(window, cx));
+    });
+    vcx.simulate_input("other");
+    assert_eq!(next(vcx), (None, true));
+}
+
+#[gpui::test]
+fn the_button_reads_the_lists_of_the_repository_listed_again(cx: &mut TestAppContext) {
+    let (a, b) = (remote_repo("o/a"), remote_repo("o/b"));
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = asked.clone();
+    let answer = move |body: &Value| {
+        if let Some(q) = body["variables"]["requested"].as_str() {
+            record.lock().unwrap().push(q.to_owned());
+        }
+        Ok(lists(&[]))
+    };
+    let (ws, vcx) = listing(a.path(), cx, answer, no_rest);
+    // A file of another one comes to the front.
+    run(vcx, open_file(b.path())).unwrap();
+    vcx.run_until_parked();
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            list.repository.as_ref().map(|r| r.to_string())
+        })
+    };
+    assert_eq!(listed(vcx).as_deref(), Some("o/a"));
+    asked.lock().unwrap().clear();
+    press(vcx, "refresh-pulls");
+    assert_eq!(listed(vcx).as_deref(), Some("o/a"));
+    let asked = asked.lock().unwrap();
+    assert!(
+        !asked.is_empty() && asked.iter().all(|q| q.contains("repo:o/a")),
+        "{asked:?}"
+    );
 }

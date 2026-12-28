@@ -105,6 +105,15 @@ impl DiffView {
         (self.commit.as_ref()).filter(|_| self.pull.is_none() && self.label.is_none())
     }
 
+    /// What the diff compares: its base and revision. A commit is the same one however it was
+    /// named, as `HEAD` or by its hash.
+    pub(super) fn compares(&self) -> (String, Option<String>) {
+        match self.own_commit() {
+            Some(commit) => (String::new(), Some(commit.id.clone())),
+            None => (self.base.clone(), self.rev.clone()),
+        }
+    }
+
     /// Shows the commit after the one shown (`newer`) or before it in its place, read off the UI
     /// thread: of those that changed the file, when the diff is of one. Another asked for
     /// meanwhile is dropped.

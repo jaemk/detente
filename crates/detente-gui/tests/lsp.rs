@@ -2922,3 +2922,116 @@ fn a_pull_requests_code_has_a_server_of_its_own_when_asked(cx: &mut TestAppConte
     vcx.run_until_parked();
     assert!(!hidden.exists());
 }
+
+#[gpui::test]
+fn all_the_edits_of_a_file_named_twice_are_made(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, _) = fakes(|root, method| {
+        let of = |file: &str, edit: Value| {
+            let document = json!({"uri": file_uri(&root.join(file)), "version": null});
+            json!({"textDocument": document, "edits": [edit]})
+        };
+        match method {
+            "textDocument/rename" => json!({"documentChanges": [
+                of("lib.rs", text_edit(0, 7, 13, "assist")),
+                of("main.rs", text_edit(1, 4, 10, "assist")),
+                of("lib.rs", text_edit(0, 0, 3, "pub(crate)")),
+            ]}),
+            _ => Value::Null,
+        }
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    rename_helper(&view, cx);
+    assert_eq!(text_of(&view, cx), "fn main() {\n    assist();\n}\n");
+    let lib = std::fs::read_to_string(root.join("lib.rs")).unwrap();
+    assert_eq!(lib, "pub(crate) fn assist() {}\n");
+}
+
+#[gpui::test]
+fn a_rename_leaves_a_file_that_changed_while_the_server_was_asked(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    const NOW: &str = "// Another program's line.\npub fn helper() {}\n";
+    let (servers, _) = fakes(|root, method| match method {
+        "textDocument/rename" => {
+            std::fs::write(root.join("lib.rs"), NOW).unwrap();
+            json!({"changes": {
+                file_uri(&root.join("main.rs")): [text_edit(1, 4, 10, "assist")],
+                file_uri(&root.join("lib.rs")): [text_edit(0, 7, 13, "assist")],
+            }})
+        }
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    rename_helper(&view, cx);
+    let said = view.read_with(cx, |v, _| v.status.clone());
+    assert!(
+        said.contains("lib.rs changed meanwhile; try again"),
+        "{said}"
+    );
+    assert_eq!(text_of(&view, cx), "fn main() {\n    helper();\n}\n");
+    assert_eq!(std::fs::read_to_string(root.join("lib.rs")).unwrap(), NOW);
+}
+
+#[gpui::test]
+fn code_actions_that_come_late_do_not_take_the_keys(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    // Gone on to something else before the answer.
+    let other = view.update_in(cx, |v, window, cx| {
+        v.code_actions_start(window, cx);
+        let other = cx.focus_handle();
+        window.focus(&other, cx);
+        other
+    });
+    cx.run_until_parked();
+    let said = "there are code actions: ask again to list them";
+    view.update_in(cx, |v, window, _| {
+        assert_eq!((v.status.as_str(), v.choices.len()), (said, 0));
+        assert!(other.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn agents_are_answered_for_a_file_as_it_is_on_disk(cx: &mut TestAppContext) {
+    use detente_core::command::SymbolAsk;
+    let (dir, _repo) = repo();
+    let (servers, started) = fakes(|_, method| match method {
+        "textDocument/hover" => json!({"contents": "fn helper()"}),
+        _ => Value::Null,
+    });
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(LanguageServers(servers.clone())));
+    let shows = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, shows).unwrap();
+    // The view has not looked at the file again yet.
+    let now = "// new\nfn main() {\n    helper();\n}\n";
+    std::fs::write(dir.path().join("main.rs"), now).unwrap();
+    let hover = Command::Symbol {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        line: 3,
+        column: 7,
+        ask: SymbolAsk::Hover,
+    };
+    run(cx, hover).unwrap();
+    let received = started.lock().unwrap()[0].all();
+    let hovered = (received.iter()).position(|m| m["method"] == "textDocument/hover");
+    let given = (received[..hovered.unwrap()].iter().rev()).find_map(|m| {
+        let params = &m["params"];
+        (params["contentChanges"][0]["text"].as_str()).or(params["textDocument"]["text"].as_str())
+    });
+    assert_eq!(given, Some(now));
+}

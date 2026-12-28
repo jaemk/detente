@@ -4277,3 +4277,93 @@ fn addresses_and_references_open_their_pages(cx: &mut TestAppContext) {
     let issue = "https://github.com/o/n/issues/12";
     assert_eq!(vcx.opened_url().as_deref(), Some(issue), "in the browser");
 }
+
+#[gpui::test]
+fn a_file_changed_since_it_was_shown_is_not_viewed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let viewed = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(detente_gui::ToggleViewed);
+        vcx.run_until_parked();
+        look_again(vcx);
+        vcx.update(|_, cx| view.read(cx).viewed(Path::new("a.rs")).unwrap())
+    };
+    use detente_core::github::Viewed::{Dismissed, Viewed};
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\nfive\n").unwrap();
+    assert_eq!(viewed(vcx), Dismissed);
+    // Shown as it is by now.
+    assert_eq!(viewed(vcx), Viewed);
+}
+
+#[gpui::test]
+fn a_comment_for_the_agent_shows_on_the_commit_it_was_written_on(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "three"]);
+    run(cx, diff(d, "", Some("HEAD^"), Some("HEAD"))).unwrap();
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    // On a line that the commit before has at the same place.
+    let row = row_of(vcx, &view, "TWO");
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.comment_on(row, window, cx);
+            v.set_draft_text("why?", window, cx);
+            v.post_draft(false, window, cx).unwrap();
+        })
+    });
+    let shows = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            let subject = v.commit.as_ref().unwrap().subject().to_owned();
+            let on = v.items.iter().any(|i| matches!(i, Item::ForAgent(_)));
+            (subject, on, v.for_agent.len())
+        })
+    };
+    assert_eq!(shows(vcx), ("three".into(), true, 1));
+    vcx.simulate_keystrokes("shift-f4");
+    assert_eq!(shows(vcx), ("two".into(), false, 1));
+    vcx.simulate_keystrokes("f4");
+    assert_eq!(shows(vcx), ("three".into(), true, 1));
+}
+
+#[gpui::test]
+fn a_revisions_files_are_read_once_for_all_that_is_sought(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "five\nfour\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "three"]);
+    run(cx, diff(d, "", Some("HEAD^"), Some("HEAD"))).unwrap();
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let place = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).find_place())
+    };
+    vcx.simulate_keystrokes(&format!("{}-f", detente_gui::SECONDARY));
+    vcx.simulate_input("f");
+    let all = vcx.debug_bounds("find-all-files").expect("the toggle");
+    vcx.simulate_click(all.center(), gpui::Modifiers::none());
+    assert_eq!(place(vcx), "1 of 3 in 2 files");
+
+    // Git has nothing to read any more.
+    std::fs::rename(d.join(".git/objects"), d.join(".git/away")).unwrap();
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
+    vcx.simulate_input("four");
+    assert_eq!(place(vcx), "1 of 2 in 2 files");
+    std::fs::rename(d.join(".git/away"), d.join(".git/objects")).unwrap();
+}

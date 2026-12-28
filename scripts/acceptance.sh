@@ -145,7 +145,7 @@ scenario_open() {
   r=$(gui send '{"command":"highlight","view":1,"lines":{"start":77,"end":80},"style":"warning"}')
   check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
   sleep 0.3
-  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the status bar ending in 'Ln 1, Col 1', 'Rust', 'LF', the band across the editor's whole width (line numbers included), not only under the text; the side panel, holding only the activity, is a narrow strip on the right with a '<' button at its top"
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the status bar ending in 'Ln 9, Col 1', 'Rust', 'LF', the band across the editor's whole width (line numbers included), not only under the text; the side panel, holding only the activity, is a narrow strip on the right with a '<' button at its top"
   # Shown by its button, the panel lists both.
   click 1486 112
   click 1250 165
@@ -164,7 +164,7 @@ scenario_open() {
   shot references "over the top of the editor (the code does not move), a shadowed box about 60% of its height titled '61 references to u32' with lib.rs, a file icon before it and src after it, as a bold heading with its count (src/new.rs is further down, out of view: the list scrolls inside the box and nothing is drawn below it), the lines of each under it indented, in the code font, with their numbers right-aligned (line:column, e.g. 3:14 and 3:22, where a line holds u32 twice), the first row highlighted; to its right, over half the box, a numbered preview in syntax colors of the lines around the highlighted row, the row's own line filled"
   key Escape
   # The file tree on the left: src open (it holds the shown file), collapsed to a strip by the key.
-  shot file-tree "on the left, a 'Files' panel with Expand, Collapse, Refresh and '<': 'v src/' with lib.rs (filled, the shown file) and new.rs indented under it, then the repository's other files; the code view takes the rest"
+  shot file-tree "on the left, the repository's name and branch over its files: 'v src/' with lib.rs (filled, the shown file) and new.rs indented under it, then the repository's other files; the code view takes the rest"
   key ctrl+b
   sleep 0.3
   shot file-tree-collapsed "the file tree is only a narrow strip with a '>' button on the left; the code view is wider"
@@ -208,7 +208,7 @@ scenario_diff() {
   key F8
   reaches "F8 shows the next file" '.views[0].path == "src/new.rs"'
   shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
-  click 588 142
+  click 330 131
   sleep 0.5
   shot tree "Tree checked: the file list shows 'v src/' with lib.rs and new.rs indented under it, new.rs selected"
 }
@@ -404,7 +404,7 @@ scenario_pull() {
   sleep 0.5
   typed "Is 3 right?"
   sleep 0.5
-  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; the status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
+  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on old line 12 to line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; the status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
   click 1104 168
   sleep 0.5
   typed "Mostly fine."
@@ -412,7 +412,7 @@ scenario_pull() {
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   click 635 289
   sleep 0.3
-  shot conversation "both boxes are still open under line 12, with their text; the conversation in the side panel has Threads with All (3) (selected) and Open (2), then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.')"
+  shot conversation "both boxes are still open under line 12, with their text; the conversation in the side panel has Threads with All (3) (selected) and Open (2), then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), 'src/lib.rs, old lines 79-80' ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.')"
   # Line 12 in the diff, clear of the conversation panel.
   click 680 344
   key F7
@@ -420,7 +420,7 @@ scenario_pull() {
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
   click 1230 601
   sleep 0.5
-  shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
+  shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs, old lines 79-80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
   click 1196 677
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
@@ -439,7 +439,7 @@ scenario_pull() {
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with only the threads: a bold 'Threads', All (3), Open (2) (still selected), and Resolve outdated, then under a 'src/lib.rs' heading with a 2 'line 12' (open) and 'line 5' (outdated, so last); no checks, reviewers, or timeline"
   click 1045 168
   sleep 0.5
-  shot actions "the header's Actions opened a panel under it: a line with how it stands (red crosses before 'reviewer requested changes', '1 of 2 checks failed', and 'conflicts with main') and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase 1 commit and merge and Squash 1 commit and merge (both greyed out, no Merge 1 commit), one named Pull request ending in Close, and one named Local with Check out fix, In a new folder, Start language server, and Run tests"
+  shot actions "the header's Actions opened a panel under it: a line with how it stands (red crosses before 'reviewer requested changes', '1 of 2 checks failed', and 'conflicts with main') and an x at the right; then a row named Merge with Rebase 1 commit and merge and Squash 1 commit and merge (both greyed out, no Merge 1 commit) and Resolve conflicts (filled), one named Pull request ending in Close, and one named Local with Check out fix, In a new folder, Start language server, and Run tests"
   # A line of the diff, which gives it the keys.
   click 680 420
   key a
@@ -461,7 +461,7 @@ scenario_list() {
   reaches "the list is in front" '.side.section == "pull_requests" and (.side.hidden | not)'
   key Down Down
   reaches "the keys are at the second row" '.side.row == "#2 Change 2"'
-  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red with a Sign In button, Review requested and Mine with 'not read', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
+  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red with a Sign In button and Open on GitHub, then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
   for _ in $(seq 24); do key Down; done
   reaches "the keys are at the row 24 below" '.side.row == "#26 Change 26"'
   shot list-scrolled "the list scrolled so the ringed row #26 Change 26 is whole above the panel's bottom edge, with a small gap under it, the heading out of view above"
@@ -510,7 +510,7 @@ scenario_tour() {
   check "tour answers with a tour id" "$r" '.outcome == "tour_started"'
   t=$(jq -r .tour <<<"$r")
   reaches "the first step's lines are shown" '.side.section == "tour" and .views[0].path == "src/lib.rs"'
-  shot step1 "tour panel, a bold 'Tour' and 'Step 1 of 2' with a caret over a line in two parts (the first dark, the second grey), with the note (code and bold), and under a rule Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
+  shot step1 "tour panel, a bold 'Tour' and 'Step 1 of 2' with a caret over a line in two parts (the first dark, the second grey), with the note (code and bold), and under a rule Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '2' badge by its number (the step's '1' is on line 11), and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
   answers "F9 moves to the second step" "{\"command\":\"get_tour\",\"tour\":$t}" \
@@ -533,13 +533,13 @@ scenario_findings() {
   # Window coordinates of Overflow's checkbox, then of its title.
   local id
   id=$(xdotool search --classname detente | tail -1)
-  xdotool mousemove --window "$id" 1087 95 click 1
+  xdotool mousemove --window "$id" 1060 122 click 1
   answers "ticking Overflow's box chooses it (accepted), oldest first" '{"command":"list_findings"}' \
     '[.findings[].status] == ["open", "accepted"]'
-  xdotool mousemove --window "$id" 1180 97 click 1
-  sleep 0.4
+  xdotool mousemove --window "$id" 1108 124 click 1
+  reaches "clicking Overflow's title shows its file" '.views[0].path == "src/lib.rs"'
   r=$(gui send '{"command":"list_findings"}')
-  check "clicking its title selects it, still chosen" "$r" '[.findings[].status] == ["open", "accepted"]'
+  check "it is still chosen" "$r" '[.findings[].status] == ["open", "accepted"]'
   shot chosen "'1 of 2 chosen'; Overflow ticked and selected, below it its body ('x + 3' can overflow, bold), a 'Not an issue' button, and a box 'Note for the agent (and the review)'; under the list and a rule 'Ask the agent to fix 1' (filled) and 'Tour the open findings'; src/lib.rs shown at lines 11-13"
 }
 
@@ -551,7 +551,7 @@ scenario_patch() {
   check "propose_patch answers with a proposal" "$r" '.outcome == "proposed"'
   p=$(jq -r .proposal <<<"$r")
   reaches "the patch is in front" '.side.section == "patch"'
-  shot proposed "side panel 'Proposed patch' with 'Saturate f3', '1 file', Accept, Reject, Show; the diff of src/lib.rs replaces 'x * 3' with 'x.saturating_mul(3)'"
+  shot proposed "side panel 'Proposed patch' with 'Saturate f3', '1 file', Accept, Reject, Edit, Show; the diff of src/lib.rs replaces 'x * 3' with 'x.saturating_mul(3)'"
   r=$(gui send "{\"command\":\"cancel_proposal\",\"proposal\":$p}")
   check "cancelling it answers cancelled" "$r" '.status == "cancelled"'
   check "the work tree is unchanged" "\"$(grep -c 'x \* 3' "$repo/src/lib.rs")\"" '. == "1"'
@@ -679,7 +679,7 @@ scenario_session() {
   done
   check "the window is titled with the session" "\"$title\"" \
     '. == "acceptance-repo (disconnected) - detente: src/lib.rs @ work tree"'
-  shot disconnected "a bar above the panes: 'Agent session \"acceptance-repo\" disconnected; its next command reconnects this window.'"
+  shot disconnected "a bar above the panes: 'Agent session \"acceptance-repo\" disconnected.'"
   key ctrl+alt+m
   typed "Why is this public?"
   sleep 0.5
