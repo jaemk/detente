@@ -111,6 +111,7 @@ impl CodeView {
     pub(super) fn check_head(&mut self, cx: &mut Context<Self>) {
         if self.changes.base.is_some() && stamp(self.changes.log.as_ref()) != self.changes.stamp {
             self.read_head(cx);
+            self.blame_again(cx);
         }
     }
 

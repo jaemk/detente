@@ -17,13 +17,19 @@ pub struct Loss {
     pub conflicts: Vec<(PathBuf, usize)>,
     /// Text written and not sent, or a result being edited, which nothing saves.
     pub text: bool,
+    /// A list of commits to rebase that was edited and not rebased.
+    pub commits: bool,
     /// Findings the user accepted or noted that neither the agent nor a review was sent.
     pub findings: bool,
 }
 
 impl Loss {
     pub fn any(&self) -> bool {
-        !self.files.is_empty() || !self.conflicts.is_empty() || self.text || self.findings
+        !self.files.is_empty()
+            || !self.conflicts.is_empty()
+            || self.text
+            || self.commits
+            || self.findings
     }
 }
 
@@ -328,6 +334,7 @@ pub(crate) fn confirm_discard(
         (Some(_), ..) => ("Save unsaved edits?", &["Save", "Discard", "Cancel"]),
         (None, true, _) => ("Discard text not sent?", discard),
         (None, false, false) => ("Discard the settled conflicts?", discard),
+        (None, false, true) if loss.commits => ("Discard the edited list of commits?", discard),
         (None, false, true) => ("Discard the findings you chose?", discard),
     };
     let files = format!("{} unsaved edits, which closing loses.", have(&loss.files));
@@ -336,6 +343,10 @@ pub(crate) fn confirm_discard(
         (!loss.files.is_empty(), files.as_str()),
         (!loss.conflicts.is_empty(), conflicts.as_str()),
         (loss.text, "Text not sent is lost."),
+        (
+            loss.commits,
+            "The commits listed were edited and not rebased.",
+        ),
         (
             loss.findings,
             "Findings you accepted or noted were not sent to the agent or a review, and are lost.",

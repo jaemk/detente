@@ -372,11 +372,23 @@ fn what_is_kept_of_a_renamed_file_goes_with_it(cx: &mut TestAppContext) {
     // One navigated away from: a mark in it, its last change, and the way back to it.
     show(&mut s, "a.rs", 1);
     s.vcx.simulate_keystrokes("m a m shift-a x secondary-s");
+    let lines = detente_core::command::Lines { start: 2, end: 2 };
+    let (style, owner) = (
+        detente_core::command::Style::Info,
+        detente_core::command::Owner::Agent,
+    );
+    s.vcx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.highlight(9, lines, style, owner, None, cx)
+        })
+    });
     show(&mut s, "README.md", 0);
     rename(&mut s, "a.rs", "src/b.rs");
     show(&mut s, "README.md", 0);
     s.vcx.simulate_keystrokes("ctrl-o ctrl-o");
     assert_eq!(shows(&mut s), ("src/b.rs".into(), 1, edited.clone()));
+    let marked = (s.vcx).update(|_, cx| view.read(cx).highlights[0].path.clone());
+    assert_eq!(marked, Path::new("src/b.rs"));
     s.vcx.simulate_keystrokes("g g ' a");
     assert_eq!(shows(&mut s).1, 1);
     s.vcx.simulate_keystrokes("u");

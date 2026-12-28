@@ -950,6 +950,7 @@ impl Repo {
         };
         match entries.iter().find(|(_, _, s)| *s == stage) {
             Some((mode, object, _)) => {
+                let object = &self.without_markers(&path, object, side)?;
                 // Taking the place of every stage of the path.
                 self.git(&["update-index", "--cacheinfo", mode, object, &path])?;
                 self.git(&["--literal-pathspecs", "checkout", "--", &path])?;
@@ -959,6 +960,33 @@ impl Repo {
                 self.git(&["--literal-pathspecs", "rm", "-q", "-f", "--", &path])?;
                 Ok(false)
             }
+        }
+    }
+
+    /// `object`, the version of `path` that `side` has in the index; or, when git merged a file both
+    /// sides renamed into it and left conflict markers there, the one its commit has.
+    fn without_markers(&self, path: &str, object: &str, side: Keep) -> Result<String, Error> {
+        let text = self.git(&["cat-file", "blob", object]).unwrap_or_default();
+        let marked = std::str::from_utf8(&text).is_ok_and(crate::resolution::has_conflicts);
+        if !marked {
+            return Ok(object.to_owned());
+        }
+        let head = match side {
+            Keep::Ours => Some("HEAD"),
+            Keep::Theirs => self.their_head(),
+        };
+        let own = head.and_then(|head| {
+            let args = ["rev-parse", "--verify", "-q", &format!("{head}:{path}")];
+            self.git(&args).ok()
+        });
+        match own {
+            Some(own) => Ok(String::from_utf8_lossy(&own).trim().to_owned()),
+            None => Err(Error {
+                command: format!("ls-files {path}"),
+                message: "git left conflict markers in this version, as both sides renamed the \
+                          file: settle them in the file, then mark it resolved"
+                    .into(),
+            }),
         }
     }
 
@@ -2033,6 +2061,47 @@ mod tests {
         repo.add(Path::new(":x")).unwrap();
         let staged = repo.git(&["diff", "--cached", "--name-only"]).unwrap();
         assert_eq!(String::from_utf8_lossy(&staged), ":x\n[id].tsx\n");
+    }
+
+    #[test]
+    fn a_file_renamed_on_both_sides_is_kept_without_conflict_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap()
+        };
+        let text = |line: &str| format!("1\n2\n3\n4\n{line}\n6\n7\n8\n9\n");
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a"), text("base")).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        for (branch, name, line) in [("topic", "theirs", "topic"), ("main", "ours", "main")] {
+            git(&["checkout", "-qB", branch, "main"]);
+            git(&["mv", "a", name]);
+            std::fs::write(d.join(name), text(line)).unwrap();
+            git(&["commit", "-qam", branch]);
+            if branch == "topic" {
+                git(&["checkout", "-q", "main"]);
+            }
+        }
+        git(&["merge", "-q", "topic"]);
+        let repo = Repo::at(d);
+        let marked = String::from_utf8(git(&["show", ":2:ours"]).stdout).unwrap();
+        assert!(marked.contains("<<<<<<<"), "{marked}");
+        assert_eq!(repo.keep(Path::new("ours"), Keep::Ours), Ok(true));
+        assert_eq!(repo.keep(Path::new("theirs"), Keep::Theirs), Ok(true));
+        let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+        assert_eq!(
+            (read("ours"), read("theirs")),
+            (text("main"), text("topic"))
+        );
     }
 
     #[test]

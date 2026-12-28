@@ -133,9 +133,32 @@ impl DiffView {
         }
     }
 
+    /// Moves the comments waiting for the agent on the shown file of the work tree to where their
+    /// lines are now.
+    pub(super) fn follow_notes(&mut self) {
+        let path = self.path().to_path_buf();
+        let Some(was) = self.noted_in.get(&path).filter(|_| self.rev.is_none()) else {
+            return;
+        };
+        let Some(now) = self.new_text(&path).map(Version::of) else {
+            return;
+        };
+        if *was == now {
+            return;
+        }
+        let shift = was.shift_to(&now);
+        for note in self.for_agent.iter_mut().filter(|note| note.path == path) {
+            if let Some(lines) = &mut note.new {
+                *lines = shift.lines(*lines);
+            }
+        }
+        self.noted_in.insert(path, now);
+    }
+
     /// Moves the highlights of the shown file, whose diff was computed again, to where their lines
     /// are now. Bookmarks are found by their text.
     pub(super) fn follow_marks(&mut self) {
+        self.follow_notes();
         let path = self.path().to_path_buf();
         let here = |mark: &Mark| mark.path == path && mark.bookmark.is_none();
         if !self.marks.iter().any(here) {

@@ -461,7 +461,9 @@ unviewed) at once and then on GitHub in the background; when GitHub refuses, the
 and the header shows why (`crates/detente-gui/tests/pulls.rs`). Viewed in the diff's heading, or
 alt-shift-v (MarkViewedAndNext), marks the shown file and goes to the next listed one not viewed,
 around the list's end; on a viewed file the button takes the mark back
-(`DiffView::mark_viewed_and_next`). MarkChangeRead (`alt-x`) marks the hunk at the cursor, or
+(`DiffView::mark_viewed_and_next`). In a part of the changes (a commit, a range, since a review) nothing is marked,
+as the file has others: it only goes on. The mark is sent with the commit shown: when the pull request was pushed to
+since and the file is another there, the mark is taken back and that is said (`Client::set_viewed`). MarkChangeRead (`alt-x`) marks the hunk at the cursor, or
 those the selection touches, read, and goes to the file's next unread one, around its end; after
 the last the file is marked viewed and the next one shows. On hunks that are all read it takes the
 marks off, and the file's viewed mark with them. Read hunks are dimmed, their lines count in the

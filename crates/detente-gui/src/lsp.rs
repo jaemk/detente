@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
 use detente_core::git::Repo;
 use detente_core::lsp::{
-    Client, DiskState, Problem, Reader, Servers, State, changes_since, language_of,
+    Client, DiskState, FileEdit, Problem, Reader, Servers, State, changes_since, language_of,
 };
 use detente_core::navigate::{Declared, Location};
 use detente_core::within::Within;
@@ -23,8 +23,8 @@ use gpui::component::input::{HoverProvider, Rope, RopeExt as _};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui::{
-    App, AppContext, AsyncApp, Div, Global, InteractiveElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Task, Window,
+    App, AppContext, AsyncApp, Div, EntityId, Global, InteractiveElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Task, Window,
 };
 use lsp_types::DiagnosticSeverity;
 
@@ -82,10 +82,30 @@ fn watched(root: &Path, cx: &mut App) -> Arc<Mutex<Option<DiskState>>> {
     watched.0.entry(root.to_owned()).or_default().clone()
 }
 
+/// The files of the work tree at `root` with unsaved edits in a view, but for the view `but`.
+fn edited(root: &Path, but: Option<EntityId>, cx: &App) -> HashSet<PathBuf> {
+    let views = crate::code::views(cx).into_iter();
+    let others = views.filter(|view| Some(view.entity_id()) != but);
+    let edited = others.flat_map(|view| {
+        let view = view.read(cx);
+        let here = view.rev.is_none() && view.repo().root() == root;
+        match here {
+            true => view.all_unsaved(cx),
+            false => Vec::new(),
+        }
+    });
+    edited.collect()
+}
+
 /// Reads the work tree at `root` and tells its servers what changed on disk since `last` was
-/// read, leaving out the files they have open, which they hear of by their text. The first
-/// read only remembers. Blocks.
-fn report_changes(root: &Path, last: &mut Option<DiskState>, servers: &Servers) {
+/// read: of a file they have open its text, which a view that does not show has not read again,
+/// unless it is `edited`. The first read only remembers. Blocks.
+fn report_changes(
+    root: &Path,
+    last: &mut Option<DiskState>,
+    servers: &Servers,
+    edited: &HashSet<PathBuf>,
+) {
     let read = Repo::discover(root).and_then(|repo| Ok((DiskState::read(&repo)?, repo)));
     let (now, repo) = match read {
         Ok(read) => read,
@@ -104,21 +124,64 @@ fn report_changes(root: &Path, last: &mut Option<DiskState>, servers: &Servers) 
             if let Err(error) = client.files_changed(&unopened) {
                 log::debug!("language server: {error}");
             }
+            for (path, _) in &changes {
+                if !client.is_open(path) || edited.contains(path) {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(root.join(path))
+                    && let Err(error) = client.sync(path, &text)
+                {
+                    log::debug!("language server: {error}");
+                }
+            }
         }
     }
     *last = Some(now);
 }
 
 /// What tells the servers of the work tree at `root` what changed on disk since they last heard, to
-/// run before one is asked for edits or places: they are else told every few seconds. It blocks.
-pub(crate) fn tell_changes(root: &Path, cx: &mut App) -> impl FnOnce() + Send + use<> {
+/// run before one is asked for edits or places: they are else told every few seconds. It blocks,
+/// and gives how the work tree was then, for [`unchanged_since`]. `asking` is the view that asks,
+/// if one does, which can not be read while it does, and its files with unsaved edits.
+pub(crate) fn tell_changes(
+    root: &Path,
+    asking: Option<(EntityId, Vec<PathBuf>)>,
+    cx: &mut App,
+) -> impl FnOnce() -> Option<DiskState> + Send + use<> {
     let (last, servers) = (watched(root, cx), servers(cx));
+    let mut edited = edited(root, asking.as_ref().map(|(view, _)| *view), cx);
+    edited.extend(asking.into_iter().flat_map(|(_, unsaved)| unsaved));
     let root = root.to_owned();
     move || {
-        if let Some(servers) = servers {
-            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-            report_changes(&root, &mut last, &servers);
-        }
+        let servers = servers?;
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        report_changes(&root, &mut last, &servers, &edited);
+        last.clone()
+    }
+}
+
+/// Refuses `edits`, which a server gave for the work tree at `root` as it was `before`, when a
+/// file of theirs that the server does not have open changed on disk since: they are of the text
+/// it had. Blocks.
+pub(crate) fn unchanged_since(
+    root: &Path,
+    before: Option<&DiskState>,
+    client: &Client,
+    edits: &[FileEdit],
+) -> Result<(), String> {
+    let Some(before) = before else {
+        return Ok(());
+    };
+    let repo = Repo::discover(root).map_err(|e| e.to_string())?;
+    let now = DiskState::read(&repo).map_err(|e| e.to_string())?;
+    let changes = changes_since(&repo, before, &now);
+    let is = |path: &Path| changes.iter().any(|(changed, _)| changed == path);
+    match (edits.iter()).find(|file| is(&file.path) && !client.is_open(&file.path)) {
+        Some(file) => Err(format!(
+            "{} changed meanwhile; try again",
+            file.path.display()
+        )),
+        None => Ok(()),
     }
 }
 
@@ -136,13 +199,18 @@ pub fn check_disk(cx: &mut App) {
 fn check_root(root: &Path, servers: Arc<Servers>, cx: &mut App) {
     let last = watched(root, cx);
     let root = root.to_owned();
-    cx.background_spawn(async move {
-        let mut last = match last.try_lock() {
-            Ok(last) => last,
-            Err(TryLockError::Poisoned(last)) => last.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
-        };
-        report_changes(&root, &mut last, &servers);
+    // The view that has a server started can not be read until it is done.
+    cx.spawn(async move |cx| {
+        let edited = cx.update(|cx| edited(&root, None, cx));
+        let checking = cx.background_executor().spawn(async move {
+            let mut last = match last.try_lock() {
+                Ok(last) => last,
+                Err(TryLockError::Poisoned(last)) => last.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
+            };
+            report_changes(&root, &mut last, &servers, &edited);
+        });
+        checking.await;
     })
     .detach();
 }
@@ -1199,7 +1267,7 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
     let servers = cx
         .update(|cx| servers(cx))
         .ok_or("language servers are off")?;
-    let tell = cx.update(|cx| tell_changes(&root, cx));
+    let tell = cx.update(|cx| tell_changes(&root, None, cx));
     cx.background_executor().spawn(async move { tell() }).await;
     let wait = cx.update(|cx| {
         cx.try_global::<IndexWait>()
@@ -1228,8 +1296,7 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
         });
         return Ok(published.await);
     };
-    let shown = cx.update(|cx| shown_text(&root, &path, cx));
-    let viewed = shown.is_some();
+    let (viewed, shown) = cx.update(|cx| shown_text(&root, &path, cx));
     let (at, file) = (root.clone(), path.clone());
     let asking = cx.background_executor().spawn(async move {
         let text = match shown {
@@ -1388,17 +1455,19 @@ fn hover_markdown(contents: lsp_types::HoverContents) -> String {
     }
 }
 
-/// The text a code view shows of work tree file `path` of the repository at `root`, with
-/// any unsaved edits.
-fn shown_text(root: &Path, path: &Path, cx: &App) -> Option<String> {
-    let instance = cx.try_global::<crate::instance::Instance>()?;
-    instance.windows.iter().find_map(|window| {
-        window.workspace.read(cx).tabs().find_map(|tab| {
-            let code = tab.view.code()?.read(cx);
-            let showing = code.rev.is_none() && code.repo().root() == root;
-            (showing && code.location.path == path).then(|| code.editor.read(cx).text().to_string())
-        })
-    })
+/// Whether a code view shows work tree file `path` of the repository at `root`, and its text
+/// with the unsaved edits of one that has any. Without, the file on disk is what there is, which a
+/// view that does not show has not read again.
+fn shown_text(root: &Path, path: &Path, cx: &App) -> (bool, Option<String>) {
+    let views = crate::code::views(cx).into_iter();
+    let views = views.filter(|view| {
+        let code = view.read(cx);
+        code.rev.is_none() && code.repo().root() == root && code.location.path == path
+    });
+    let views: Vec<_> = views.collect();
+    let edited = views.iter().find(|view| view.read(cx).keeps(path, cx));
+    let text = edited.map(|view| view.read(cx).editor.read(cx).text().to_string());
+    (!views.is_empty(), text)
 }
 
 /// Hovers from the server that reads the shown revision, if one does (NAVIGA-7).

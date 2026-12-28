@@ -7,6 +7,7 @@ use super::*;
 use crate::chrome::{PathText, name_text, path_text};
 use crate::excerpt::{self, Colors};
 use crate::find_bar::{matching_keys, matching_part};
+use detente_core::line_shift::LineShift;
 use gpui::component::spinner::Spinner;
 use gpui::component::tooltip::Tooltip;
 use gpui::{
@@ -79,8 +80,32 @@ pub(super) struct Files {
     /// The file shown.
     shown: PathBuf,
     edited: HashMap<PathBuf, String>,
+    edits: Edits,
     /// How much of a line a row has room for, about, in characters.
     room: usize,
+}
+
+/// What is on disk of each file with unsaved edits, and its text with them.
+#[derive(Default)]
+pub(super) struct Edits(HashMap<PathBuf, (String, String)>);
+
+impl Edits {
+    /// Has `found`, places in the files on disk, be where their lines are with the edits.
+    pub(super) fn follow(&self, found: &mut [Location]) {
+        let mut shifts: HashMap<PathBuf, LineShift> = HashMap::new();
+        for place in found {
+            if let Some((disk, text)) = self.0.get(&place.path) {
+                let shift = (shifts.entry(place.path.clone()))
+                    .or_insert_with(|| LineShift::between(disk, text));
+                place.line = shift.nearest(place.line);
+            }
+        }
+    }
+
+    pub(super) fn followed(&self, mut found: Vec<Location>) -> Vec<Location> {
+        self.follow(&mut found);
+        found
+    }
 }
 
 /// The files of a picker's choices as read, and each choice's line.
@@ -160,7 +185,8 @@ impl Files {
         Ok(self.searched(found, Vec::new()))
     }
 
-    fn searched(self, found: detente_core::navigate::Found, left: Vec<PathBuf>) -> Searched {
+    fn searched(self, mut found: detente_core::navigate::Found, left: Vec<PathBuf>) -> Searched {
+        self.edits.follow(&mut found.text);
         let places: Vec<Location> = places(&found.files).chain(found.text.clone()).collect();
         let texts = self.read(&places);
         Searched { found, left, texts }
@@ -226,6 +252,18 @@ impl CodeView {
             })
     }
 
+    /// The unsaved edits of the shown file and of those navigated away from.
+    pub(super) fn kept_edits(&self, cx: &App) -> Edits {
+        let left = self.unsaved.iter().filter(|(_, (disk, text))| disk != text);
+        let mut edits: HashMap<_, _> = left.map(|(at, kept)| (at.clone(), kept.clone())).collect();
+        if self.modified(cx) {
+            let disk = self.stale.as_ref().map_or(&self.saved, |stale| &stale.text);
+            let text = self.editor.read(cx).text().to_string();
+            edits.insert(self.shown.borrow().clone(), (disk.clone(), text));
+        }
+        Edits(edits)
+    }
+
     /// Where the picker reads its files.
     pub(super) fn files(&self, cx: &App) -> Files {
         let mut edited: HashMap<PathBuf, String> = (self.unsaved.iter())
@@ -238,6 +276,7 @@ impl CodeView {
             rev: self.rev.clone(),
             shown: self.location.path.clone(),
             edited,
+            edits: self.kept_edits(cx),
             room: self.room(cx),
         }
     }

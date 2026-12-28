@@ -212,13 +212,18 @@ impl DefinitionProvider for Definitions {
             return cx.spawn(async move |cx| {
                 cx.background_executor().timer(HOVER_DELAY).await;
                 let (found, read) = cx.background_executor().spawn(search).await;
-                let (by_name, places) = found.map_err(anyhow::Error::msg)?;
+                let (by_name, mut places) = found.map_err(anyhow::Error::msg)?;
                 if places.is_empty() {
                     let now = cx.background_executor().now();
                     *without.borrow_mut() = Some((hovered, now));
                     return Ok(Vec::new());
                 }
-                let _ = view.update(cx, |view, _| view.read_ahead = read);
+                let _ = view.update(cx, |view, cx| {
+                    view.read_ahead = read;
+                    if by_name.is_some() {
+                        view.kept_edits(cx).follow(&mut places);
+                    }
+                });
                 Ok(ranked(places, &here, name, by_name, &shared))
             });
         }
@@ -235,9 +240,12 @@ impl DefinitionProvider for Definitions {
                     view.search_id
                 })
                 .unwrap_or_default();
-            let (found, read) = search.await;
+            let (mut found, read) = search.await;
             let current = view
                 .update(cx, |view, cx| {
+                    if let Ok((Some(_), places)) = &mut found {
+                        view.kept_edits(cx).follow(places);
+                    }
                     let current = view.search_id == id;
                     if current {
                         view.searching = None;
@@ -1263,6 +1271,7 @@ impl CodeView {
         };
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
         let (client, path, text, offset) = self.at_cursor(cx);
+        let edits = self.kept_edits(cx);
         let found = cx.background_spawn(async move {
             if !ask.searched() {
                 return crate::lsp::ask_server(client.ok(), ask, &path, &text, offset)
@@ -1271,7 +1280,7 @@ impl CodeView {
             match client.and_then(|client| crate::lsp::ask(&client, ask, &path, &text, offset)) {
                 Ok(found) => Ok((None, found)),
                 Err(why) => (repo.references(rev.as_deref(), &query))
-                    .map(|found| (Some(why), found))
+                    .map(|found| (Some(why), edits.followed(found)))
                     .map_err(|e| e.to_string()),
             }
         });
@@ -1330,13 +1339,15 @@ impl CodeView {
         };
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
         let (client, path, text, offset) = self.at_cursor(cx);
+        let edits = self.kept_edits(cx);
         let found = cx.background_spawn(async move {
             let asked = client.and_then(|client| {
                 crate::lsp::ask(&client, Ask::Definitions, &path, &text, offset)
             });
             match asked {
                 Ok(found) => Ok((None, found)),
-                Err(why) => (repo.definitions(rev.as_deref(), &query)).map(|f| (Some(why), f)),
+                Err(why) => (repo.definitions(rev.as_deref(), &query))
+                    .map(|found| (Some(why), edits.followed(found))),
             }
         });
         self.search_id += 1;
@@ -2764,6 +2775,10 @@ impl CodeView {
             return false;
         }
         self.drop_restored(cx);
+        if self.previewing() {
+            // Its pictures are files too.
+            cx.notify();
+        }
         let path = self.shown.borrow().clone();
         // Not read again while its size and time stay, once they have settled.
         let stamp = self.disk_stamp_of(&path);
@@ -2773,14 +2788,14 @@ impl CodeView {
         if settled && stamp == self.disk_stamp && !undone {
             return false;
         }
-        self.disk_stamp = stamp;
+        let was = std::mem::replace(&mut self.disk_stamp, stamp);
         // A missing file has no stamp: nothing to read until it is back.
         if self.gone && stamp.is_none() && self.missing(&path) {
             return false;
         }
         if self.unreadable.is_some() {
-            // Shown once it reads as text.
-            return self.repo.read(None, &path).is_ok()
+            // Shown once it reads as text, and a picture as it is now.
+            return (was != stamp || self.repo.read(None, &path).is_ok())
                 && self.show(self.location.clone(), window, cx);
         }
         let Ok(disk) = self.repo.read(None, &path) else {

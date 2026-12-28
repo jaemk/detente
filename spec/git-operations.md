@@ -104,6 +104,8 @@ During a merge, cherry-pick, or revert the box holds the message git prepared
 (`Repo::prepared_message`), unless something is written there. It is put there once, is not unsent
 until it is changed, and is taken away when the operation ends elsewhere. A merge that changes no
 file from `HEAD` can be committed too (`crates/detente-gui/tests/staging.rs`).
+With nothing in progress the box starts with what `commit.template` has, without its comments
+(`Repo::message_template`), and a message that is only that is refused.
 
 ## GITOPS-3 Remotes
 
@@ -206,7 +208,8 @@ message) and deletes one there, saying what it was at (`Repo::delete_tag`), neit
 BRANCH to Here... moves the branch checked out (`Repo::reset_to`), after a question that says how many
 commits it leaves behind and how many of those no other ref has (`Repo::left_by`). Keep Changes is
 `git reset --soft`: what they changed is staged. Drop Changes, and a move forward, is
-`git reset --keep`, which is refused when it would lose changes that are not committed. Neither is done
+`git reset --keep`, which is refused when it would lose changes that are not committed, and before that
+when some are only staged, as git would drop those. Neither is done
 while an operation is in progress, nor once another branch is checked out or this one is at another commit than
 when it was asked about.
 
@@ -229,6 +232,12 @@ the branch it was merged into.
 
 With `rerere.autoupdate` git resolves conflicts it saw before and stages them, and still stops. That is
 left in progress too, to be looked at and continued: the conflict view opens with no files and says so.
+Without it git leaves such a file unmerged with the resolution in it: the conflict view shows its
+conflicts settled as that has them (`Repo::not_resolved_before`, from `git rerere remaining`).
+
+A cherry-pick or revert of several commits is in progress while `sequencer/todo` has any left, also when
+the one it stopped on was committed by hand. A message typed where a rebase stopped to `edit` a commit
+amends that before it goes on.
 
 With `rebase.autoStash` or `merge.autoStash` git stashes the changes that are not committed and puts
 them back at the end. When they conflict then, git says so only on its standard error and exits 0:

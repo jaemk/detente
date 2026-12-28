@@ -294,6 +294,7 @@ impl DiffView {
         // In the order of the files.
         let paths: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
         let (id, number) = (pull.id.clone(), pull.number);
+        let head = Some(pull.head_oid.clone()).filter(|head| !head.is_empty());
         for path in &paths {
             self.forget_waiting_mark(path, cx);
         }
@@ -302,7 +303,9 @@ impl DiffView {
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let (sending, order) = (paths.clone(), paths);
         let sent = crate::busy::spawn("Saving the viewed marks...", cx, async move {
-            send_all(connect, |client| client.view_all(&id, &sending))
+            send_all(connect, |client| {
+                client.view_all(&id, &sending, head.as_deref())
+            })
         });
         cx.spawn(async move |this, cx| {
             let (sent, error) = sent.await;

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use detente_core::github::with_dark_pictures;
 use detente_core::navigate::Location;
@@ -31,11 +31,12 @@ const TOP: Pixels = px(8.);
 enum PictureFile {}
 
 impl Asset for PictureFile {
-    type Source = (PathBuf, PathBuf);
+    /// With its size and time, for one that changes to be read again.
+    type Source = (PathBuf, PathBuf, Option<(u64, SystemTime)>);
     type Output = Result<Arc<RenderImage>, ImageCacheError>;
 
     fn load(
-        (root, path): Self::Source,
+        (root, path, _): Self::Source,
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let read = ImageAssetLoader::load(Resource::from(root.join(&path)), cx);
@@ -47,6 +48,17 @@ impl Asset for PictureFile {
             read.await
         }
     }
+}
+
+/// The picture at `path` in the repository at `root`, once it is read.
+fn picture_file(
+    (root, path): &(PathBuf, PathBuf),
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let meta = std::fs::metadata(root.join(path)).ok();
+    let stamp = meta.and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+    window.use_asset::<PictureFile>(&(root.clone(), path.clone(), stamp), cx)
 }
 
 /// Whether the picture at `path` in the repository at `root` can be read whole, else why not. A
@@ -80,11 +92,11 @@ fn image(root: &Path, from: &Path, uri: &gpui::SharedUri) -> ImageSource {
                 true => &dark,
                 false => &light,
             };
-            window.use_asset::<PictureFile>(shown, cx)
+            picture_file(shown, window, cx)
         })),
-        (Ok(file), Err(_)) => ImageSource::Custom(Arc::new(move |window, cx| {
-            window.use_asset::<PictureFile>(&file, cx)
-        })),
+        (Ok(file), Err(_)) => {
+            ImageSource::Custom(Arc::new(move |window, cx| picture_file(&file, window, cx)))
+        }
         // What is on the web tells its versions apart itself.
         (Err(_), _) => crate::web_pictures::source(uri),
     }

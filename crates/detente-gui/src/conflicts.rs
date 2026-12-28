@@ -271,7 +271,7 @@ pub struct ConflictView {
     /// The repository's index file, checked for changes made outside the view (CONFLI-1).
     index: Option<std::path::PathBuf>,
     /// The index file's size and time when last checked.
-    index_stamp: watch::Stamp,
+    index_stamp: Option<watch::Watched>,
 }
 
 /// What a choice taken back gives back.
@@ -1218,7 +1218,10 @@ impl ConflictView {
             }
             Step::Skip | Step::Abort => {}
         }
-        self.spawn_step(repo, op, step, None, cx);
+        // What is typed in the box counts, however it is continued.
+        let typed = self.message.as_ref().filter(|_| step == Step::Continue);
+        let typed = typed.map(|input| input.read(cx).value().trim().to_owned());
+        self.spawn_step(repo, op, step, typed.filter(|typed| !typed.is_empty()), cx);
     }
 
     /// Continues as the view's Continue does (CONFLI-3): the first press shows the message git
@@ -1378,6 +1381,16 @@ impl ConflictView {
         cx: &mut App,
     ) {
         self.busy = false;
+        if let Err(error) = &done
+            && step != Step::Continue
+            && (reading.operation, &reading.commits) == (self.operation, &self.commits)
+        {
+            // Nothing was done: what was settled stays.
+            let why = error.to_string();
+            self.reread(reading, cx);
+            self.status = why;
+            return;
+        }
         // On to another commit: what stopped it are that one's conflicts.
         let moved = self.commits.1 != reading.commits.1;
         let now = reading.operation;

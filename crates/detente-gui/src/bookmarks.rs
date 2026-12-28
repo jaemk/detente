@@ -212,6 +212,18 @@ pub(crate) fn remove(root: &Path, ids: &[u64], cx: &mut App) {
     }
 }
 
+/// Has those of the work tree at `root` that are in the files at or in `from`, moved to `to`, go
+/// with them.
+pub(crate) fn follow_paths(root: &Path, from: &Path, to: &Path, cx: &mut App) {
+    change(root, cx, |marks| {
+        for (_, mark) in marks.iter_mut().filter(|(_, mark)| mark.rev.is_none()) {
+            if let Some(path) = detente_core::files::moved(&mark.path, from, to) {
+                mark.path = path;
+            }
+        }
+    });
+}
+
 /// Where what a view shows is kept: its repository's root, and the revision.
 fn place(repo: &Repo, rev: Option<&str>) -> Option<(PathBuf, Option<String>)> {
     let kept = Bookmark::keeps(rev) && !repo.root().as_os_str().is_empty();

@@ -9,6 +9,7 @@ use detente_core::diff::Row;
 use detente_core::github::{
     self, BodyPart, Client, Failure, NewThread, PullState, ReviewEvent, ReviewThread, Side,
 };
+use detente_core::line_shift::Version;
 use detente_core::outbox::{self, Sending, Write};
 use detente_core::unsent::CommentOn;
 use gpui::component::button::{Button, ButtonVariants};
@@ -495,6 +496,15 @@ impl DiffView {
             .ok_or_else(|| format!("{} is not among the pull request's changes", path.display()))
     }
 
+    /// The rows of `rows` a comment can be on: in a part of the pull request's changes not those
+    /// removed, whose numbers are of the commit the part starts from.
+    fn rows_to_comment(&self, rows: std::ops::Range<usize>) -> Vec<Row> {
+        let part = self.pr.full_range.is_some();
+        (self.diff.rows[rows].iter().copied())
+            .filter(|row| !part || !matches!(row, Row::Removed { .. }))
+            .collect()
+    }
+
     fn show_draft(
         &mut self,
         rows: std::ops::Range<usize>,
@@ -611,7 +621,7 @@ impl DiffView {
     /// `suggestion` block, which GitHub offers to commit (REVIEW-4). Refused on old lines.
     pub fn suggest(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let rows = self.drafting.clone().ok_or("no comment box is open")?;
-        let thread = new_thread("", &self.diff.rows[rows.clone()], "")?;
+        let thread = new_thread("", &self.rows_to_comment(rows.clone()), "")?;
         if thread.side == Side::Left {
             return Err("a suggestion replaces new lines, and the last line is removed".into());
         }
@@ -665,7 +675,7 @@ impl DiffView {
                 start_side: None,
                 body: body.clone(),
             },
-            false => new_thread(&path, &self.diff.rows[rows.clone()], &body)?,
+            false => new_thread(&path, &self.rows_to_comment(rows.clone()), &body)?,
         };
         let sent_body = body;
         let path = Some(PathBuf::from(&new.path));
@@ -777,7 +787,16 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         let (new, old) = self.row_lines(rows.clone());
+        self.follow_notes();
+        if self.rev.is_none()
+            && let Some(text) = self.new_text(self.path())
+        {
+            let path = self.path().to_path_buf();
+            self.noted_in.insert(path, Version::of(text));
+        }
         let note = super::AgentNote {
+            of: (self.base.clone(), self.rev.clone()),
+            sent: new.or(old),
             path: self.path().to_path_buf(),
             new,
             old,
@@ -1235,7 +1254,7 @@ impl DiffView {
         } else {
             "new comment"
         };
-        let lines = match new_thread(&path, &self.diff.rows[rows], &self.draft_text(cx)) {
+        let lines = match new_thread(&path, &self.rows_to_comment(rows), &self.draft_text(cx)) {
             _ if on_file => format!("{what} on the file"),
             Ok(new) => {
                 let side = match new.side {

@@ -138,12 +138,18 @@ impl DiffView {
             .borrow_mut()
             .insert(path.to_path_buf(), seen);
         let at = self.repo.root().join(path);
-        let read = cx.background_spawn(async move { (stamp_of(&at), hash_of(&at)) });
+        let shown = self.shown_stamp.filter(|_| path == self.path());
+        let read = cx.background_spawn(async move {
+            // One that changed since it was shown was not read as it is.
+            let changed = shown.is_some() && super::stamp(&at) != shown;
+            (stamp_of(&at), hash_of(&at), changed)
+        });
         let (marks, path) = (self.viewed_marks.clone(), path.to_path_buf());
         cx.spawn(async move |this, cx| {
-            let (stamp, hash) = read.await;
+            let (stamp, hash, changed) = read.await;
             if let Some(seen) = marks.borrow_mut().get_mut(&path) {
-                (seen.hash, seen.stamp) = (Some(hash), stamp);
+                let hash = if changed { !hash } else { hash };
+                (seen.hash, seen.stamp, seen.changed) = (Some(hash), stamp, changed);
             }
             let _ = this.update(cx, |this, cx| this.keep_tree_marks(cx));
         })

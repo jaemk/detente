@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::git::{Error, Repo};
-use crate::operation::Started;
+use crate::operation::{COMMENT_MARKS, Operation, Started};
 
 /// What the rebase does with a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +163,12 @@ impl Repo {
                 let parent = format!("{from}^");
                 match self.has_commit(&parent) {
                     true => Some(text(&["rev-parse", &parent])?),
+                    // As a commit without a parent it would share no history with any other.
+                    false if self.shallow().contains(&text(&["rev-parse", from])?) => {
+                        return Err("the commits before that one are not here, as the clone is \
+                                    shallow: fetch them first, or begin at the next one"
+                            .into());
+                    }
                     false => None,
                 }
             }
@@ -172,7 +178,16 @@ impl Repo {
                 let onto = known.ok_or(
                     "the branch has no upstream: choose the first commit in the commit graph",
                 )?;
-                Some(text(&["merge-base", onto, "HEAD"])?)
+                let shared = text(&["merge-base", onto, "HEAD"]).map_err(|why| match &*why {
+                    "" => match self.shallow().is_empty() {
+                        true => "the branch and its upstream have no commit in common".into(),
+                        false => "the commit the branch and its upstream have in common is not \
+                                  here: the clone is shallow, so fetch the older commits first"
+                            .to_owned(),
+                    },
+                    _ => why,
+                })?;
+                Some(shared)
             }
         };
         let range = match &base {
@@ -186,7 +201,8 @@ impl Repo {
                 &merges[..8]
             ));
         }
-        let unpushed = text(&["rev-list", &range, "--not", "--remotes"])?;
+        let seen = format!("--glob={}*", crate::github::SEEN);
+        let unpushed = text(&["rev-list", &range, "--not", "--remotes", &seen])?;
         let mut branches = self.other_branches().map_err(|e| e.message)?;
         let format = format!("--format=%H%x00%an%x00%B{END}");
         let log = text(&[
@@ -290,7 +306,17 @@ impl Repo {
         std::fs::write(&todo, text).map_err(|e| failed(e.to_string()))?;
         // git runs this with the path of its own list after it.
         let editor = format!("cp {}", quoted(&todo.to_string_lossy()));
-        let args = [
+        let mark = self.free_mark(plan);
+        if let Some(mark) = &mark {
+            let kept = format!("{}\n{mark}\n", plan.head);
+            std::fs::write(dir.join("mark"), kept).map_err(|e| failed(e.to_string()))?;
+        }
+        let commented = mark.as_ref().map(|mark| format!("core.commentChar={mark}"));
+        let mut args = match &commented {
+            Some(mark) => vec!["-c", mark],
+            None => Vec::new(),
+        };
+        args.extend([
             "-c",
             moving(plan.moves_branches),
             "rebase",
@@ -301,7 +327,7 @@ impl Repo {
             // One that changes nothing any more is kept: nothing goes unless dropped.
             "--empty=keep",
             plan.base.as_deref().unwrap_or("--root"),
-        ];
+        ]);
         let env = [("GIT_SEQUENCE_EDITOR", Path::new(&editor))];
         match self.git_with(&args, &env, &[]) {
             Ok(_) => {
@@ -313,8 +339,43 @@ impl Repo {
                 });
                 Ok(self.with_moved(done, &plan.others()))
             }
-            Err(error) => self.stopped(error).map_err(failed),
+            Err(error) => {
+                let stopped = self.stopped(error).map_err(failed);
+                // Git's notes have that mark, which git run elsewhere would not take for any.
+                if let (Ok(Started::Conflicts), Some(mark)) = (&stopped, &mark)
+                    && let Ok(Some(message)) = self.without_notes(Operation::Rebase, mark)
+                {
+                    let _ = self.set_message(Operation::Rebase, &message);
+                }
+                stopped
+            }
         }
+    }
+
+    /// What is to start git's comments while `plan` is rebased, when a message has lines that start
+    /// with what does now: git takes those out of the messages of commits it joins.
+    fn free_mark(&self, plan: &Plan) -> Option<String> {
+        let used = |mark: &str| {
+            let messages = plan.steps.iter().map(|step| match &step.action {
+                Action::Reword(message) => message,
+                _ => &step.message,
+            });
+            messages
+                .flat_map(|m| m.lines())
+                .any(|line| line.starts_with(mark))
+        };
+        if !used(&self.comment_mark()) {
+            return None;
+        }
+        (COMMENT_MARKS.into_iter().find(|mark| !used(mark))).map(str::to_owned)
+    }
+
+    /// The mark [`Self::rebase`] chose for the rebase in progress.
+    pub(crate) fn planned_mark(&self) -> Option<String> {
+        let kept = self.git_path("detente/rebase/mark").ok()?;
+        let kept = std::fs::read_to_string(kept).ok()?;
+        let (head, mark) = kept.trim_end().split_once('\n')?;
+        (self.began_at(Operation::Rebase).as_deref() == Some(head)).then(|| mark.to_owned())
     }
 
     /// The file with the message of the commit the rebase stopped on, when [`Self::rebase`]
@@ -334,7 +395,6 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operation::Operation;
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
@@ -437,6 +497,76 @@ mod tests {
         let message = git(&d, &["log", "-1", "--format=%B"]);
         assert!(message.contains("about three"), "{message}");
         assert!(message.contains("$HOME"), "{message}");
+    }
+
+    #[test]
+    fn joined_commits_keep_lines_like_comments() {
+        let (_dir, d, repo) = repo();
+        commit(&d, "one", "1", "#12 first\n\n; and #include");
+        commit(&d, "two", "2", "#13 second");
+        commit(&d, "one", "3", "#14 third\n\n# more");
+        let message = |rev: &str| git(&d, &["log", "-1", "--format=%B", rev]);
+        let kept = [
+            "#12 first",
+            "; and #include",
+            "#13 second",
+            "#14 third",
+            "# more",
+        ];
+        let mut plan = repo.rebase_plan(Some("HEAD~2")).unwrap();
+        plan.steps[1].action = Action::Squash;
+        plan.steps[2].action = Action::Squash;
+        done(repo.rebase(&plan));
+        let joined = message("HEAD");
+        assert!(kept.iter().all(|line| joined.contains(line)), "{joined}");
+        assert!(!joined.contains("combination"), "{joined}");
+
+        // Also when it stops for a conflict on the way.
+        commit(&d, "one", "4", "#15 fourth");
+        commit(&d, "one", "5", "#16 fifth");
+        commit(&d, "two", "6", "#17 sixth");
+        let mut plan = repo.rebase_plan(Some("HEAD~2")).unwrap();
+        plan.steps.swap(0, 1);
+        plan.steps[1].action = Action::Squash;
+        plan.steps[2].action = Action::Squash;
+        assert!(matches!(repo.rebase(&plan), Ok(Started::Conflicts)));
+        let mut stops = 0;
+        while let Some(op) = repo.operation() {
+            stops += 1;
+            std::fs::write(d.join("one"), format!("both {stops}")).unwrap();
+            git(&d, &["add", "."]);
+            let message = repo.operation_message(op).unwrap().unwrap();
+            assert!(!message.contains("combination"), "{message}");
+            let _ = repo.continue_with(op, &message);
+        }
+        let joined = message("HEAD");
+        let kept = ["#15 fourth", "#16 fifth", "#17 sixth"];
+        assert!(kept.iter().all(|line| joined.contains(line)), "{joined}");
+        assert!(!joined.contains("combination"), "{joined}");
+    }
+
+    #[test]
+    fn a_shallow_clone_is_not_cut_off_from_its_history() {
+        let (dir, d, _) = repo();
+        git(&d, &["branch", "old", "HEAD~3"]);
+        let url = format!("file://{}", d.display());
+        let args = [
+            "clone",
+            "-q",
+            "--depth=2",
+            "--no-single-branch",
+            &url,
+            "shallow",
+        ];
+        git(dir.path(), &args);
+        let cut = dir.path().join("shallow");
+        let repo = Repo::discover(&cut).unwrap();
+        let refused = repo.rebase_plan(Some("HEAD~")).unwrap_err();
+        assert!(refused.contains("shallow"), "{refused}");
+        assert_eq!(repo.rebase_plan(Some("HEAD")).unwrap().steps.len(), 1);
+        git(&cut, &["branch", "-q", "--set-upstream-to=origin/old"]);
+        let refused = repo.rebase_plan(None).unwrap_err();
+        assert!(refused.contains("in common is not here"), "{refused}");
     }
 
     #[test]

@@ -453,7 +453,17 @@ impl RunTab {
                 .child(crate::chrome::login(actor).to_owned())
         });
         let event = Some(run.event.replace('_', " ")).filter(|event| !event.is_empty());
-        let attempt = (run.attempt > 1).then(|| format!("attempt {}", run.attempt));
+        let attempt = (run.attempt > 1).then(|| {
+            let url = format!("{}/attempts/{}", self.url(), run.attempt - 1);
+            (div().id("run-attempts").flex_none().cursor_pointer())
+                .debug_selector(|| "run-attempts".into())
+                .hover(move |d| d.text_color(foreground))
+                .tooltip(|window, cx| {
+                    Tooltip::new("Open the attempt before it in the browser").build(window, cx)
+                })
+                .child(format!("attempt {}", run.attempt))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        });
         h_flex()
             .flex_wrap()
             .gap_x_3()
@@ -469,7 +479,7 @@ impl RunTab {
             .children(actor)
             .child(crate::chrome::ago(&run.started_at))
             .children(took_in_all(page).map(|took| fact(Some(IconName::Clock), took)))
-            .children(attempt.map(|attempt| fact(None, attempt)))
+            .children(attempt)
             .into_any_element()
     }
 

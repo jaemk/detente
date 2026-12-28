@@ -1193,13 +1193,14 @@ impl DiffView {
         }
         file.viewed = now;
         let (id, number) = (pull.id.clone(), pull.number);
+        let head = Some(pull.head_oid.clone()).filter(|head| !head.is_empty());
         self.forget_waiting_mark(&shown, cx);
         self.pr.sync_error = None;
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
-        let path = shown.clone();
+        let (path, read) = (shown.clone(), head);
         let sent = crate::busy::spawn("Saving the viewed mark...", cx, async move {
-            connect.client()?.set_viewed(&id, &path, viewed)
+            (connect.client()?).set_viewed(&id, &path, viewed, read.as_deref())
         });
         cx.spawn(async move |this, cx| {
             let sent = sent.await;
@@ -1238,14 +1239,27 @@ impl DiffView {
     pub fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
         let path = self.path().to_path_buf();
         let viewed = self.viewed(&path) == Some(Viewed::Viewed);
-        let result = self.check_viewed(&path, !viewed, cx);
+        let result = match viewed || self.shows_whole() {
+            true => self.check_viewed(&path, !viewed, cx),
+            false => {
+                Err("these are not all the file's changes: show all commits to mark it".into())
+            }
+        };
         self.report(result, cx);
     }
 
     /// Marks the shown file viewed and shows the next listed one that is not (REVIEW-3), around
-    /// the list's end.
+    /// the list's end. Of some commits' changes it marks none, as others can have changed the file
+    /// too, and shows the next listed one.
     pub fn mark_viewed_and_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.selected;
+        if !self.shows_whole() {
+            let next = self.listed(cx).into_iter().find(|&i| i > shown);
+            return match next {
+                Some(next) => self.select_later(next, false, window, cx),
+                None => self.say_done("no file after this one", cx),
+            };
+        }
         // Listed before it is marked: a list of only unviewed files leaves it out after.
         let mut listed = self.listed(cx);
         let after = listed.iter().filter(|&&i| i <= shown).count();

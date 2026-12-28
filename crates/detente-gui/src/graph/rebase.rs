@@ -46,6 +46,18 @@ impl Planning {
         }
     }
 
+    /// Whether the message in the box is another than the one it was opened with.
+    fn is_writing(&self, cx: &gpui::App) -> bool {
+        self.wording.as_ref().is_some_and(|(hash, input)| {
+            let step = self.plan.steps.iter().find(|step| step.hash == *hash);
+            let had = step.map(|step| match &step.action {
+                Action::Reword(message) => message,
+                _ => &step.message,
+            });
+            had.is_none_or(|had| input.read(cx).value().trim() != had.trim())
+        })
+    }
+
     /// Moves the commit at `from` to `to`, which stays selected.
     fn shift(&mut self, from: usize, to: usize) {
         if from.max(to) < self.plan.steps.len() {
@@ -161,8 +173,22 @@ impl GraphView {
         });
     }
 
+    /// Whether commits listed were edited, or a message is being written, and not rebased yet.
+    pub(crate) fn has_edited_plan(&self, cx: &gpui::App) -> bool {
+        (self.planning.as_ref().filter(|p| !p.running))
+            .is_some_and(|p| p.plan != p.read || p.is_writing(cx))
+    }
+
     /// Opens a box with the selected commit's message; secondary-enter in it takes it.
     fn reword(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What is written in the box of another commit is that one's.
+        if self
+            .planning
+            .as_ref()
+            .is_some_and(|p| !p.running && p.is_writing(cx))
+        {
+            self.reworded(window, cx);
+        }
         let Some(planning) = self.planning.as_mut().filter(|p| !p.running) else {
             return;
         };
@@ -629,7 +655,7 @@ impl GraphView {
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {
                 // One key does not drop what was edited.
-                match this.planning.as_ref().is_some_and(|p| p.plan != p.read) {
+                match this.has_edited_plan(cx) {
                     true => this.edit(cx, |planning| {
                         planning.error = Some("click Cancel to drop these edits".into())
                     }),

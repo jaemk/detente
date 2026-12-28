@@ -113,19 +113,20 @@ impl Workspace {
                 let Some(list) = list else {
                     return;
                 };
+                let in_front = list.inbox.shown && list.tab == ListTab::ForYou;
                 list.inbox.loading = false;
                 match read {
                     Ok((mut notices, more)) => {
                         notices.retain(|n| !list.inbox.finished.contains(&key(n)));
                         let notices = by_repository(notices);
-                        let at = (list.cursor.filter(|_| list.inbox.shown))
+                        let at = (list.cursor.filter(|_| in_front))
                             .and_then(|at| Some((at, list.inbox.notices.get(at)?.id.clone())));
                         let some = !notices.is_empty();
                         if let Some((at, id)) = at {
                             // The keys stay at the notification they were at.
                             list.cursor = (notices.iter().position(|n| n.id == id))
                                 .or(some.then(|| at.min(notices.len() - 1)));
-                        } else if list.inbox.shown {
+                        } else if in_front {
                             list.cursor = list.cursor.filter(|_| some).map(|_| 0);
                         }
                         list.inbox.notices = notices;
@@ -235,6 +236,10 @@ impl Workspace {
                     // It takes them again.
                     if inbox.error.take().is_some() {
                         cx.notify();
+                    }
+                    // There are more than were read.
+                    if inbox.notices.is_empty() && inbox.more {
+                        this.read_inbox(false, cx);
                     }
                     return;
                 };

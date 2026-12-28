@@ -71,6 +71,15 @@ impl DiffView {
         self.local() || (self.pull.is_some() && self.pr.full_range.is_none())
     }
 
+    /// Whether the user who read the shown file's changes has seen it as it is now: they are all
+    /// there are, or those since they last did.
+    pub(super) fn shows_whole(&self) -> bool {
+        let to_head = |full: &(String, Option<String>)| full.1 == self.rev;
+        self.marks_read()
+            || self.pull.is_none()
+            || (self.pr.since.is_some() && self.pr.full_range.as_ref().is_some_and(to_head))
+    }
+
     /// Finds which of the shown file's hunks are marked read, and drops the marks of those it no
     /// longer has.
     pub(super) fn find_read(&mut self) {

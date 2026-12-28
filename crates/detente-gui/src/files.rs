@@ -418,6 +418,7 @@ impl Workspace {
                 for (_, view) in self.views_in(root, from, cx) {
                     view.update(cx, |view, cx| view.follow(from, to, window, cx));
                 }
+                crate::bookmarks::follow_paths(root, from, to, cx);
                 crate::code::follow_paths(root, from, to, cx);
             }
             Change::Trash(path) => {

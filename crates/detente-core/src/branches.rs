@@ -442,6 +442,13 @@ impl Repo {
         if self.head_id().as_ref() != Some(&left.at) {
             return Err(failed(format!("it is not at {was} any more")));
         }
+        // What is staged goes with it, which is only here when the file is another since.
+        if !keep && let Some(path) = self.staged_only().map_err(|e| failed(plain(e)))? {
+            return Err(failed(format!(
+                "what is staged of {path} would be lost, as the file was changed since. Stage it \
+                 again, commit, or stash first"
+            )));
+        }
         let how = if keep { "--soft" } else { "--keep" };
         self.git(&["reset", "--quiet", how, rev, "--"])
             .map_err(|e| {
@@ -454,6 +461,19 @@ impl Repo {
                 }
             })?;
         Ok(format!("reset to {short}, was at {was}"))
+    }
+
+    /// A file whose staged version is neither the last commit's nor the work tree's.
+    fn staged_only(&self) -> Result<Option<String>, Error> {
+        let out = self.git(&["status", "--porcelain", "-z", "--no-renames", "-uno"])?;
+        let out = String::from_utf8_lossy(&out);
+        // `XY PATH`: X is the index against `HEAD`, Y the work tree against the index.
+        let both = |entry: &&str| {
+            let mut state = entry.chars();
+            state.next().is_some_and(|x| !" D?".contains(x)) && state.next() != Some(' ')
+        };
+        Ok((out.split('\0').filter(|entry| entry.len() > 3).find(both))
+            .map(|entry| entry[3..].to_owned()))
     }
 
     /// Takes back commit `oid`, the last one: the branch goes to the one before it, and what it
@@ -1458,6 +1478,13 @@ mod tests {
         assert_eq!(at("main"), first);
         assert_eq!(git(d, &["status", "--porcelain"]), "?? b");
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "one\n");
+        // Nor is what is staged and nowhere else, in a file no commit changed.
+        git(d, &["add", "b"]);
+        std::fs::remove_file(d.join("b")).unwrap();
+        let refused = reset(&third, false).unwrap_err();
+        assert!(refused.contains("staged of b"), "{refused}");
+        assert_eq!(at("main"), first);
+        git(d, &["checkout", "-q", "--", "b"]);
         // Forward too.
         reset(&third, false).unwrap();
         assert_eq!(at("main"), third);

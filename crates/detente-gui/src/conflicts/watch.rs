@@ -24,6 +24,25 @@ fn stamp(path: &Path) -> Stamp {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+/// What git keeps beside the index while an operation is in progress. `git merge --quit` leaves the
+/// index as it is.
+const IN_PROGRESS: [&str; 6] = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+];
+
+/// The index's stamp, and which of [`IN_PROGRESS`] there are.
+pub(super) type Watched = (Stamp, [bool; 6]);
+
+fn watched(index: &Path) -> Watched {
+    let there = |name: &str| index.with_file_name(name).exists();
+    (stamp(index), IN_PROGRESS.map(there))
+}
+
 /// What the view shows of the repository.
 pub(super) struct Reading {
     pub session: Result<Session, git::Error>,
@@ -58,7 +77,7 @@ impl ConflictView {
         let Some(index) = self.repo.as_ref().and_then(|r| r.index_path().ok()) else {
             return;
         };
-        self.index_stamp = stamp(&index);
+        self.index_stamp = Some(watched(&index));
         self.index = Some(index);
         cx.spawn(async move |this, cx| {
             loop {
@@ -81,7 +100,7 @@ impl ConflictView {
         if self.busy {
             return None;
         }
-        let now = stamp(self.index.as_deref()?);
+        let now = Some(watched(self.index.as_deref()?));
         if now == self.index_stamp {
             return None;
         }
@@ -105,7 +124,7 @@ impl ConflictView {
     /// settled unless its versions changed; one no longer unmerged was added with git and leaves
     /// the list, unless the view staged it, and what it staged still is; new ones are added at
     /// the end. A file whose result is being edited is left for a later check.
-    fn reread(&mut self, reading: Reading, cx: &mut App) {
+    pub(super) fn reread(&mut self, reading: Reading, cx: &mut App) {
         // Checked again once what started meanwhile is done.
         if self.busy {
             self.index_stamp = None;
@@ -134,7 +153,11 @@ impl ConflictView {
             self.operation = operation;
             self.commits = commits;
             self.replace(session, cx);
+            let left = !self.session.files.is_empty() || !self.session.other.is_empty();
             self.status = match (was, operation) {
+                (Some(op), None) if left => {
+                    format!("the {op} was quit outside the view; {}", self.summary())
+                }
                 (Some(op), None) => {
                     self.ended_with(op, "ended outside the view");
                     format!("the {op} ended outside the view")

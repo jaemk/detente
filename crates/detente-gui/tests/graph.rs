@@ -10,7 +10,7 @@ use detente_gui::branches::GitChoice;
 use detente_gui::graph::GraphView;
 use detente_gui::instance::Instance;
 use detente_gui::workspace::Workspace;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Std::new("git")
@@ -592,6 +592,24 @@ fn commits_are_edited_and_rebased(cx: &mut TestAppContext) {
     keys(vcx, "escape");
     assert!(vcx.update(|_, cx| graph.read(cx).planning.is_none()));
 
+    // A message being written is an edit, and is the commit's when another's is opened.
+    choose(vcx, &ws, &graph, "second", EDIT);
+    keys(vcx, "r");
+    vcx.simulate_input("typed ");
+    vcx.update(|window, cx| window.focus(&graph.focus_handle(cx), cx));
+    keys(vcx, "escape");
+    assert!(vcx.update(|_, cx| graph.read(cx).planning.is_some()));
+    keys(vcx, "down r");
+    let listed = steps(vcx, &graph);
+    assert!(
+        listed[0].starts_with("reword") && listed[0].contains("typed "),
+        "{listed:?}"
+    );
+    vcx.update(|window, cx| {
+        graph.update(cx, |graph, _| graph.planning = None);
+        window.focus(&graph.focus_handle(cx), cx);
+    });
+
     choose(vcx, &ws, &graph, "second", EDIT);
     // The first has none before it to be added to.
     keys(vcx, "s secondary-enter");
@@ -614,6 +632,18 @@ fn commits_are_edited_and_rebased(cx: &mut TestAppContext) {
     // One escape does not lose that.
     keys(vcx, "escape");
     assert_eq!(steps(vcx, &graph), listed);
+    // Nor does closing the tab, before a question.
+    let closed = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let id = ws
+                .tabs()
+                .find(|t| t.view.modified(cx))
+                .expect("the graph")
+                .id;
+            ws.close(id, window, cx)
+        })
+    });
+    assert!(closed.unwrap_err().contains("edited list of commits"));
     // Nor does asking for the commits again.
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_commits(None, window, cx)));
     vcx.run_until_parked();

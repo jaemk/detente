@@ -215,7 +215,7 @@ impl Write {
                     return Err(CHANGED_SINCE.into());
                 }
                 client
-                    .set_viewed(pull, path, *viewed)
+                    .set_viewed(pull, path, *viewed, None)
                     .map(|()| Written::Viewed)
             }
         }

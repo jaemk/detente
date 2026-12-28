@@ -189,12 +189,16 @@ impl CodeView {
         }
         let asked = (client.clone(), path.clone(), text.clone());
         let left = self.left_edited(&client, cx);
-        let tell = crate::lsp::tell_changes(self.repo.root(), cx);
+        let asking = Some((cx.entity_id(), self.all_unsaved(cx)));
+        let tell = crate::lsp::tell_changes(self.repo.root(), asking, cx);
+        let root = self.repo.root().to_owned();
         let found = cx.background_spawn(async move {
             let (client, path, text) = asked;
-            tell();
+            let before = tell();
             give_all(&client, &left)?;
-            client.rename(&path, &text, offset, &name, crate::lsp::WAIT)
+            let edits = client.rename(&path, &text, offset, &name, crate::lsp::WAIT)?;
+            crate::lsp::unchanged_since(&root, before.as_ref(), &client, &edits)?;
+            Ok::<_, String>(edits)
         });
         self.status = "renaming...".into();
         cx.notify();
@@ -302,12 +306,19 @@ impl CodeView {
         let range = self.editor.read(cx).selected_range();
         let asked = (client.clone(), path.clone(), text.clone());
         let left = self.left_edited(&client, cx);
-        let tell = crate::lsp::tell_changes(self.repo.root(), cx);
+        let asking = Some((cx.entity_id(), self.all_unsaved(cx)));
+        let tell = crate::lsp::tell_changes(self.repo.root(), asking, cx);
+        let root = self.repo.root().to_owned();
         let found = cx.background_spawn(async move {
             let (client, path, text) = asked;
-            tell();
+            let before = tell();
             give_all(&client, &left)?;
-            client.code_actions(&path, &text, range, crate::lsp::WAIT)
+            let actions = client.code_actions(&path, &text, range, crate::lsp::WAIT)?;
+            let edits: Vec<_> = (actions.iter())
+                .flat_map(|action| action.edits.clone())
+                .collect();
+            crate::lsp::unchanged_since(&root, before.as_ref(), &client, &edits)?;
+            Ok::<_, String>(actions)
         });
         let cursor = self.editor.read(cx).cursor_position();
         let at = Location {
@@ -316,6 +327,7 @@ impl CodeView {
             column: cursor.character as usize,
         };
         self.status = "asking for code actions...".into();
+        let focused = window.focused(cx);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
@@ -326,6 +338,9 @@ impl CodeView {
                     }
                     Ok(actions) if actions.is_empty() => {
                         this.status = "no code actions here".into();
+                    }
+                    Ok(_) if window.focused(cx) != focused => {
+                        this.status = "there are code actions: ask again to list them".into();
                     }
                     Ok(actions) => {
                         this.close_find();
