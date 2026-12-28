@@ -195,7 +195,7 @@ pub struct Web {
 impl Default for Web {
     fn default() -> Self {
         Web {
-            url: "https://detente.kominick.com".into(),
+            url: "https://detente.sh".into(),
         }
     }
 }
@@ -1804,7 +1804,7 @@ mod tests {
         let web = Web::default();
         assert_eq!(
             web.link("https://github.com/o/r.s/pull/12").as_deref(),
-            Some("https://detente.kominick.com/pr/o/r.s/12")
+            Some("https://detente.sh/pr/o/r.s/12")
         );
         let other = Settings::parse("[web]\nurl = \"https://phone.example/\"\n").unwrap();
         assert_eq!(
@@ -1835,7 +1835,7 @@ mod tests {
             ("/releases", "releases/o/r"),
             ("/releases/tag/a/v1", "releases/o/r?tag=a/v1"),
         ] {
-            let on_site = format!("https://detente.kominick.com/{on_site}");
+            let on_site = format!("https://detente.sh/{on_site}");
             assert_eq!(page(url), Some(on_site), "{url}");
         }
         for url in [

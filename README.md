@@ -4,7 +4,7 @@ A desktop app for reviewing code changes and GitHub pull requests, on your own o
 agent. It moves through code as an editor does, and an agent can control all of it over MCP or
 from the shell. It runs on macOS and Linux.
 
-[Docs](https://jaemk.github.io/detente/) | [Web app for phones](https://detente.kominick.com)
+[Docs](https://jaemk.github.io/detente/) | [Web app for phones](https://detente.sh)
 
 ![An agent's review of a diff: its findings in the side panel, beside the diff and the changed files](https://raw.githubusercontent.com/jaemk/detente/main/docs/src/images/findings.png)
 
@@ -66,7 +66,7 @@ same tools with `detente agent TOOL ARGS`, which the skill in `skills/detente` d
 
 ## Web app
 
-<https://detente.kominick.com> reviews pull requests in a phone's browser, with nothing to install:
+<https://detente.sh> reviews pull requests in a phone's browser, with nothing to install:
 read the diffs, comment on lines, resolve threads, approve, and merge. Sign in with GitHub there. It
 is separate from the desktop app and does not reach your work tree or an agent. See
 [Web app](https://jaemk.github.io/detente/guide/web.html).

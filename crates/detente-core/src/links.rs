@@ -910,7 +910,7 @@ mod tests {
     fn links_are_given_as_the_user_chose() {
         let to = |links: &str| Settings::parse(&format!("[agent]\nlinks = \"{links}\"\n")).unwrap();
         let (github, web, desktop) = (to("github"), to("web"), to("desktop"));
-        let site = |rest: &str| format!("https://detente.kominick.com/{rest}");
+        let site = |rest: &str| format!("https://detente.sh/{rest}");
         let on = |rest: &str| format!("https://github.com/o/n{rest}");
         let sha = "0123456789abcdef0123456789abcdef01234567";
         for (url, page, own) in [
