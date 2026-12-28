@@ -795,7 +795,7 @@ impl DiffView {
             self.noted_in.insert(path, Version::of(text));
         }
         let note = super::AgentNote {
-            of: (self.base.clone(), self.rev.clone()),
+            of: self.compares(),
             sent: new.or(old),
             path: self.path().to_path_buf(),
             new,

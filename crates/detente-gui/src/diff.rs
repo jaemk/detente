@@ -222,7 +222,7 @@ pub struct AgentNote {
     pub body: String,
     /// The text of the lines.
     pub text: String,
-    /// The base and the revision of the diff it was written on.
+    /// What the diff it was written on compares ([`DiffView::compares`]).
     pub(crate) of: (String, Option<String>),
     /// The lines the agent is told, which the others were before the file changed.
     pub(crate) sent: Option<Lines>,
@@ -1392,7 +1392,7 @@ impl DiffView {
         // Comments for the agent go under the row of their last line, in its version.
         let mut for_agent: HashMap<usize, Vec<usize>> = HashMap::new();
         for (i, note) in self.for_agent.iter().enumerate() {
-            let of = (&note.of.0, &note.of.1) == (&self.base, &self.rev);
+            let of = note.of == self.compares();
             if !of || note.path != self.path() {
                 continue;
             }

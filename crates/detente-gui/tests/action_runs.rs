@@ -47,6 +47,8 @@ struct Hub {
     away: Mutex<bool>,
     /// How many steps that passed the first job has before its others.
     passed: Mutex<usize>,
+    /// How many times it was run again.
+    again: Mutex<u64>,
 }
 
 impl Hub {
@@ -61,7 +63,7 @@ impl Hub {
     fn run(&self) -> Value {
         let (status, conclusion) = self.state.lock().unwrap().clone();
         json!({"id": 9, "name": "release", "display_title": "release 1.0", "run_number": 7,
-            "run_attempt": 1, "event": "push", "status": status, "conclusion": conclusion,
+            "run_attempt": 1 + *self.again.lock().unwrap(), "event": "push", "status": status, "conclusion": conclusion,
             "head_branch": "main", "head_sha": "0123456789", "actor": {"login": "ann"},
             "path": ".github/workflows/release.yml", "repository": {"id": 1},
             "pull_requests": [{"number": 12, "base": {"repo": {"id": 1}}}],
@@ -764,4 +766,16 @@ fn the_lists_are_of_the_repository_of_the_run_or_issue_in_front(cx: &mut TestApp
         vcx.run_until_parked();
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_pull_list(window, cx)));
     }
+}
+
+#[gpui::test]
+fn the_attempt_before_a_runs_last_is_a_click_away(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    follow(&ws, vcx, LINK);
+    assert!(vcx.debug_bounds("run-attempts").is_none());
+    *hub.again.lock().unwrap() = 2;
+    click(vcx, "run-refresh");
+    click(vcx, "run-attempts");
+    let before = "https://github.com/o/r/actions/runs/9/attempts/2";
+    assert_eq!(vcx.opened_url().as_deref(), Some(before));
 }

@@ -119,8 +119,16 @@ fn writing_one<'a>(
                         .collect();
                     return Ok(json!({"data": {"repository": {"issue": {
                         "id": format!("I_{number}"), "number": number, "title": "bug: it fails",
-                        "body": "## Seen", "url": page, "state": "OPEN",
+                        "body": "## Seen", "url": page, "state": "OPEN", "viewerCanUpdate": true,
                         "createdAt": "2026-12-20T00:00:00Z", "comments": {"nodes": comments}}}}}));
+                }
+                if query.contains("... on Issue { title body }") {
+                    let texts = json!({"title": "bug: it fails", "body": "## Seen"});
+                    return Ok(json!({"data": {"node": texts}}));
+                }
+                if query.contains("updateIssue(") {
+                    state.created.push(body["variables"].clone());
+                    return Ok(json!({"data": {}}));
                 }
                 if query.contains("requested") {
                     state.listed += 1;
@@ -547,4 +555,36 @@ fn commands_are_about_the_issue_in_front(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::PreviousTab);
     vcx.run_until_parked();
     assert_eq!(link(vcx), "");
+}
+
+#[gpui::test]
+fn an_edit_begun_in_the_panel_is_saved_from_the_issues_tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, github) = writing_one(dir.path(), "WRITE", cx);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.leave_new_issue(window, cx);
+            ws.open_issue(7, window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_issue(window, cx)));
+    click(vcx, "issue-open-tab");
+    // Another one takes its place in the panel.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(8, window, cx)));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let shown = ws.read(cx).issue_tabs.values().next().unwrap();
+        let (title, _) = shown.texts.clone().expect("still being edited");
+        title.update(cx, |state, cx| {
+            state.set_value("It fails", window, cx);
+            state.focus(window, cx);
+        });
+    });
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    vcx.run_until_parked();
+    let saved = github.lock().unwrap().created.clone();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0]["title"], "It fails");
+    assert!(saved[0].to_string().contains("I_7"), "{saved:?}");
 }

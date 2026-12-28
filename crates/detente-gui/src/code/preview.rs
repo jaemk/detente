@@ -348,9 +348,53 @@ fn line_of(anchor: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
-    use super::{can_read, line_of};
+    use gpui::{Context, TestAppContext, VisualTestContext, Window, div, img, prelude::*};
+
+    use super::{can_read, image, line_of};
+
+    /// Draws `pic.svg` of a repository, in a box of its size.
+    struct Drawn(PathBuf);
+
+    impl Render for Drawn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let source = image(&self.0, Path::new("README.md"), &"pic.svg".into());
+            let of_its_size = div()
+                .flex_none()
+                .debug_selector(|| "picture".into())
+                .child(img(source));
+            div().size_full().flex().items_start().child(of_its_size)
+        }
+    }
+
+    #[gpui::test]
+    fn a_picture_that_changes_is_read_again(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |width: u32| {
+            let size = format!("width=\"{width}\" height=\"40\"");
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" {size}></svg>\n");
+            std::fs::write(dir.path().join("pic.svg"), svg).unwrap();
+        };
+        write(40);
+        cx.update(crate::init);
+        let root = dir.path().to_owned();
+        let window = cx.add_window(|_, _| Drawn(root));
+        let vcx = VisualTestContext::from_window(window.into(), cx).into_mut();
+        // How many times as wide as high it is drawn.
+        let mut shape = || {
+            // Read once it is drawn, and then drawn.
+            for _ in 0..2 {
+                vcx.update(|window, _| window.refresh());
+                vcx.run_until_parked();
+            }
+            let size = vcx.debug_bounds("picture").unwrap().size;
+            size.width / size.height
+        };
+        assert_eq!(shape(), 1.);
+        write(120);
+        assert_eq!(shape(), 3.);
+    }
 
     #[test]
     fn pictures_are_read_from_the_repository_only() {

@@ -282,7 +282,6 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
         vcx.update(|window, cx| {
             diff.update(cx, |d, cx| {
                 d.pull = Some(pull.clone());
-                d.pr.sync_error = None;
                 d.ask_approve_and_merge(window, cx).unwrap();
                 assert_eq!(d.pr.finish, Finish::Merge(MergeMethod::Rebase));
             })
@@ -2275,4 +2274,94 @@ fn quitting_waits_for_the_merge_after_an_approval(cx: &mut TestAppContext) {
     let error = error(vcx, &diff).unwrap();
     assert!(error.starts_with("approved, but not merged: "), "{error}");
     assert_eq!(quits.get(), 1);
+}
+
+#[gpui::test]
+fn some_commits_changes_are_not_all_of_a_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (mut pull, base) = repository(d);
+    let first = pull.head_oid.clone();
+    let text = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    std::fs::write(d.join("a.rs"), text.replace("new2\n", "newer2\n")).unwrap();
+    std::fs::write(d.join("b.rs"), "b3\n").unwrap();
+    git(d, &["commit", "-qam", "again"]);
+    pull.head_oid = git(d, &["rev-parse", "HEAD"]);
+    pull.reviewed_oid = Some(first.clone());
+    let part = (first, pull.head_oid.clone());
+    let (diff, vcx) = open(cx, d, pull, base);
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| diff.read(cx).path().display().to_string())
+    };
+    let marked = |sent: &Sent| {
+        let marked = sent_as(sent, "markFileAsViewed").into_iter();
+        marked.map(|vars| vars["path"].clone()).collect::<Vec<_>>()
+    };
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(Some(part), window, cx)))
+        .unwrap();
+    assert_eq!(shown(vcx), "a.rs");
+
+    // The next one shows, and none is marked.
+    press(vcx, "v");
+    assert_eq!(shown(vcx), "b.rs");
+    press(vcx, "v");
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("no file after this one"));
+    vcx.dispatch_action(detente_gui::ToggleViewed);
+    vcx.run_until_parked();
+    let why = error(vcx, &diff).unwrap();
+    assert!(
+        why.starts_with("these are not all the file's changes"),
+        "{why}"
+    );
+    assert_eq!(marked(&sent), [Value::Null; 0]);
+
+    // A comment on a line put in place of another is on the new one: the old one's number is of
+    // the commit the part starts from.
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.pr.sync_error = None;
+            assert!(matches!(
+                d.diff.rows[..],
+                [Row::Removed { .. }, Row::Added { .. }]
+            ));
+            // Refused on the old line alone, where the cursor stays.
+            d.comment_on(0, window, cx);
+            assert_eq!(
+                (d.drafting.clone(), d.pr.sync_error.take().is_some()),
+                (None, true)
+            );
+        })
+    });
+    press(vcx, "shift-down");
+    press(vcx, "c");
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            assert_eq!(d.drafting, Some(0..2));
+            d.set_draft_text("why?", window, cx);
+            d.post_draft(true, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let thread = &sent_as(&sent, "addPullRequestReviewThread(")[0];
+    assert_eq!(
+        (&thread["line"], &thread["side"]),
+        (&json!(1), &json!("RIGHT"))
+    );
+    assert!(
+        thread["startLine"].is_null() && thread["startSide"].is_null(),
+        "{thread}"
+    );
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
+
+    // What changed since the review is all there is left to see.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.since_review(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let at = shown(vcx);
+    press(vcx, "v");
+    assert_eq!(marked(&sent), [json!(at)]);
 }

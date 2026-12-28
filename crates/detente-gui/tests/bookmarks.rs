@@ -396,3 +396,26 @@ fn a_file_that_cannot_be_read_is_not_written_over(cx: &mut TestAppContext) {
     w.highlight(lines(4, 4));
     assert_eq!(w.written().len(), 2);
 }
+
+#[gpui::test]
+fn a_highlight_goes_with_its_renamed_file(cx: &mut TestAppContext) {
+    let mut w = shown(cx);
+    w.highlight(lines(2, 3));
+    let ws = w.ws.clone();
+    w.vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.reveal_in_tree(Some("a.rs".into()), false, window, cx)
+        })
+    });
+    w.vcx.run_until_parked();
+    w.vcx.dispatch_action(detente_gui::RenameFile);
+    w.vcx.run_until_parked();
+    w.vcx.simulate_keystrokes("secondary-a");
+    w.vcx.simulate_input("src/c.rs");
+    w.vcx.simulate_keystrokes("enter");
+    w.vcx.run_until_parked();
+    assert!(w.repo().join("src/c.rs").exists());
+    let there = [("src/c.rs".to_owned(), lines(2, 3), None)];
+    assert_eq!(w.written(), there);
+    assert_eq!(w.marked(), there);
+}

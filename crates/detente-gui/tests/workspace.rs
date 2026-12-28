@@ -7779,3 +7779,55 @@ fn a_commit_chosen_is_of_the_repository_listed(cx: &mut TestAppContext) {
         assert_eq!(root.as_deref(), Some(own.root()), "{n}");
     }
 }
+
+#[gpui::test]
+fn lines_are_blamed_on_the_commit_made_of_them(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let code = vcx.update(|_, cx| w.workspace.read(cx).view(1).unwrap().clone());
+    let last = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let line = code.read(cx).blame_of(3).expect("blamed");
+            line.committed().then(|| line.summary.clone())
+        })
+    };
+    vcx.dispatch_action(detente_gui::ToggleBlame);
+    assert_eq!(last(vcx), None);
+    // The text stays as it is.
+    git(d, &["commit", "-qam", "add four"]);
+    assert_eq!(last(vcx).as_deref(), Some("add four"));
+}
+
+#[gpui::test]
+fn a_picture_follows_its_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("dot.png"), PNG).unwrap();
+    run(cx, Target::Focused, open(d, "dot.png", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let code = vcx.update(|_, cx| w.workspace.read(cx).view(1).unwrap().clone());
+    let bytes = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let unreadable = code.read(cx).unreadable.as_ref().unwrap();
+            unreadable.picture.as_ref().map(|picture| picture.bytes())
+        })
+    };
+    assert_eq!(bytes(vcx), Some(PNG.len() as u64));
+    // What is after a picture's end is not of it.
+    let longer = [&PNG[..], &[0; 5]].concat();
+    std::fs::write(d.join("dot.png"), &longer).unwrap();
+    assert_eq!(bytes(vcx), Some(longer.len() as u64));
+}

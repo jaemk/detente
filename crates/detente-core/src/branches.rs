@@ -1485,6 +1485,13 @@ mod tests {
         assert!(refused.contains("staged of b"), "{refused}");
         assert_eq!(at("main"), first);
         git(d, &["checkout", "-q", "--", "b"]);
+        std::fs::write(d.join("a"), "staged\n").unwrap();
+        git(d, &["add", "a"]);
+        std::fs::write(d.join("a"), "one\n").unwrap();
+        let refused = reset(&third, false).unwrap_err();
+        assert!(refused.contains("staged of a"), "{refused}");
+        assert_eq!(git(d, &["show", ":a"]), "staged");
+        git(d, &["reset", "-q", "--", "a"]);
         // Forward too.
         reset(&third, false).unwrap();
         assert_eq!(at("main"), third);
