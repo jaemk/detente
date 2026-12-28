@@ -11,6 +11,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The commit message starts with what `commit.template` has, without its comments.
 - "attempt 2" on an Actions run opens the attempt before it in the browser.
 
+### Changed
+
+- The web app is at `https://detente.sh`, which links to it lead to now (`[web] url`).
+  `detente.kominick.com` still leads there.
+
 ### Fixed
 
 - Squash in an interactive rebase keeps the lines of the messages that start with `#`. git took them for comments.

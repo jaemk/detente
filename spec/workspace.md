@@ -127,7 +127,7 @@ listed while its tab is open.
 
 The strip of tabs scrolls to the shown tab when another
 is shown. A pull request's tab menu copies its link, number, and branch, and for one on github.com its
-link in the web app (the setting `web.url`, `https://detente.kominick.com` unless
+link in the web app (the setting `web.url`, `https://detente.sh` unless
 changed; empty for none).
 
 A tab dropped on the right or bottom quarter of a pane's view splits that pane, the tab going to

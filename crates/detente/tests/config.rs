@@ -144,7 +144,7 @@ fn link_prints_what_the_setting_says() {
     link(&[pull, wiki])
         .assert()
         .success()
-        .stdout(format!("https://detente.kominick.com/pr/o/n/12\n{wiki}\n"));
+        .stdout(format!("https://detente.sh/pr/o/n/12\n{wiki}\n"));
     link(&["--to", "desktop", pull])
         .assert()
         .success()

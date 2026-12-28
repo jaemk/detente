@@ -36,7 +36,7 @@
 # all_files = false     # true: diffs open with every file in one scroll
 
 [web]                  # the web app that shows a pull request in a browser ("Copy Web App Link")
-# url = "https://detente.kominick.com"  # "": none
+# url = "https://detente.sh"  # "": none
 
 [update]
 # check = true         # false: GitHub is not asked once a day for a newer release

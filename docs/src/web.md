@@ -1,6 +1,6 @@
 # Web app
 
-<https://detente.kominick.com> reviews GitHub pull requests in a phone's browser, with nothing to install. It works on a wide screen too. It is separate from the desktop app: it does not reach your work tree or an agent.
+<https://detente.sh> reviews GitHub pull requests in a phone's browser, with nothing to install. It works on a wide screen too. It is separate from the desktop app: it does not reach your work tree or an agent.
 
 ![A pull request on a phone: its state and description, and a comment being written on a line of its diff](images/web.png)
 
@@ -29,11 +29,11 @@ There are two ways, both offered on the first page:
 - **With the GitHub App** (as [`detente auth login`](github-token.md#signing-in-with-the-github-app) does): it reads what your account can read, and writes only in the repositories the app is installed on. The web app leads to the installation where one is missing.
 - **With OAuth**: it reads and writes in every repository your account can, with nothing to install, and shows your notifications, which GitHub does not give to apps.
 
-The web app keeps no data. Your sign in is an encrypted cookie in your browser. Its [About page](https://detente.kominick.com/about) says what the browser stores and how to take the access away.
+The web app keeps no data. Your sign in is an encrypted cookie in your browser. Its [About page](https://detente.sh/about) says what the browser stores and how to take the access away.
 
 ## Links
 
-Replace `github.com` by `detente.kominick.com` in an address to open the page there, for a repository, its files, commits, comparisons, pull requests, and issues. Its own addresses are:
+Replace `github.com` by `detente.sh` in an address to open the page there, for a repository, its files, commits, comparisons, pull requests, and issues. Its own addresses are:
 
 | Page | Address |
 | --- | --- |
