@@ -713,7 +713,7 @@ impl Workspace {
                 });
                 // The keys stay at the pull request they were at.
                 let at = (list.cursor)
-                    .filter(|_| list.tab == ListTab::ForYou)
+                    .filter(|_| list.tab == ListTab::ForYou && !list.inbox.shown)
                     .and_then(|at| {
                         let (repository, item) = list.for_you.requests.get(at)?;
                         Some((at, repository.clone(), item.number))
@@ -945,13 +945,32 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.list_pulls(cx)?;
+        self.read_shown_tab(window, cx);
+        Ok(())
+    }
+
+    /// [`Self::refresh_list`] of the repository listed, which need not be the one in front.
+    fn refresh_listed(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let listed = (self.pull_list.as_ref()).filter(|list| list.tab != ListTab::ForYou);
+        let Some(repo) = listed.map(|list| list.repo.clone()) else {
+            return self.refresh_list(window, cx);
+        };
+        self.list_pulls_of(repo, cx);
+        self.read_shown_tab(window, cx);
+        Ok(())
+    }
+
+    fn read_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run_item_search(window, cx);
         match self.pull_list.as_ref().map(|list| list.tab) {
             Some(ListTab::ForYou) => self.read_for_viewer(false, cx),
             Some(ListTab::Runs) => self.read_runs(false, cx),
             _ => {}
         }
-        Ok(())
     }
 
     /// Closes the pull request list, focusing the shown view so keys reach the window when the
@@ -1227,14 +1246,19 @@ impl Workspace {
                 if let Some(list) = this.pull_list.as_mut()
                     && let Some(search) = list.search.as_mut()
                 {
-                    list.cursor = None;
+                    let shown = match kind {
+                        Kind::Pulls => ListTab::Pulls,
+                        Kind::Issues => ListTab::Issues,
+                    };
+                    list.cursor = list.cursor.filter(|_| list.tab != shown);
                     search.searching = false;
                     match found {
                         Ok(found) => {
                             (search.items, search.total, search.next, search.error) =
                                 (found.items, found.total, found.next, None)
                         }
-                        Err(error) => search.error = Some(error),
+                        // More of those listed would be of the search before.
+                        Err(error) => (search.next, search.error) = (None, Some(error)),
                     }
                     list.offer_listed(cx);
                 }
@@ -1363,11 +1387,27 @@ impl Workspace {
         }
         folders.extend((crate::settings::settings(cx).clone).folder_of(&repository));
         let wanted = repository.clone();
+        let connect = cx.default_global::<GitHub>().clone();
         let found = cx.background_spawn(async move {
-            folders.iter().find_map(|folder| {
-                let repo = Repo::discover(folder).ok()?;
-                repo.github().ok()?.1.same(&wanted).then_some(repo)
-            })
+            let mut others = Vec::new();
+            for folder in &folders {
+                let Ok(repo) = Repo::discover(folder) else {
+                    continue;
+                };
+                match repo.github() {
+                    Ok((_, of)) if of.same(&wanted) => return Some(repo),
+                    Ok((_, of)) if of.host.eq_ignore_ascii_case(&wanted.host) => {
+                        others.push((repo, of));
+                    }
+                    _ => {}
+                }
+            }
+            // Its remote can have the name from before it was renamed.
+            let (repos, names): (Vec<_>, Vec<_>) = others.into_iter().unzip();
+            let now = connect.0(&wanted.host).ok()?.names_now(&names);
+            let is = |now: Option<Repository>| now.is_some_and(|now| now.same(&wanted));
+            let at = now.into_iter().position(is)?;
+            repos.into_iter().nth(at)
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
@@ -1685,7 +1725,7 @@ impl Workspace {
                             .loading(list.loading)
                             .tooltip("Read the lists again")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                if let Err(error) = this.refresh_list(window, cx) {
+                                if let Err(error) = this.refresh_listed(window, cx) {
                                     this.tell(error, cx);
                                 }
                             })),

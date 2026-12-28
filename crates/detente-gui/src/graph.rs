@@ -21,7 +21,7 @@ use gpui::component::input::{Input, InputEvent, InputState, Search, SelectAll};
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
+    AnyElement, App, Context, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
     PromptLevel, ScrollStrategy, Task, UniformListScrollHandle, WeakEntity, Window, div, point,
     prelude::*, px, uniform_list,
 };
@@ -83,6 +83,8 @@ pub struct GraphView {
     /// Whether to read again once what is being read is.
     again: bool,
     pub error: Option<String>,
+    /// Whether the last read failed: only the next look reads again.
+    failed: bool,
     scroll: UniformListScrollHandle,
     pub(crate) in_front: std::cell::Cell<bool>,
 }
@@ -136,6 +138,7 @@ impl GraphView {
             wait: Wait::default(),
             again: false,
             error: None,
+            failed: false,
             scroll: UniformListScrollHandle::new(),
             in_front: std::cell::Cell::new(true),
         };
@@ -162,7 +165,7 @@ impl GraphView {
         cx.spawn(async move |this, cx| {
             let state = state.await;
             let _ = this.update(cx, |this, cx| {
-                if state.is_some() && state != this.state {
+                if state.is_some() && (state != this.state || this.failed) {
                     this.read(cx);
                 }
             });
@@ -214,6 +217,7 @@ impl GraphView {
                         this.in_branch = in_branch;
                         (this.commits, this.lanes, this.more) = (commits, lanes, more);
                         this.error = None;
+                        this.failed = false;
                         if let Some(at) = this.selected_row() {
                             if std::mem::take(&mut this.reveal) {
                                 this.scroll.scroll_to_item(at, ScrollStrategy::Center);
@@ -226,7 +230,10 @@ impl GraphView {
                             this.selected = this.commits.first().map(|c| c.hash.clone());
                         }
                     }
-                    Err(error) => this.error = Some(error),
+                    Err(error) => {
+                        this.error = Some(error);
+                        this.failed = true;
+                    }
                 }
                 if std::mem::take(&mut this.again) {
                     this.read(cx);
@@ -321,6 +328,14 @@ impl GraphView {
         self.state.as_deref().and_then(branch_of)
     }
 
+    /// Whether there was a ref of this full name as the graph was read, also when its commit is not
+    /// listed.
+    fn has_ref(&self, name: &str) -> bool {
+        let refs = self.state.as_deref().unwrap_or_default().lines();
+        refs.skip(1)
+            .any(|line| line.split(' ').any(|word| word == name))
+    }
+
     /// What a right click on `commit` offers: `(title, action)`, with `None` between groups.
     pub fn menu(&self, commit: &Commit) -> Vec<Option<(String, Box<dyn gpui::Action>)>> {
         let choice = |title: String, choice| -> Option<(String, Box<dyn gpui::Action>)> {
@@ -368,16 +383,14 @@ impl GraphView {
                 },
                 _ => continue,
             };
-            let local = |label: &Label| matches!(label, Label::Branch(n, _) if *n == name);
-            if remote.is_some() && self.commits.iter().flat_map(|c| &c.labels).any(local) {
+            if remote.is_some() && self.has_ref(&format!("refs/heads/{name}")) {
                 continue;
             }
             let (kind, short) = match &remote {
                 Some(remote) => ("remotes", format!("{remote}/{name}")),
                 None => ("heads", name.clone()),
             };
-            let tag = |label: &Label| matches!(label, Label::Tag(tag) if *tag == short);
-            let short = match self.commits.iter().flat_map(|c| &c.labels).any(tag) {
+            let short = match self.has_ref(&format!("refs/tags/{short}")) {
                 true => format!("{kind}/{short}"),
                 false => short,
             };
@@ -686,6 +699,12 @@ fn drawn(lanes: Lanes, colors: [Hsla; 6]) -> impl IntoElement {
     .w(px(width))
 }
 
+impl gpui::Focusable for GraphView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for GraphView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(planning) = self.planning_view(cx) {
@@ -766,7 +785,8 @@ impl Render for GraphView {
             "graph",
             self.commits.len(),
             cx.processor(|this, range: Range<usize>, _, cx| {
-                if this.more && !this.reading && range.end + 50 > this.commits.len() {
+                let idle = !this.reading && !this.failed;
+                if this.more && idle && range.end + 50 > this.commits.len() {
                     this.count += PAGE;
                     this.read(cx);
                 }

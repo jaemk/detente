@@ -180,6 +180,14 @@ impl CodeView {
         .detach();
     }
 
+    /// Blames the shown text again, as another commit is checked out now.
+    pub(super) fn blame_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(blame) = &mut self.blame {
+            blame.text = !blame.text;
+        }
+        self.refresh_blame(cx);
+    }
+
     /// The blame of 0-based `line` of the shown file, when it is shown and current.
     pub fn blame_of(&self, line: usize) -> Option<&Blamed> {
         let blame = self.blame.as_ref()?;

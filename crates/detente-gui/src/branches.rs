@@ -224,7 +224,10 @@ fn ask_reset(
     if left.commits > 0 {
         detail += " Keep Changes leaves what they changed staged in the work tree.";
     }
-    detail += " Changes that are not committed stay.";
+    detail += match left.commits {
+        0 => " Changes that are not committed stay, no longer staged.",
+        _ => " Changes that are not committed stay; Drop Changes unstages them.",
+    };
     let answers: &[&str] = match left.commits {
         0 => &["Reset", "Cancel"],
         _ => &["Keep Changes", "Drop Changes", "Cancel"],

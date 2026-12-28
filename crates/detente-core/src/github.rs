@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::git::Repo;
+use crate::outbox::CHANGED_SINCE;
 use crate::settings::TokenSource;
 
 mod about;
@@ -3281,6 +3282,16 @@ fn field_of<'a>(error: &Value, fields: &[&'a str]) -> Option<&'a str> {
     path.find_map(|part| fields.iter().copied().find(|field| part == field))
 }
 
+/// The repository on `host` that `node` names (`nameWithOwner`).
+fn named(host: &str, node: &Value) -> Option<Repository> {
+    let (owner, name) = node["nameWithOwner"].as_str()?.split_once('/')?;
+    Some(Repository {
+        host: host.to_owned(),
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
 /// Fields pull requests are listed without when the token may not read them.
 const UNLISTED: &[&str] = &["statusCheckRollup", "defaultBranchRef"];
 
@@ -3770,6 +3781,54 @@ impl Client {
     /// those of a stack together.
     pub fn pulls(&mut self, repository: &Repository) -> Result<PullLists, String> {
         self.owns(repository)?;
+        let lists = self.pulls_named(repository)?;
+        if lists.groups().iter().any(|group| !group.is_empty()) {
+            return Ok(lists);
+        }
+        match self.moved_to(repository)? {
+            Some(now) => self.pulls_named(&now),
+            None => Ok(lists),
+        }
+    }
+
+    /// What `repository` is called now, when it was renamed or moved. A search by its old name, or
+    /// for one there is not, or that the token may not see, finds nothing and does not say so: the
+    /// last two are errors here.
+    fn moved_to(&mut self, repository: &Repository) -> Result<Option<Repository>, String> {
+        let query = "query($owner: String!, $name: String!) { \
+             repository(owner: $owner, name: $name) { nameWithOwner } }";
+        let variables = json!({ "owner": repository.owner, "name": repository.name });
+        let data = self.graphql(query, variables)?;
+        let now = named(&repository.host, &data["repository"]);
+        Ok(now.filter(|now| !now.same(repository)))
+    }
+
+    /// What each of `repositories` is called now, `None` for one that can not be read.
+    pub fn names_now(&mut self, repositories: &[Repository]) -> Vec<Option<Repository>> {
+        if repositories.is_empty() {
+            return Vec::new();
+        }
+        let (mut declared, mut fields) = (Vec::new(), String::new());
+        let mut variables = json!({});
+        for (i, repository) in repositories.iter().enumerate() {
+            declared.push(format!("$o{i}: String!, $n{i}: String!"));
+            fields.push_str(&format!(
+                " r{i}: repository(owner: $o{i}, name: $n{i}) {{ nameWithOwner }}"
+            ));
+            variables[format!("o{i}")] = json!(repository.owner);
+            variables[format!("n{i}")] = json!(repository.name);
+        }
+        let query = format!("query({}) {{{fields} }}", declared.join(", "));
+        // One that is gone is an error on its own name.
+        let data = self.graphql_where(&query, variables, |error| error["path"].is_array());
+        let data = data.unwrap_or_default();
+        (repositories.iter().enumerate())
+            .map(|(i, was)| named(&was.host, &data[format!("r{i}")]))
+            .collect()
+    }
+
+    /// [`Self::pulls`] of the repository now called that.
+    fn pulls_named(&mut self, repository: &Repository) -> Result<PullLists, String> {
         let query = format!(
             "query($requested: String!, $reviewed: String!, $mine: String!) {{ \
              requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
@@ -3856,6 +3915,25 @@ impl Client {
         page: Page,
     ) -> Result<Items, String> {
         self.owns(repository)?;
+        let found = self.items_named(repository, kind, open, text, &page)?;
+        if found.total > 0 {
+            return Ok(found);
+        }
+        match self.moved_to(repository)? {
+            Some(now) => self.items_named(&now, kind, open, text, &page),
+            None => Ok(found),
+        }
+    }
+
+    /// [`Self::items`] of the repository now called that.
+    fn items_named(
+        &mut self,
+        repository: &Repository,
+        kind: Kind,
+        open: Open,
+        text: &str,
+        page: &Page,
+    ) -> Result<Items, String> {
         let query = format!(
             "query($q: String!, $limit: Int!, $after: String) {{ \
              search(type: ISSUE, query: $q, first: $limit, after: $after) {{ issueCount \
@@ -3882,13 +3960,12 @@ impl Client {
             .split_whitespace()
             .filter(|word| {
                 let word = word.to_ascii_lowercase();
-                // `author:` alone is one still being typed.
-                word != "author:"
-                    && ![
-                        "repo:", "org:", "user:", "owner:", "type:", "is:pr", "is:issue",
-                    ]
-                    .iter()
-                    .any(|q| word.starts_with(q))
+                // Another `type:` is one of the organization's own, as `type:bug`. `author:` alone
+                // is one still being typed.
+                !["author:", "type:", "type:pr", "type:issue"].contains(&word.as_str())
+                    && !["repo:", "org:", "user:", "owner:", "is:pr", "is:issue"]
+                        .iter()
+                        .any(|q| word.starts_with(q))
             })
             .collect::<Vec<_>>()
             .join(" ");
@@ -4366,8 +4443,42 @@ impl Client {
         })
     }
 
-    /// Marks file `path` of the pull request with node id `pull` viewed, or not.
-    pub fn set_viewed(&mut self, pull: &str, path: &str, viewed: bool) -> Result<(), String> {
+    /// Marks file `path` of the pull request with node id `pull` viewed, or not. GitHub marks it as
+    /// it is in the head there is: when that is not `read`, the commit it was read at, and the file
+    /// is another there, the mark is taken back and it is [`CHANGED_SINCE`].
+    pub fn set_viewed(
+        &mut self,
+        pull: &str,
+        path: &str,
+        viewed: bool,
+        read: Option<&str>,
+    ) -> Result<(), String> {
+        let data = self.mark_viewed(pull, path, viewed)?;
+        let head = &data["markFileAsViewed"]["pullRequest"]["headRefOid"];
+        match read.filter(|_| viewed) {
+            Some(read) => self.still_as_read(pull, path, read, head.as_str()),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes the viewed mark off the file at `path`, just marked, when `head`, where it was, is not
+    /// `read` and has it otherwise. It is taken off too when that can not be told.
+    fn still_as_read(
+        &mut self,
+        pull: &str,
+        path: &str,
+        read: &str,
+        head: Option<&str>,
+    ) -> Result<(), String> {
+        if head.is_none_or(|head| head == read) || self.changed_since(pull, path, read) == Ok(false)
+        {
+            return Ok(());
+        }
+        self.mark_viewed(pull, path, false)?;
+        Err(CHANGED_SINCE.into())
+    }
+
+    fn mark_viewed(&mut self, pull: &str, path: &str, viewed: bool) -> Result<Value, String> {
         let mutation = if viewed {
             "markFileAsViewed"
         } else {
@@ -4375,10 +4486,10 @@ impl Client {
         };
         let query = format!(
             "mutation($pull: ID!, $path: String!) {{ \
-             {mutation}(input: {{pullRequestId: $pull, path: $path}}) {{ clientMutationId }} }}"
+             {mutation}(input: {{pullRequestId: $pull, path: $path}}) \
+             {{ pullRequest {{ headRefOid }} }} }}"
         );
         self.graphql(&query, json!({ "pull": pull, "path": path }))
-            .map(drop)
     }
 
     /// Whether the file at `path` is not as it was in commit `was` in the head of the pull request
@@ -4397,30 +4508,48 @@ impl Client {
     }
 
     /// Marks the files `paths` of the pull request with node id `pull` viewed, many in one
-    /// request: those marked, and why the others are not.
-    pub fn view_all(&mut self, pull: &str, paths: &[String]) -> (Vec<String>, Option<String>) {
-        let field = "markFileAsViewed(input: {pullRequestId: $pull, path: $of})";
-        self.each(field, "String!", json!({ "pull": pull }), paths)
+    /// request: those marked, and why the others are not. As with [`Self::set_viewed`], one that is
+    /// not as it was `read` is not.
+    pub fn view_all(
+        &mut self,
+        pull: &str,
+        paths: &[String],
+        read: Option<&str>,
+    ) -> (Vec<String>, Option<String>) {
+        let field = "markFileAsViewed(input: {pullRequestId: $pull, path: $of}) \
+             { pullRequest { headRefOid } }";
+        let shared = json!({ "pull": pull });
+        let (mut done, mut refused, answer) = self.each(field, "String!", shared, paths);
+        let head = (answer.as_object().into_iter().flatten())
+            .find_map(|(_, of)| of["pullRequest"]["headRefOid"].as_str());
+        if let Some(read) = read.filter(|_| head.is_some()) {
+            done.retain(|path| {
+                let still = self.still_as_read(pull, path, read, head);
+                still.map_err(|why| refused.get_or_insert(why)).is_ok()
+            });
+        }
+        (done, refused)
     }
 
     /// Resolves the review threads with node ids `threads`, many in one request: those resolved,
     /// and why the others are not.
     pub fn resolve_all(&mut self, threads: &[String]) -> (Vec<String>, Option<String>) {
-        let field = "resolveReviewThread(input: {threadId: $of})";
-        self.each(field, "ID!", json!({}), threads)
+        let field = "resolveReviewThread(input: {threadId: $of}) { clientMutationId }";
+        let (done, refused, _) = self.each(field, "ID!", json!({}), threads);
+        (done, refused)
     }
 
     /// Runs the mutation `field` for each of `items`, its variable `$of` of type `kind`, with the
-    /// ids `shared` by all: the items it was done for, and an error when it was not for all. An
-    /// item refused does not keep the others from being done; a request that failed does.
+    /// ids `shared` by all: the items it was done for, an error when it was not for all, and what
+    /// was answered last. An item refused does not keep the others from being done; a request that failed does.
     fn each(
         &mut self,
         field: &str,
         kind: &str,
         shared: Value,
         items: &[String],
-    ) -> (Vec<String>, Option<String>) {
-        let (mut done, mut refused) = (Vec::new(), None);
+    ) -> (Vec<String>, Option<String>, Value) {
+        let (mut done, mut refused, mut answer) = (Vec::new(), None, Value::Null);
         for items in items.chunks(MUTATIONS) {
             let mut variables = shared.clone();
             let ids: Vec<String> = (shared.as_object().into_iter().flatten())
@@ -4430,30 +4559,33 @@ impl Client {
             for (i, item) in items.iter().enumerate() {
                 declared.push(format!("$of{i}: {kind}"));
                 let field = field.replace("$of", &format!("$of{i}"));
-                fields.push_str(&format!(" of{i}: {field} {{ clientMutationId }}"));
+                fields.push_str(&format!(" of{i}: {field}"));
                 variables[format!("of{i}")] = json!(item);
             }
             let query = format!("mutation({}) {{{fields} }}", declared.join(", "));
             let sent = (self.transport)(json!({ "query": query, "variables": variables }));
             let response = match sent {
                 Ok(response) => response,
-                Err(error) => return (done, Some(error)),
+                Err(error) => return (done, Some(error), answer),
             };
             let errors = response["errors"].as_array().map_or(&[][..], Vec::as_slice);
             let of = |e: &Value| e["path"][0].as_str().map(str::to_owned);
             let why =
                 |e: &Value| explained(e["message"].as_str().unwrap_or("unknown error"), &self.host);
             if let Some(error) = errors.iter().find(|e| of(e).is_none()) {
-                return (done, Some(why(error)));
+                return (done, Some(why(error)), answer);
             }
             refused = refused.or_else(|| errors.first().map(why));
             let failed: Vec<String> = errors.iter().filter_map(of).collect();
+            if response["data"].is_object() {
+                answer = response["data"].clone();
+            }
             let kept = (items.iter().enumerate())
                 .filter(|(i, _)| !failed.contains(&format!("of{i}")))
                 .map(|(_, item)| item.clone());
             done.extend(kept);
         }
-        (done, refused)
+        (done, refused, answer)
     }
 
     /// Replies `body` to the review thread with node id `thread`, returning the comment: in
@@ -5535,7 +5667,9 @@ mod tests {
         let found = json!({"nodes": [], "pageInfo": {"hasNextPage": false}, "issueCount": 0});
         let answers = vec![
             json!({"data": {"requested": none, "mine": none}}),
+            json!({"data": {"repository": {"nameWithOwner": "o/n"}}}),
             json!({"data": {"search": found}}),
+            json!({"data": {"repository": {"nameWithOwner": "o/n"}}}),
         ];
         let transport = transport(answers, Arc::clone(&asked));
         let mut client = Client::new(transport).with_host("ghe.example.com");
@@ -5549,7 +5683,7 @@ mod tests {
         let mine = "repo:o/n is:pr is:open author:@me sort:updated-desc";
         assert_eq!(asked[0]["variables"]["mine"], mine);
         let issues = "repo:o/n is:issue is:open sort:updated-desc";
-        assert_eq!(asked[1]["variables"]["q"], issues);
+        assert_eq!(asked[2]["variables"]["q"], issues);
     }
 
     #[test]
@@ -6109,10 +6243,10 @@ mod tests {
             json!({"errors": [{"message": "Resource not accessible"}]}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
-        assert_eq!(client.set_viewed("PR_1", "a.rs", true), Ok(()));
-        assert_eq!(client.set_viewed("PR_1", "b.rs", false), Ok(()));
+        assert_eq!(client.set_viewed("PR_1", "a.rs", true, None), Ok(()));
+        assert_eq!(client.set_viewed("PR_1", "b.rs", false, None), Ok(()));
         assert_eq!(
-            client.set_viewed("PR_1", "c.rs", true),
+            client.set_viewed("PR_1", "c.rs", true, None),
             Err("Resource not accessible".into())
         );
         let sent = sent.lock().unwrap();
@@ -6134,6 +6268,86 @@ mod tests {
     }
 
     #[test]
+    fn a_file_pushed_to_since_it_was_read_is_not_marked_viewed() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let marked = |of: &str| json!({"data": {of: {"pullRequest": {"headRefOid": "h2"}}}});
+        let blobs = |was: &str, now: &str| {
+            let commit = |oid: &str, file: &str| json!({"oid": oid, "file": {"oid": file}});
+            json!({"data": {"node": {
+                "commits": {"nodes": [{"commit": commit("h2", now)}]},
+                "repository": {"was": commit("h1", was)},
+            }}})
+        };
+        let one = "markFileAsViewed";
+        let pages = vec![
+            marked(one),
+            marked(one),
+            blobs("1", "1"),
+            marked(one),
+            blobs("1", "2"),
+            json!({"data": {}}),
+            marked("of0"),
+            blobs("1", "2"),
+            json!({"data": {}}),
+            blobs("1", "1"),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let mut mark = |read: &str| client.set_viewed("PR_1", "a.rs", true, Some(read));
+        assert_eq!(mark("h2"), Ok(()));
+        assert_eq!(mark("h1"), Ok(()), "the push left the file as it was");
+        assert_eq!(mark("h1"), Err(CHANGED_SINCE.into()));
+        let paths = ["a.rs", "b.rs"].map(str::to_owned);
+        let (done, refused) = client.view_all("PR_1", &paths, Some("h1"));
+        assert_eq!(
+            (done, refused),
+            (vec!["b.rs".into()], Some(CHANGED_SINCE.into()))
+        );
+        let sent = sent.lock().unwrap();
+        let undone = |i: usize| sent[i]["query"].as_str().unwrap().contains("unmarkFile");
+        assert_eq!((undone(5), undone(8), sent.len()), (true, true, 10));
+    }
+
+    #[test]
+    fn a_repository_that_was_renamed_is_listed_by_its_name_now() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let none = json!({"data": {"search": {"nodes": [], "issueCount": 0}}});
+        let now = |name: &str| json!({"data": {"repository": {"nameWithOwner": name}}});
+        let why = "Could not resolve to a Repository with the name 'o/n'.";
+        let gone = json!({"data": {"repository": null}, "errors": [{"message": why}]});
+        let pages = vec![
+            none.clone(),
+            now("O/n"),
+            none.clone(),
+            now("new/name"),
+            none.clone(),
+            none,
+            gone,
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let repository = Repository::new("o", "n");
+        let mut read = || {
+            let page = Page {
+                limit: 5,
+                after: None,
+            };
+            client.items(
+                &repository,
+                Kind::Issues,
+                Open::All,
+                "type:Bug type:pr",
+                page,
+            )
+        };
+        assert_eq!(read().unwrap().total, 0);
+        read().unwrap();
+        assert!(read().unwrap_err().contains("there is no repository o/n"));
+        let sent = sent.lock().unwrap();
+        let q = "is:issue type:Bug sort:updated-desc";
+        assert_eq!(sent[2]["variables"]["q"], format!("repo:o/n {q}"));
+        assert_eq!(sent[4]["variables"]["q"], format!("repo:new/name {q}"));
+    }
+
+    #[test]
     fn many_files_are_marked_viewed_in_few_requests() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let no = |at: &str| json!({"message": format!("no {at}"), "path": [at]});
@@ -6145,12 +6359,12 @@ mod tests {
         let mut client = Client::new(transport(pages, sent.clone()));
         let paths: Vec<String> = (0..MUTATIONS + 2).map(|i| format!("{i}.rs")).collect();
         // Those refused do not keep the rest from being marked.
-        let (done, error) = client.view_all("PR_1", &paths);
+        let (done, error) = client.view_all("PR_1", &paths, None);
         let marked = paths.iter().filter(|p| *p != "3.rs" && *p != "10.rs");
         assert_eq!(done, marked.cloned().collect::<Vec<_>>());
         assert_eq!(error.as_deref(), Some("no of3"));
         // A request that failed marked none, and no more is asked.
-        let (done, error) = client.view_all("PR_1", &paths);
+        let (done, error) = client.view_all("PR_1", &paths, None);
         assert_eq!(
             (done.len(), error.as_deref()),
             (0, Some("too many requests"))
@@ -6159,8 +6373,8 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent.len(), 3);
         let query = "mutation($pull: ID!, $of0: String!, $of1: String!) { \
-             of0: markFileAsViewed(input: {pullRequestId: $pull, path: $of0}) { clientMutationId } \
-             of1: markFileAsViewed(input: {pullRequestId: $pull, path: $of1}) { clientMutationId } }";
+             of0: markFileAsViewed(input: {pullRequestId: $pull, path: $of0}) { pullRequest { headRefOid } } \
+             of1: markFileAsViewed(input: {pullRequestId: $pull, path: $of1}) { pullRequest { headRefOid } } }";
         assert_eq!(sent[1]["query"], query);
         let variables = json!({"pull": "PR_1", "of0": "25.rs", "of1": "26.rs"});
         assert_eq!(sent[1]["variables"], variables);

@@ -224,12 +224,9 @@ impl View {
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
             View::Settings(v) => v.read(cx).has_unwritten(cx),
+            View::Graph(v) => v.read(cx).has_edited_plan(cx),
             // What is written on an issue is kept when its tab closes.
-            View::Issue(_)
-            | View::Graph(_)
-            | View::TestRun(_)
-            | View::Run(_)
-            | View::Waiting(_) => false,
+            View::Issue(_) | View::TestRun(_) | View::Run(_) | View::Waiting(_) => false,
         }
     }
 
@@ -1289,8 +1286,9 @@ impl Workspace {
     pub fn loss(&self, cx: &gpui::App) -> Loss {
         let code = self.tabs().filter_map(|t| t.view.code());
         let conflicts = || self.tabs().filter_map(|t| t.view.conflicts());
-        let mut others =
-            (self.tabs()).filter(|t| t.view.code().is_none() && t.view.conflicts().is_none());
+        let graph = |t: &&Tab| matches!(t.view, View::Graph(_));
+        let mut others = (self.tabs())
+            .filter(|t| t.view.code().is_none() && t.view.conflicts().is_none() && !graph(t));
         Loss {
             files: code.flat_map(|v| v.read(cx).all_unsaved(cx)).collect(),
             conflicts: conflicts().flat_map(|v| v.read(cx).unwritten()).collect(),
@@ -1300,6 +1298,7 @@ impl Workspace {
                 || self.new_pulls.values().any(|form| form.written(cx))
                 || self.new_issues.values().any(|form| form.written(cx))
                 || self.has_unsent_to_agent(cx),
+            commits: self.tabs().any(|t| graph(&t) && t.view.modified(cx)),
             findings: self.finding_states(cx).iter().any(|found| {
                 let chosen = found.status == Triage::Accepted || found.comment.is_some();
                 chosen && !found.in_review && !found.sent
@@ -4642,14 +4641,18 @@ impl Workspace {
                 .filter(|t| kept.contains(&t.id))
                 .filter_map(|t| t.view.conflicts().cloned())
                 .collect();
+            let graphs = (self.tabs())
+                .filter(|t| kept.contains(&t.id) && matches!(t.view, View::Graph(_)))
+                .count();
             let loss = Loss {
+                commits: graphs > 0,
                 files: (code.iter())
                     .flat_map(|v| v.read(cx).all_unsaved(cx))
                     .collect(),
                 conflicts: (kept_conflicts.iter())
                     .flat_map(|v| v.read(cx).unwritten())
                     .collect(),
-                text: kept.len() > code.len() + kept_conflicts.len()
+                text: kept.len() > code.len() + kept_conflicts.len() + graphs
                     || kept_conflicts.iter().any(|v| v.read(cx).editing.is_some()),
                 findings: false,
             };
@@ -4715,7 +4718,9 @@ impl Workspace {
                 View::Settings(_) => {
                     format!("view {view} has settings that are not written; correct them first")
                 }
-                View::Graph(_) => format!("view {view} shows the commit graph"),
+                View::Graph(_) => {
+                    format!("view {view} has an edited list of commits; rebase or cancel it first")
+                }
                 View::TestRun(_) => format!("view {view} shows a run of tests"),
                 View::Run(_) => format!("view {view} shows an Actions run"),
                 View::Waiting(_) => format!("view {view} is not read yet"),

@@ -835,6 +835,22 @@ fn a_search_shows_while_it_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn references_are_on_the_lines_unsaved_edits_moved_them_to(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 0));
+    cx.simulate_keystrokes("enter");
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 1, 9), window, cx);
+        v.find_references(window, cx)
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, TWO_REFERENCES);
+        assert_eq!(v.choices, [at("lib.rs", 1, 7), at("main.rs", 1, 4)]);
+    });
+}
+
+#[gpui::test]
 fn escape_cancels_a_search_and_its_result_is_dropped(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 9));

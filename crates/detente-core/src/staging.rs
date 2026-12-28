@@ -703,7 +703,8 @@ impl Repo {
         }
         let files = std::slice::from_ref(file);
         let kept = all.without(lines);
-        if kept.is_empty() {
+        // A new name or mode is a change too, which stays.
+        if kept.is_empty() && file.old.is_none() && !self.mode_changed(&file.path) {
             return self.discard(files);
         }
         // With a link where its folder was, what is written would be of another file.
@@ -719,7 +720,7 @@ impl Repo {
                 .map_err(|e| format!("could not write {}: {e}", file.path.display()))?;
             // Those staged leave the index too, when it is known which are.
             match staged.map(|staged| (staged.without(lines), staged)) {
-                Some((left, was)) if left != was && file.old.is_none() => {
+                Some((left, was)) if left != was && (file.old.is_none() || !index.is_empty()) => {
                     let text = compose(&rows, head, work, &left, Shared::Head);
                     self.put_in_index(&file.path, &text)
                         .map_err(|e| e.to_string())
@@ -727,6 +728,26 @@ impl Repo {
                 _ => Ok(()),
             }
         })
+    }
+
+    /// Whether the file at `path` has another mode than in `HEAD`, which has it too.
+    fn mode_changed(&self, path: &Path) -> bool {
+        let shown = path.to_string_lossy();
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--raw",
+            "--no-renames",
+            "HEAD",
+        ];
+        args.extend(["--", &shown]);
+        let raw = self.git(&args).unwrap_or_default();
+        let raw = String::from_utf8_lossy(&raw);
+        let mut modes = raw.trim_start_matches(':').split(' ');
+        match (modes.next(), modes.next()) {
+            (Some(was), Some(is)) => was != is && ![was, is].contains(&"000000"),
+            _ => false,
+        }
     }
 
     /// Does `work`, which changes `files` in the work tree, and keeps a patch that takes that
@@ -940,8 +961,15 @@ impl Repo {
             return Err("the commit needs a message".into());
         }
         let nothing = self.git(&["diff", "--cached", "--quiet"]).is_ok();
-        if nothing && !amend && self.operation().is_none() {
+        let ends = |op| !self.between_commits(op);
+        if nothing && !amend && !self.operation().is_some_and(ends) {
             return Err("nothing is staged".into());
+        }
+        if self
+            .message_template()
+            .is_some_and(|template| template == message.trim())
+        {
+            return Err("the message is only the template: write what the commit does".into());
         }
         let mut args = vec!["commit", "--quiet", "--file=-", "--cleanup=whitespace"];
         args.extend(amend.then_some("--amend"));
@@ -1286,6 +1314,40 @@ mod tests {
                 assert_eq!(index(), head, "{case}");
             }
         }
+    }
+
+    #[test]
+    fn discarding_the_lines_of_a_moved_file_leaves_it_moved() {
+        let (dir, repo) = repo(&[("a", "1\n2\n3\n4\n"), ("b", "b\n")]);
+        let d = dir.path();
+        git(d, &["mv", "a", "c"]);
+        std::fs::write(d.join("c"), "1\n2\n3\n5\n").unwrap();
+        let moved = ChangedPath {
+            path: "c".into(),
+            old: Some("a".into()),
+        };
+        for stage in [false, true] {
+            if stage {
+                std::fs::write(d.join("c"), "1\n2\n3\n5\n").unwrap();
+                git(d, &["add", "c"]);
+            }
+            repo.discard_lines(&moved, &lines(&[4], &[4])).unwrap();
+            let left = std::fs::read_to_string(d.join("c")).unwrap();
+            assert_eq!(
+                (left.as_str(), d.join("a").exists()),
+                ("1\n2\n3\n4\n", false)
+            );
+            assert_eq!(git(d, &["cat-file", "blob", ":0:c"]), "1\n2\n3\n4\n");
+        }
+
+        let at_b = d.join("b");
+        std::fs::write(&at_b, "b\nc\n").unwrap();
+        let run = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&at_b, run).unwrap();
+        repo.discard_lines(&at("b"), &lines(&[], &[2])).unwrap();
+        assert_eq!(std::fs::read_to_string(&at_b).unwrap(), "b\n");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&at_b.metadata().unwrap().permissions());
+        assert_eq!(mode & 0o111, 0o111);
     }
 
     #[test]

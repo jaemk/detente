@@ -1027,9 +1027,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // What the boxes save is theirs, whichever issue was last clicked in.
-        let at = (self.acted_issue().filter(|shown| shown.tab.is_some()))
-            .map(|shown| (shown.root.clone(), shown.number));
+        let Some(at) = self.shown_key() else {
+            return;
+        };
         let Some(shown) = self.acted_issue_mut() else {
             return;
         };
@@ -1057,18 +1057,24 @@ impl Workspace {
                 }
             )
         };
-        let of_title = at.clone();
+        // What the boxes save is theirs, whichever issue was last clicked in, and also once it went
+        // from the panel to a tab.
+        let save = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.issue_at = Some(at.clone()).filter(|at| this.issue_tabs.contains_key(at));
+            if this.shown_key().as_ref() == Some(&at) {
+                this.save_issue_texts(window, cx);
+            }
+        };
+        let of_title = save.clone();
         cx.subscribe_in(&title_box, window, move |this, _, event, window, cx| {
             if sent(event) {
-                this.issue_at = of_title.clone();
-                this.save_issue_texts(window, cx);
+                of_title(this, window, cx);
             }
         })
         .detach();
         cx.subscribe_in(&body_box, window, move |this, _, event, window, cx| {
             if sent(event) {
-                this.issue_at = at.clone();
-                this.save_issue_texts(window, cx);
+                save(this, window, cx);
             }
         })
         .detach();

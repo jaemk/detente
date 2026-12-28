@@ -6,6 +6,63 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The commit message starts with what `commit.template` has, without its comments.
+- "attempt 2" on an Actions run opens the attempt before it in the browser.
+
+### Fixed
+
+- Squash in an interactive rebase keeps the lines of the messages that start with `#`. git took them for comments.
+- Ours and Theirs of a file that both sides renamed take that side's version. git's conflict markers were committed when
+  it had merged the two.
+- A message being written in an interactive rebase stays when `escape` is pressed on the list, and is taken when the
+  message of another commit is opened. Closing the graph asks before it drops an edited list of commits.
+- Reset with Drop Changes is refused when it would lose what is staged of a file that was changed since. The question
+  says that the other changes are no longer staged.
+- An interactive rebase does not begin at the commit a shallow clone ends at, which cut the branch off from its history,
+  and says when the commit shared with the upstream is not here.
+- Merge and Rebase in the graph's menu take the branch, not a tag of its name on a commit further back. The menu no
+  longer offers to switch to a remote's branch when there is one of its name here that is not listed.
+- A merge that `branch.NAME.mergeOptions` leaves uncommitted is no longer said to be in the branch already.
+- In an interactive rebase, commits of a pull request's branch from a fork without a remote here are marked as pushed.
+- The graph no longer reads again without a pause while git fails.
+- Pull requests and issues of a repository that was renamed are listed, and one the token may not read says so. Both
+  showed an empty list.
+- `type:` in a search of issues finds an organization's own types (`type:bug`).
+- An edit of an issue's title or text is saved with `secondary-enter` also once the issue went from the panel to a tab.
+- The Inbox reads the next notifications when all those listed are done, in place of saying that none are left.
+- Refresh in the pull request list reads the repository listed, not the one in front.
+- The base, the draft mark, and the people chosen for a new pull request are not taken over to another branch.
+- An answer for one of the lists of pull requests, issues, and notifications does not move the cursor in another.
+- Load More after a search that failed no longer adds the results of the search before it.
+- Marking a file viewed is refused when it changed on GitHub since it was shown, and `v` in the diff of one commit or of
+  a range goes to the next file without marking. In a work tree diff, a file that changed since it was shown gets the dot
+  of one changed since it was viewed.
+- Agents are given what a file on disk has, not the text a tab had of it, unless that has unsaved edits. Language servers
+  are told of changes on disk to files in tabs behind.
+- Rename and code actions are refused when a file they edit changed on disk while the language server was asked, and take
+  all of a server's edits when it names a file more than once.
+- The answer to Code Actions no longer takes the keys from where one went meanwhile.
+- Blame is read again after a commit.
+- Highlights and bookmarks go along with a file that is renamed in the file tree.
+- Pictures follow the disk, also those in a Markdown preview, and one that could not be read shows once it can.
+- Find Everywhere, and definitions and references found by name, go to the right lines of files with unsaved edits.
+- A comment on a block of a part of a pull request's changes is sent for its new lines only. GitHub refused it, or took a
+  line of another commit for its start.
+- Discarding all changed lines of a file that was renamed too, or whose mode changed, leaves the name and the mode.
+- Which lines are staged is read again after Undo Last Commit.
+- Staging lines while the last change to the index is being made is done after it. It was refused.
+- Comments waiting for the agent follow their lines as the file changes, and show only on the commit they were written on.
+- Find in all files of a diff waits while more is typed, and reads each file of a commit once.
+- A cherry-pick or revert of several commits shows as in progress after one that conflicted was committed by hand.
+- Conflicts that git resolved as they were resolved before (`rerere.enabled`) show as settled that way, in place of open.
+- A file resolved but not staged, as when the index is locked, is no longer said to be edited by hand on the next try.
+- The choices made in a conflict stay when Skip or Abort fails.
+- A message typed where a rebase stops to edit a commit is given to that commit.
+- An agent's Continue takes the commit message typed in the box.
+- `git merge --quit` outside the window is noticed.
+
 ## [0.17.0] - 2026-12-27
 
 ### Added

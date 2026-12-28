@@ -18,8 +18,27 @@ use super::*;
 use crate::chrome::Answers as _;
 
 /// What [`DiffView::read_staging`] read the shown file's staged lines from: its path, and the
-/// stamps of it and of the index.
-type LinesOf = (PathBuf, Stamp, Stamp);
+/// stamps of it and of the index, and the last commit.
+type LinesOf = (PathBuf, Stamp, Stamp, Option<String>);
+
+/// A click on what to stage, or to take out of the index, for once the index is not being changed.
+enum Waiting {
+    Files(Vec<ChangedPath>, bool),
+    /// With the file's stamp when they were chosen.
+    Lines(ChangedPath, ChangedLines, bool, Stamp),
+}
+
+impl Waiting {
+    fn put(&self, repo: &Repo) -> Result<(), String> {
+        match self {
+            Waiting::Files(files, stage) => put(repo, files, *stage),
+            Waiting::Lines(file, lines, stage, of) => {
+                still(repo, file, *of)?;
+                repo.stage_lines(file, lines, *stage)
+            }
+        }
+    }
+}
 
 /// Changes to discard, of files, of lines of one, or of a submodule's commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +110,8 @@ pub struct StagingState {
     pub message: Entity<TextareaState>,
     /// The message git prepared, for a merge in progress and the like, which was offered.
     prepared: Option<String>,
+    /// Whether that is of a merge and the like, and not of `commit.template`.
+    in_progress: bool,
     /// Whether the commit replaces the last one.
     pub amend: bool,
     /// The commit to amend, once read, and whether it is pushed.
@@ -107,8 +128,8 @@ pub struct StagingState {
     pub committing: Option<crate::busy::Id>,
     /// How many times that was done: what was read of the index before the last is not taken.
     turn: u64,
-    /// Files whose box was clicked while it was, and whether to stage them, for once it is done.
-    waiting: Vec<(Vec<ChangedPath>, bool)>,
+    /// What was clicked while it was, for once it is done.
+    waiting: Vec<Waiting>,
     /// Whether to commit once the index is read after the change being made to it.
     commit_waits: bool,
     /// Whether the files whose boxes were clicked are staged, shown so until the index is read.
@@ -155,6 +176,7 @@ impl StagingState {
             lines_of: None,
             message,
             prepared: None,
+            in_progress: false,
             amend: false,
             amended: None,
             undone: None,
@@ -182,6 +204,8 @@ pub(super) struct ReadStaging {
     /// The shown file's staged lines, when they were read again.
     lines: Option<(LinesOf, Option<ChangedLines>)>,
     prepared: Option<String>,
+    /// What `commit.template` has, when none is prepared.
+    template: Option<String>,
     /// The last commit, when one is to be amended.
     last: Option<Option<String>>,
 }
@@ -211,18 +235,22 @@ pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
     let of = part.then(|| {
         let index = repo.index_path().ok().and_then(|at| stamp(&at));
         let work = stamp(&repo.root().join(&shown.path));
-        (shown.path.clone(), work, index)
+        (shown.path.clone(), work, index, repo.head_id())
     });
     let lines = of.filter(|of| known.as_ref() != Some(of)).map(|of| {
         // One that is not text has none.
         let lines = repo.staged_lines(shown).unwrap_or_default();
         (of, lines)
     });
+    let prepared = repo.prepared_message();
     ReadStaging {
         turn: *turn,
         files,
         lines,
-        prepared: repo.prepared_message(),
+        template: (prepared.is_none())
+            .then(|| repo.message_template())
+            .flatten(),
+        prepared,
         last: amend.then(|| repo.head_id()),
     }
 }
@@ -309,8 +337,10 @@ impl DiffView {
         if self.staging.working || read.turn != self.staging.turn {
             return false;
         }
-        let mut still = read.prepared == self.staging.prepared && read.files.is_ok();
-        self.took_prepared(read.prepared, window, cx);
+        self.staging.in_progress = read.prepared.is_some();
+        let prepared = read.prepared.or(read.template);
+        let mut still = prepared == self.staging.prepared && read.files.is_ok();
+        self.took_prepared(prepared, window, cx);
         if let Some(last) = read.last {
             self.amends_still(last, window, cx);
         }
@@ -477,7 +507,7 @@ impl DiffView {
             Staged::All => true,
             Staged::Part => {
                 let of = self.staging.lines_of.as_ref();
-                of.is_some_and(|(path, _, _)| path == self.path())
+                of.is_some_and(|(path, ..)| path == self.path())
                     && (self.staging.lines.as_ref()).is_some_and(|lines| lines.has(at))
             }
             Staged::No | Staged::Conflict => false,
@@ -534,11 +564,12 @@ impl DiffView {
         let staged = (0..self.diff.rows.len())
             .filter(|&row| lines.has(&self.diff.rows[row]))
             .all(|row| self.row_staged(row));
-        let of = self.shown_stamp;
-        self.change_index(window, cx, move |repo| {
-            still(repo, &file, of)?;
-            repo.stage_lines(&file, &lines, !staged)
-        })
+        let clicked = Waiting::Lines(file, lines, !staged, self.shown_stamp);
+        if self.staging.working {
+            self.staging.waiting.push(clicked);
+            return Ok(());
+        }
+        self.change_index(window, cx, move |repo| clicked.put(repo))
     }
 
     /// Stages all of the files at `indexes`, or takes them out of the index when they are. Shown
@@ -572,7 +603,7 @@ impl DiffView {
         self.match_staged();
         cx.notify();
         if self.staging.working {
-            self.staging.waiting.push((files, !staged));
+            self.staging.waiting.push(Waiting::Files(files, !staged));
             return Ok(());
         }
         self.change_index(window, cx, move |repo| put(repo, &files, !staged))
@@ -592,9 +623,9 @@ impl DiffView {
         let said = self.pr.sync_error.take();
         let result = self.change_index(window, cx, move |repo| {
             let mut done = Ok(());
-            for (files, stage) in &waiting {
+            for clicked in &waiting {
                 // Each is tried, also after one that failed.
-                done = done.and(put(repo, files, *stage));
+                done = done.and(clicked.put(repo));
             }
             done
         });
@@ -799,7 +830,7 @@ impl DiffView {
             && self.staged_unlisted().is_empty()
             && !self.staging.amend
             // A merge that keeps every line of `HEAD` is still to be committed.
-            && self.staging.prepared.is_none()
+            && !self.staging.in_progress
         {
             Some("nothing is staged")
         } else if blank {
@@ -920,6 +951,8 @@ impl DiffView {
                             (this.staging.message)
                                 .update(cx, |state, cx| state.set_value("", window, cx));
                         }
+                        // The template is for the next one too.
+                        this.staging.prepared = None;
                         // As vim's commands leave it, the keys are the diff's again.
                         let box_has =
                             gpui::Focusable::focus_handle(this.staging.message.read(cx), cx);

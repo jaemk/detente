@@ -2324,6 +2324,9 @@ fn text_is_found_in_all_the_files_of_a_diff(cx: &mut TestAppContext) {
     let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     let at = |vcx: &mut VisualTestContext| {
         vcx.run_until_parked();
+        // A search that takes another's place waits for more to be typed.
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        vcx.run_until_parked();
         vcx.update(|_, cx| {
             let view = view.read(cx);
             (view.path().to_owned(), view.find_place())
@@ -3300,6 +3303,15 @@ fn comments_on_a_local_diff_go_to_the_agent(cx: &mut TestAppContext) {
         })
     });
     vcx.run_until_parked();
+    // It goes along with its line as the file changes.
+    let at = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).for_agent[0].new);
+    let was = at(vcx).unwrap();
+    let text = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    std::fs::write(d.join("a.rs"), format!("zero\n{text}")).unwrap();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.check_work_tree(window, cx)));
+    vcx.run_until_parked();
+    let (start, end) = (was.start + 1, was.end + 1);
+    assert_eq!(at(vcx), Some(Lines { start, end }));
     let ws = w.workspace.clone();
     let taken = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.remove_message(0, "never mind", cx)));
     assert_eq!(taken.map(|m| m.note), Ok("never mind".into()));
@@ -3729,6 +3741,9 @@ fn text_is_found_across_the_files_in_one_scroll(cx: &mut TestAppContext) {
     vcx.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
     vcx.simulate_input("four");
     let at = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        // A search that takes another's place waits for more to be typed.
+        vcx.executor().advance_clock(Duration::from_millis(200));
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let view = view.read(cx);

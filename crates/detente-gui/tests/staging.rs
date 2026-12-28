@@ -323,6 +323,19 @@ fn boxes_clicked_while_the_index_changes_are_not_lost(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(staged(vcx, &diff), [all, all, all]);
 
+    // Lines wait their turn as well.
+    toggle(vcx, &[&[0, 1, 2]]);
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| diff.toggle_staged_lines(window, cx).unwrap())
+    });
+    vcx.run_until_parked();
+    let first = staged(vcx, &diff);
+    assert_eq!(&first[1..], [no, no]);
+    assert_eq!(error(vcx, &diff), None);
+    toggle(vcx, &[&[0, 1, 2]]);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [all, all, all]);
+
     // One that fails says so, and the boxes are as the index is.
     std::fs::write(d.join(".git/index.lock"), "").unwrap();
     toggle(vcx, &[&[0], &[1]]);

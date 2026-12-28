@@ -2,7 +2,9 @@
 //! file's rows is filled, and enter, F3, or `n` in vim mode go to the next. With "All files",
 //! the other files are searched off the UI thread, and stepping goes on into them.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use detente_core::matching::Matching;
 use gpui::component::Selectable;
@@ -33,9 +35,17 @@ pub struct FindState {
     searched: Option<Searched>,
     /// Set to stop the search being run; `None` when none is.
     searching: Option<Arc<AtomicBool>>,
+    /// The lines of the files searched, for the next search of the same revision.
+    texts: Texts,
     /// The file being shown to go into, and whether to its first match (1) or its last (-1).
     then: Option<(usize, isize)>,
 }
+
+/// The text of each file's diff, and where its lines are in it.
+type Texts = Arc<Mutex<HashMap<PathBuf, Arc<(String, Vec<Range<usize>>)>>>>;
+
+/// How long a search waits for more to be typed when it takes another's place.
+const TYPING: Duration = Duration::from_millis(200);
 
 /// What a search of all files looked for, and where.
 #[derive(PartialEq)]
@@ -45,6 +55,16 @@ struct Searched {
     rev: Option<String>,
     ignore_whitespace: bool,
     files: Vec<Changed>,
+}
+
+impl Searched {
+    /// Whether `other` looks in the same texts.
+    fn same_texts(&self, other: &Searched) -> bool {
+        self.base == other.base
+            && self.rev == other.rev
+            && self.ignore_whitespace == other.ignore_whitespace
+            && self.files == other.files
+    }
 }
 
 impl FindState {
@@ -83,6 +103,7 @@ impl FindState {
             counts: HashMap::new(),
             searched: None,
             searching: None,
+            texts: Texts::default(),
             then: None,
         }
     }
@@ -163,9 +184,17 @@ impl DiffView {
         if self.find.searched.as_ref() == Some(&searched) {
             return;
         }
+        let mut after = Duration::ZERO;
         if let Some(running) = self.find.searching.take() {
             running.store(true, Ordering::Relaxed);
+            after = TYPING;
         }
+        // Those of the work tree can be others by now.
+        let same = (self.find.searched.as_ref()).is_some_and(|was| was.same_texts(&searched));
+        if !same || self.rev.is_none() {
+            self.find.texts = Texts::default();
+        }
+        let texts = self.find.texts.clone();
         self.find.counts.clear();
         let sought = searched.sought.clone();
         self.find.searched = Some(searched);
@@ -180,17 +209,34 @@ impl DiffView {
         let stop = Arc::new(AtomicBool::new(false));
         self.find.searching = Some(stop.clone());
         let stopped = stop.clone();
+        let waiting = cx.background_executor().timer(after);
         let counting = cx.background_spawn(async move {
             let mut counts = HashMap::new();
+            if !after.is_zero() {
+                waiting.await;
+            }
             for (path, from, how) in files {
                 if stopped.load(Ordering::Relaxed) {
                     break;
                 }
-                let diff = compute(&repo, &path, from.as_deref(), &base, rev.as_deref(), how);
-                let Ok(Some(diff)) = diff else {
+                let known = texts
+                    .lock()
+                    .ok()
+                    .and_then(|texts| texts.get(&path).cloned());
+                let read = known.or_else(|| {
+                    let (from, rev) = (from.as_deref(), rev.as_deref());
+                    let diff = compute(&repo, &path, from, &base, rev, how).ok()??;
+                    let read = Arc::new((diff.text, diff.spans));
+                    if let Ok(mut texts) = texts.lock() {
+                        texts.insert(path.clone(), read.clone());
+                    }
+                    Some(read)
+                });
+                let Some(read) = read else {
                     continue;
                 };
-                let lines = diff.spans.iter().map(|span| &diff.text[span.clone()]);
+                let (text, spans) = &*read;
+                let lines = spans.iter().map(|span| &text[span.clone()]);
                 let count: usize = lines.map(|line| sought.places(line).len()).sum();
                 if count > 0 {
                     counts.insert(path, count);

@@ -682,15 +682,31 @@ fn a_rename_leaves_a_file_the_server_has_another_text_of(cx: &mut TestAppContext
     wait_running(&servers, &root, "main.rs");
     let client = servers.running(&root, Path::new("main.rs")).unwrap();
     let lib = Path::new("lib.rs");
-    client.sync(lib, "pub fn helper() {}\n").unwrap();
-    std::fs::write(root.join(lib), "// added\npub fn helper() {}\n").unwrap();
+    client.sync(lib, "// had\npub fn helper() {}\n").unwrap();
     let disk = || std::fs::read_to_string(root.join(lib)).unwrap();
 
     rename_helper(&view, cx);
     view.read_with(cx, |v, _| {
         assert_eq!(v.status, "lib.rs changed meanwhile; try again")
     });
-    assert_eq!(disk(), "// added\npub fn helper() {}\n");
+    assert_eq!(disk(), "pub fn helper() {}\n");
+    rename_helper(&view, cx);
+    assert_eq!(disk(), "pub fn assist() {}\n");
+}
+
+#[gpui::test]
+fn a_rename_is_of_what_an_open_file_has_on_disk_by_then(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let lib = Path::new("lib.rs");
+    client.sync(lib, "pub fn helper() {}\n").unwrap();
+    std::fs::write(root.join(lib), "// added\npub fn helper() {}\n").unwrap();
+    let disk = || std::fs::read_to_string(root.join(lib)).unwrap();
+
     rename_helper(&view, cx);
     assert_eq!(disk(), "// added\npub fn assist() {}\n");
 }

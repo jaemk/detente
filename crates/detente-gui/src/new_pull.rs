@@ -530,6 +530,17 @@ impl Workspace {
                 form.loading = false;
                 match read {
                     Ok(read) => {
+                        // What was chosen for one branch is not for the next.
+                        let other = (form.head.as_ref())
+                            .is_some_and(|head| head.branch != read.head.branch);
+                        if other {
+                            (form.draft, form.stack) = (false, None);
+                            form.chosen_people = Chosen::default();
+                            if std::mem::take(&mut form.chosen) {
+                                form.head = Some(read.head);
+                                return this.read_new_pull(window, cx);
+                            }
+                        }
                         form.head = Some(read.head);
                         form.base = read.base;
                         form.near = read.near;

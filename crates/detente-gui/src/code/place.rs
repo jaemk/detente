@@ -244,6 +244,11 @@ impl CodeView {
                 place.at.path = path;
             }
         }
+        for highlight in &mut self.highlights {
+            if let Some(path) = files::moved(&highlight.path, from, to) {
+                highlight.path = path;
+            }
+        }
         self.vim_moved(from, to);
         self.follow_lines(cx);
     }

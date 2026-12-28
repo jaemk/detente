@@ -53,6 +53,11 @@ fn unlabelled(text: &str) -> String {
         .collect()
 }
 
+/// Whether `text` has whole conflicts in it, as git marks them.
+pub(crate) fn has_conflicts(text: &str) -> bool {
+    sides_of(text).is_some_and(|(ours, _)| ours != text)
+}
+
 /// The texts `text` holds on each side of its conflicts: every conflict taken as its first
 /// side, then as its last (a common ancestor's lines dropped). Markers are of any one length
 /// of at least seven in a conflict; `None` when one has no closing marker.
@@ -333,6 +338,16 @@ impl FileResolution {
         self.open().next().is_none()
     }
 
+    /// The file settled as its copy in the work tree is, when that has no conflict left.
+    fn as_in_work_tree(&self, repo: &Repo) -> Option<FileResolution> {
+        let text = match repo.filtered(&self.path).ok()? {
+            true => String::from_utf8(repo.cleaned(&self.path).ok()?).ok()?,
+            false => std::fs::read_to_string(repo.root().join(&self.path)).ok()?,
+        };
+        let settled = self.edited(&text).ok()?;
+        (settled.is_resolved() && settled.stray_marker().is_none()).then_some(settled)
+    }
+
     /// Whether the work tree's copy of the file holds something that neither git's merge nor
     /// the magic wand wrote, so that writing a result would lose it. Choices made since the
     /// file was loaded do not count. Line endings, the labels and lengths of markers, and how
@@ -348,6 +363,9 @@ impl FileResolution {
             return Ok(true);
         };
         let found = unlabelled(&found);
+        if unlabelled(&self.result()) == found {
+            return Ok(false);
+        }
         let mut loaded = self.clone();
         for region in &mut loaded.regions {
             match region {
@@ -636,11 +654,19 @@ impl Session {
     /// The repository's unmerged files, from their index stages.
     pub fn load(repo: &Repo) -> Result<Session, git::Error> {
         let mut session = Session::default();
-        for path in repo.unmerged()? {
+        let unmerged = repo.unmerged()?;
+        let left = match unmerged.is_empty() {
+            true => None,
+            false => repo.not_resolved_before(),
+        };
+        for path in unmerged {
             match repo.stages(&path) {
-                Ok(s) => session
-                    .files
-                    .push(FileResolution::new(path, &s.base, &s.ours, &s.theirs)),
+                Ok(s) => {
+                    let before = left.as_ref().is_some_and(|left| !left.contains(&path));
+                    let file = FileResolution::new(path, &s.base, &s.ours, &s.theirs);
+                    let as_before = before.then(|| file.as_in_work_tree(repo)).flatten();
+                    session.files.push(as_before.unwrap_or(file));
+                }
                 Err(error) => session.other.push((path, error)),
             }
         }

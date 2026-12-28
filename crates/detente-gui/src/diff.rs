@@ -222,6 +222,10 @@ pub struct AgentNote {
     pub body: String,
     /// The text of the lines.
     pub text: String,
+    /// The base and the revision of the diff it was written on.
+    pub(crate) of: (String, Option<String>),
+    /// The lines the agent is told, which the others were before the file changed.
+    pub(crate) sent: Option<Lines>,
 }
 
 /// A comment sent to the agent from a diff's comment box.
@@ -605,6 +609,8 @@ pub struct DiffView {
     /// The text of the new version the lines of each of them are of, and where they were in others,
     /// by its id.
     marked_in: HashMap<u64, (Version, Trail)>,
+    /// The texts of the work tree's files that the lines of [`DiffView::for_agent`] are of.
+    noted_in: HashMap<PathBuf, Version>,
     /// The bookmarks shown.
     pub(crate) bookmarks: crate::bookmarks::Shown,
     /// The rows the new comment box is on; empty for a comment on the whole file.
@@ -1142,6 +1148,7 @@ impl DiffView {
             dragged: false,
             marks: Vec::new(),
             marked_in: HashMap::new(),
+            noted_in: HashMap::new(),
             bookmarks: Default::default(),
             drafting: None,
             draft_on: String::new(),
@@ -1385,7 +1392,8 @@ impl DiffView {
         // Comments for the agent go under the row of their last line, in its version.
         let mut for_agent: HashMap<usize, Vec<usize>> = HashMap::new();
         for (i, note) in self.for_agent.iter().enumerate() {
-            if note.path != self.path() {
+            let of = (&note.of.0, &note.of.1) == (&self.base, &self.rev);
+            if !of || note.path != self.path() {
                 continue;
             }
             let row = self
@@ -2292,6 +2300,7 @@ impl DiffView {
             return;
         }
         self.for_agent.clear();
+        self.noted_in.clear();
         self.lay_out();
         cx.notify();
     }
@@ -2305,9 +2314,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> bool {
         let at = self.for_agent.iter().position(|note| {
-            note.body == body
-                && note.path == of.view.path
-                && note.new.or(note.old) == Some(of.lines)
+            note.body == body && note.path == of.view.path && note.sent == Some(of.lines)
         });
         let Some(at) = at else {
             return false;

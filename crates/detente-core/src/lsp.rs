@@ -1478,7 +1478,14 @@ impl Client {
                     uri.as_str()
                 ));
             };
-            files.push(FileEdit { path, edits });
+            // A server can name a file more than once.
+            match files
+                .iter_mut()
+                .find(|file: &&mut FileEdit| file.path == path)
+            {
+                Some(file) => file.edits.extend(edits),
+                None => files.push(FileEdit { path, edits }),
+            }
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)

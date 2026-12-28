@@ -92,7 +92,7 @@ pub const STASH_CONFLICTS: &str =
     "but your uncommitted changes conflict with it: they are kept in the stash too";
 
 /// What `core.commentChar=auto` chooses from.
-const COMMENT_MARKS: [&str; 10] = ["#", ";", "@", "!", "$", "%", "^", "&", "|", ":"];
+pub(crate) const COMMENT_MARKS: [&str; 10] = ["#", ";", "@", "!", "$", "%", "^", "&", "|", ":"];
 
 /// What follows the mark on the line git cuts a message at (`commit.cleanup=scissors`).
 const SCISSORS: &str = "------------------------ >8 ------------------------";
@@ -138,7 +138,14 @@ impl Repo {
         }
         args.push(rev);
         let before = self.head_id();
+        let staged = self.has_staged();
         let Err(error) = self.git(&args) else {
+            // As with `--squash` or `--no-commit` in `branch.NAME.mergeOptions`.
+            let ready = self.operation() == Some(op) || (!staged && self.has_staged());
+            if self.head_id() == before && ready {
+                let done = format!("{}, not committed yet: commit it", op.done(shown));
+                return Ok(self.went_through(done));
+            }
             let moves = matches!(op, Operation::Merge | Operation::Rebase);
             let was = before.as_deref().filter(|_| moves);
             return Ok(self.went_through(match (self.head_id() == before, was) {
@@ -163,6 +170,10 @@ impl Repo {
             true => Started::StashConflicts(format!("{said}, {STASH_CONFLICTS}")),
             false => Started::Done(said),
         }
+    }
+
+    fn has_staged(&self) -> bool {
+        self.git(&["diff", "--cached", "--quiet"]).is_err()
     }
 
     pub(crate) fn has_unmerged(&self) -> bool {
@@ -242,7 +253,44 @@ impl Repo {
     /// signing it failed.
     pub fn picks_nothing(&self, op: Operation) -> bool {
         matches!(op, Operation::CherryPick | Operation::Revert)
+            && !self.between_commits(op)
             && self.git(&["diff", "--cached", "--quiet"]).is_ok()
+    }
+
+    /// Whether `op`, a cherry-pick or revert of several commits, is at none of them: the one it
+    /// stopped on was committed by hand, and the rest are still to be made.
+    pub(crate) fn between_commits(&self, op: Operation) -> bool {
+        let head = match op {
+            Operation::CherryPick => "CHERRY_PICK_HEAD",
+            Operation::Revert => "REVERT_HEAD",
+            _ => return false,
+        };
+        self.git(&["rev-parse", "-q", "--verify", head]).is_err()
+    }
+
+    /// The unmerged files whose conflicts git has not resolved as they were resolved before
+    /// (`rerere.enabled`); `None` when it does not do that.
+    pub(crate) fn not_resolved_before(&self) -> Option<Vec<PathBuf>> {
+        let set = self.text(&["config", "--type=bool", "--get", "rerere.enabled"]);
+        let does = match set.as_deref() {
+            Some(set) => set == "true",
+            None => self.git_path("rr-cache").ok()?.is_dir(),
+        };
+        let left = does
+            .then(|| self.git(&["rerere", "remaining"]).ok())
+            .flatten()?;
+        let left = String::from_utf8_lossy(&left).into_owned();
+        Some(left.lines().map(PathBuf::from).collect())
+    }
+
+    /// The cherry-pick or revert that has commits left to make, by git's list of them.
+    fn sequence(&self) -> Option<Operation> {
+        let left = std::fs::read_to_string(self.git_path("sequencer/todo").ok()?).ok()?;
+        match left.split_whitespace().next()? {
+            "pick" => Some(Operation::CherryPick),
+            "revert" => Some(Operation::Revert),
+            _ => None,
+        }
     }
 
     /// The operation in progress, if any. A rebase (or `git am`) is checked first, since its
@@ -268,6 +316,7 @@ impl Repo {
         .into_iter()
         .find(|(head, _)| self.git(&["rev-parse", "-q", "--verify", head]).is_ok())
         .map(|(_, op)| op)
+        .or_else(|| self.sequence())
     }
 
     /// Names for the two sides of the conflicts: the branch checked out, or the commit when
@@ -392,15 +441,19 @@ impl Repo {
     /// [`Self::continue_operation`] with `message` in place of git's, every line of it: git
     /// would drop those that start with `#` as comments.
     pub fn continue_with(&self, op: Operation, message: &str) -> Result<(), Error> {
+        if op == Operation::Rebase {
+            self.amend_edited(message)?;
+        }
         self.set_message(op, message)?;
         if let Some(planned) = self.planned_message() {
             write_message(&planned, message)?;
         }
         let used = |mark: &str| message.lines().any(|line| line.starts_with(mark));
         let mark = match used(&self.comment_mark()) {
-            true => COMMENT_MARKS.into_iter().find(|mark| !used(mark)),
-            false => None,
+            true => (COMMENT_MARKS.into_iter().find(|mark| !used(mark))).map(str::to_owned),
+            false => self.planned_mark(),
         };
+        let mark = mark.as_deref();
         let done = self.go_on(op, mark);
         // The next commit that conflicts has notes with that mark, which git run elsewhere would
         // not take for any.
@@ -411,6 +464,20 @@ impl Repo {
             self.set_message(op, &next)?;
         }
         done
+    }
+
+    /// Gives the commit an interactive rebase stopped after, to `edit` it, the message `message`,
+    /// and what is staged. Git reads no message there.
+    fn amend_edited(&self, message: &str) -> Result<(), Error> {
+        let at = std::fs::read_to_string(self.git_path("rebase-merge/amend")?).ok();
+        let stopped = at.is_some_and(|at| self.head_id().as_deref() == Some(at.trim()));
+        let has = || self.text(&["log", "-1", "--format=%B"]);
+        if !stopped || has().as_deref() == Some(message.trim()) {
+            return Ok(());
+        }
+        let mut args = vec!["commit", "--amend", "--quiet", "--allow-empty"];
+        args.extend(["--file=-", "--cleanup=whitespace"]);
+        self.git_long_with(&args, message.as_bytes()).map(drop)
     }
 
     /// Runs `git OP --continue`, with `mark` starting comments in place of the configured one.
@@ -430,7 +497,10 @@ impl Repo {
     }
 
     /// What starts the lines of a message that git takes for comments.
-    fn comment_mark(&self) -> String {
+    pub(crate) fn comment_mark(&self) -> String {
+        if let Some(mark) = self.planned_mark() {
+            return mark;
+        }
         let keys = r"^core\.comment(char|string)$";
         let set = self.text(&["config", "--get-regexp", keys]);
         let last = set.as_deref().and_then(|set| set.lines().last());
@@ -456,7 +526,7 @@ impl Repo {
 
     /// The message in the file continuing `op` reads, without git's notes, which start with
     /// `mark`.
-    fn without_notes(&self, op: Operation, mark: &str) -> Result<Option<String>, Error> {
+    pub(crate) fn without_notes(&self, op: Operation, mark: &str) -> Result<Option<String>, Error> {
         let Ok(text) = std::fs::read_to_string(self.message_path(op)?) else {
             return Ok(None);
         };
@@ -492,8 +562,21 @@ impl Repo {
         self.operation_message(op).ok().flatten()
     }
 
+    /// What `commit.template` starts a message with, without its comments.
+    pub fn message_template(&self) -> Option<String> {
+        let path = self.text(&["config", "--path", "--get", "commit.template"])?;
+        let text = std::fs::read_to_string(self.root().join(path)).ok()?;
+        let mark = self.comment_mark();
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.starts_with(&mark))
+            .collect();
+        let kept = kept.join("\n").trim().to_owned();
+        (!kept.is_empty()).then_some(kept)
+    }
+
     /// Makes `message` what continuing `op` reads.
-    fn set_message(&self, op: Operation, message: &str) -> Result<(), Error> {
+    pub(crate) fn set_message(&self, op: Operation, message: &str) -> Result<(), Error> {
         write_message(&self.message_path(op)?, message)
     }
 
@@ -545,7 +628,9 @@ impl Repo {
                 message: format!("a {op} has no commit to skip"),
             });
         }
-        self.git(&[op.command(), "--skip"]).map(drop)
+        let mark = self.planned_mark().unwrap_or_else(|| self.comment_mark());
+        let mark = format!("core.commentChar={mark}");
+        self.git(&["-c", &mark, op.command(), "--skip"]).map(drop)
     }
 }
 
@@ -603,6 +688,24 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn a_merge_set_not_to_commit_is_said_to_wait() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        git(d, &["switch", "-qc", "side", "main~"]);
+        std::fs::write(d.join("other"), "x").unwrap();
+        git(d, &["add", "other"]);
+        git(d, &["commit", "-qm", "other"]);
+        git(d, &["switch", "-q", "main"]);
+        for option in ["--squash", "--no-commit"] {
+            git(d, &["config", "branch.main.mergeOptions", option]);
+            let done = repo.start_operation(Operation::Merge, "side");
+            let said = matches!(&done, Ok(Started::Done(said)) if said.contains("not committed"));
+            assert!(said, "{option}: {done:?}");
+            git(d, &["reset", "-q", "--hard"]);
+        }
     }
 
     #[test]
@@ -1002,10 +1105,85 @@ mod tests {
         let prepared = repo.operation_message(Operation::Rebase).unwrap().unwrap();
         assert!(!prepared.contains("combination"), "{prepared}");
         assert!(prepared.starts_with("topic g"), "{prepared}");
-        assert!(prepared.ends_with("again"), "{prepared}");
+        assert!(prepared.contains("\n#2 too"), "{prepared}");
+        assert!(prepared.ends_with("again\n\n#3 too"), "{prepared}");
         resolve(&repo, "both\n");
         (repo.continue_with(Operation::Rebase, "#9 joined\n\n#2 and #3")).unwrap();
         assert_eq!(messages(&repo, "main"), ["#9 joined\n\n#2 and #3"]);
+    }
+
+    #[test]
+    fn a_pick_of_several_goes_on_after_a_commit_by_hand() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        let op = Operation::CherryPick;
+        assert!(!try_git(d, &["cherry-pick", "main..topic"]));
+        std::fs::write(d.join("f"), "both\n").unwrap();
+        git(d, &["commit", "-qam", "by hand"]);
+        assert_eq!(repo.operation(), Some(op));
+        assert!(!repo.picks_nothing(op), "it is at none");
+        let how = crate::staging::CommitAs {
+            amend: false,
+            signoff: false,
+            skip_hooks: false,
+        };
+        assert_eq!(
+            repo.commit_staged("more", how),
+            Err("nothing is staged".into())
+        );
+        repo.continue_operation(op).unwrap();
+        assert_eq!((repo.operation(), head(d)), (None, "topic g".into()));
+    }
+
+    #[test]
+    fn a_message_typed_where_a_rebase_stops_to_edit_is_taken() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        git(d, &["checkout", "-q", "topic"]);
+        let edit = "sequence.editor=sed -i -e 1s/pick/edit/";
+        git(d, &["-c", edit, "rebase", "-q", "-i", "topic~2"]);
+        assert_eq!(repo.operation(), Some(Operation::Rebase));
+        repo.continue_with(Operation::Rebase, "#1 said better\n\nand why")
+            .unwrap();
+        assert_eq!(repo.operation(), None);
+        let made = ["#1 said better\n\nand why", "topic g"];
+        assert_eq!(messages(&repo, "topic~2"), made);
+    }
+
+    #[test]
+    fn a_conflict_git_resolves_as_before_shows_resolved() {
+        let (dir, repo) = resolved_before("both\n");
+        let d = dir.path();
+        git(d, &["config", "rerere.autoupdate", "false"]);
+        assert!(!try_git(d, &["merge", "-q", "topic"]));
+        let session = crate::resolution::Session::load(&repo).unwrap();
+        assert_eq!((session.files.len(), session.open_count()), (1, 0));
+        assert_eq!(session.files[0].result(), "both\n");
+        assert!(!session.files[0].edited_by_hand(&repo).unwrap());
+        git(d, &["config", "rerere.enabled", "false"]);
+        let session = crate::resolution::Session::load(&repo).unwrap();
+        assert_eq!(session.open_count(), 1);
+    }
+
+    #[test]
+    fn a_message_only_of_the_template_is_refused() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        assert_eq!(repo.message_template(), None);
+        std::fs::write(d.join("template"), "# say why\nwhat:\n\nwhy:\n").unwrap();
+        git(d, &["config", "commit.template", "template"]);
+        let template = repo.message_template().unwrap();
+        assert_eq!(template, "what:\n\nwhy:");
+        std::fs::write(d.join("f"), "more\n").unwrap();
+        repo.add(Path::new("f")).unwrap();
+        let how = || crate::staging::CommitAs {
+            amend: false,
+            signoff: false,
+            skip_hooks: false,
+        };
+        let refused = repo.commit_staged(&template, how()).unwrap_err();
+        assert!(refused.contains("only the template"), "{refused}");
+        repo.commit_staged("what: more", how()).unwrap();
     }
 
     #[test]

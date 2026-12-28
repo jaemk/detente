@@ -47,6 +47,8 @@ enum Staged {
 enum Refusal {
     /// It was edited by hand and is still unmerged.
     Edited,
+    /// It was written, and git did not add it.
+    NotAdded(Written, String),
     Failed(String),
 }
 
@@ -70,7 +72,10 @@ impl Staging {
         }
         let text = self.file.result_for_work_tree(repo);
         detente_core::files::write_over(&target, &text)?;
-        repo.add(&self.file.path)?;
+        if let Err(error) = repo.add(&self.file.path) {
+            let written = Written { text, object: None };
+            return Err(Refusal::NotAdded(written, error.to_string()));
+        }
         let object = repo.staged_object(&self.file.path);
         Ok(Staged::Written(Written { text, object }))
     }
@@ -275,6 +280,10 @@ impl ConflictView {
                     "{path} was edited by hand; mark resolved again to overwrite it, or `git add` \
                      it to keep the edits"
                 )
+            }
+            Err(Refusal::NotAdded(written, error)) => {
+                self.written.insert(i, written);
+                format!("{path} was written, but not staged: {error}")
             }
             Err(Refusal::Failed(error)) => format!("{path}: {error}"),
         };
