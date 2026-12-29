@@ -57,6 +57,16 @@ pub struct Deleted {
     pub oid: String,
 }
 
+/// What the last commit of a pull request was deployed to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deployment {
+    pub environment: String,
+    /// `success`, `failure`, `in_progress`, ...
+    pub state: String,
+    /// Where it is to be seen, when it is deployed and says.
+    pub url: Option<String>,
+}
+
 /// What [`Client::about`] reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct About {
@@ -94,6 +104,8 @@ pub struct About {
     pub can_revert: bool,
     /// The deleted head branch of a pull request, when the viewer can make it again.
     pub deleted: Option<Deleted>,
+    /// The latest deployment of a pull request's last commit to each environment.
+    pub deployments: Vec<Deployment>,
 }
 
 /// Why a comment is hidden: GitHub's name, and how it reads.
@@ -162,6 +174,30 @@ fn milestone(node: &Value) -> Option<Milestone> {
     })
 }
 
+/// The latest of `nodes`, the oldest first, to each environment, without those another one took
+/// the place of.
+fn deployments(nodes: &[Value]) -> Vec<Deployment> {
+    let mut found: Vec<Deployment> = Vec::new();
+    for node in nodes {
+        let status = &node["latestStatus"];
+        let state = status["state"].as_str().unwrap_or("PENDING").to_lowercase();
+        let web = |url: &&str| url.starts_with("https://") || url.starts_with("http://");
+        let url = status["environmentUrl"].as_str().filter(web);
+        let environment = node["environment"].as_str().unwrap_or("deployment");
+        let latest = Deployment {
+            environment: environment.to_owned(),
+            url: url.filter(|_| state == "success").map(str::to_owned),
+            state,
+        };
+        match found.iter_mut().find(|d| d.environment == environment) {
+            Some(before) => *before = latest,
+            None => found.push(latest),
+        }
+    }
+    found.retain(|deployment| deployment.state != "inactive");
+    found
+}
+
 fn about(repository: &Value, host: &str) -> Option<About> {
     let node = &repository["issueOrPullRequest"];
     let is = |field: &str| node[field] == true;
@@ -212,6 +248,10 @@ fn about(repository: &Value, host: &str) -> Option<About> {
                 })
             })
             .flatten(),
+        deployments: {
+            let last = &node["last"]["nodes"][0]["commit"];
+            deployments(&page_nodes(&last["deployments"]))
+        },
     })
 }
 
@@ -242,14 +282,17 @@ impl Client {
       ... on PullRequest {{ {SHARED}
         pullState: state isCrossRepository headRefName headRefOid headRef {{ id }}
         isMergeQueueEnabled isInMergeQueue mergeQueueEntry {{ position }}
-        closes: closingIssuesReferences(first: 20) {{ nodes {{ {ISSUE} }} }} }}
+        closes: closingIssuesReferences(first: 20) {{ nodes {{ {ISSUE} }} }}
+        last: commits(last: 1) {{ nodes {{ commit {{ deployments(last: 20) {{
+          nodes {{ environment latestStatus {{ state environmentUrl }} }} }} }} }} }} }}
     }}
   }}
 }}"
         );
         let variables =
             json!({ "owner": repository.owner, "name": repository.name, "number": number });
-        // What is linked may be of a repository the token may not read.
+        // What is linked may be of a repository the token may not read, and deployments take a
+        // permission of their own.
         let others = [
             "parent",
             "subIssues",
@@ -258,6 +301,7 @@ impl Client {
             "duplicateOf",
             "blockedBy",
             "blocking",
+            "deployments",
         ];
         let data = self.graphql_skipping(&query, variables, &others)?;
         about(&data["repository"], &repository.host)
@@ -481,6 +525,14 @@ mod tests {
             "pullState": "MERGED", "isCrossRepository": false, "headRefName": "fix",
             "headRefOid": "abc", "headRef": null, "isMergeQueueEnabled": false,
             "isInMergeQueue": false, "mergeQueueEntry": null,
+            "last": {"nodes": [{"commit": {"deployments": {"nodes": [
+                {"environment": "preview", "latestStatus": {"state": "FAILURE"}},
+                {"environment": "docs", "latestStatus": {"state": "INACTIVE"}},
+                {"environment": "preview", "latestStatus": {"state": "SUCCESS",
+                 "environmentUrl": "https://preview.example.com"}},
+                {"environment": "live", "latestStatus": null},
+                {"environment": "odd", "latestStatus": {"state": "SUCCESS",
+                 "environmentUrl": "javascript:alert(1)"}}]}}}]},
             "closes": {"nodes": [
                 {"number": 4, "title": "a bug", "state": "CLOSED", "stateReason": "COMPLETED",
                  "repository": {"nameWithOwner": "o/n"}},
@@ -530,6 +582,17 @@ mod tests {
             oid: "abc".into(),
         };
         assert_eq!(about.deleted, Some(branch));
+        let to = |environment: &str, state: &str, url: Option<&str>| Deployment {
+            environment: environment.into(),
+            state: state.into(),
+            url: url.map(Into::into),
+        };
+        let deployed = [
+            to("preview", "success", Some("https://preview.example.com")),
+            to("live", "pending", None),
+            to("odd", "success", None),
+        ];
+        assert_eq!(about.deployments, deployed);
         assert_eq!(sent.lock().unwrap()[0]["variables"]["number"], 7);
 
         let reader = client.about(&repository(), 7).unwrap();

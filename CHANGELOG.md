@@ -6,6 +6,22 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Run, in the list of Actions runs, starts a workflow by hand: which, the branch or tag, and its inputs. The run it
+  becomes opens.
+- A job that failed or was cancelled shows what GitHub says of it, e.g. why no machine took it.
+- Details of a pull request lists what its last commit was deployed to, each with a link to it.
+- The replies saved on GitHub are listed by a button over each comment box. The token needs the `read:user` scope.
+
+### Changed
+
+- The install directions put Homebrew first and cargo last.
+
+### Fixed
+
+- A job that never started has no Show Log, which failed.
+
 ## [0.19.0] - 2026-12-29
 
 ### Added

@@ -120,7 +120,7 @@ fn of<'a>(repository: &Repository, cx: &'a mut App) -> &'a mut OfRepository {
 
 /// The repository a page of GitHub's is of, and the pull request's or issue's number when it
 /// is one's: `https://HOST/OWNER/NAME/pull/N`.
-fn place(page: &str) -> Option<(Repository, Option<u64>)> {
+pub(crate) fn place(page: &str) -> Option<(Repository, Option<u64>)> {
     let mut parts = page.strip_prefix("https://")?.split('/');
     let host = parts.next().filter(|part| !part.is_empty())?;
     let owner = parts.next().filter(|part| !part.is_empty())?;

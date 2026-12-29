@@ -4,6 +4,7 @@ use detente_core::github::{ActionRun, RUNS_LISTED, RunFilter, Runs, Workflow, ru
 
 use super::*;
 use crate::diff::{check_icon, state_color};
+use crate::start_run::{StartEvent, StartForm};
 
 /// The listed repository's runs.
 #[derive(Default)]
@@ -18,12 +19,17 @@ pub struct RunList {
     /// The repository's workflows once read, or why they were not.
     workflows: Option<Result<Vec<Workflow>, String>>,
     workflows_id: u64,
+    /// The form that starts a workflow by hand, while it shows.
+    pub starting: Option<Entity<StartForm>>,
     pub runs: Vec<ActionRun>,
     pub loading: bool,
     /// Why they could not be read.
     pub error: Option<String>,
     id: u64,
 }
+
+/// How long GitHub takes to list a run that was just started.
+const LISTED_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Workspace {
     /// Lists the runs that are `which` in the Runs tab.
@@ -60,6 +66,59 @@ impl Workspace {
         runs.error = None;
         list.cursor = None;
         self.read_runs(false, cx);
+    }
+
+    /// Shows the form that starts a workflow by hand, that of the runs listed when they are of
+    /// one, or closes it.
+    pub fn toggle_start_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        if list.runs.starting.take().is_some() {
+            return;
+        }
+        let repo = list.repo.clone();
+        let wanted = list.runs.workflow.as_ref().map(|w| w.name.clone());
+        let form = cx.new(|cx| StartForm::new(repo, wanted, window, cx));
+        cx.subscribe_in(&form, window, |this, form, event, window, cx| {
+            let list = this.pull_list.as_mut();
+            let list = list.filter(|list| list.runs.starting.as_ref() == Some(form));
+            if let Some(list) = list {
+                list.runs.starting = None;
+                cx.notify();
+                if let StartEvent::Started { workflow, run } = event {
+                    this.run_started(workflow, *run, window, cx);
+                }
+            } else if let StartEvent::Started { workflow, .. } = event {
+                this.tell_done(format!("Started {workflow}."), cx);
+            }
+        })
+        .detach();
+        list.runs.starting = Some(form);
+    }
+
+    /// Shows the run a workflow started by hand became, and lists it once GitHub does.
+    fn run_started(
+        &mut self,
+        workflow: &str,
+        run: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match run {
+            Some(run) => {
+                let result = self.open_listed_run(run, window, cx);
+                self.list_failed(result, cx);
+            }
+            None => self.tell_done(format!("Started {workflow}. It is listed in a moment."), cx),
+        }
+        let listed = cx.background_executor().timer(LISTED_AFTER);
+        cx.spawn(async move |this, cx| {
+            listed.await;
+            let _ = this.update(cx, |this, cx| this.read_runs(true, cx));
+        })
+        .detach();
     }
 
     /// Shows the repository's workflows to choose one from, or hides them.
@@ -267,6 +326,19 @@ impl Workspace {
                     .selected(runs.picking || runs.workflow.is_some())
                     .tooltip("List the runs of one workflow")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_workflows(cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("runs-start")
+                    .ghost()
+                    .xsmall()
+                    .flex_none()
+                    .icon(IconName::Play)
+                    .label("Run")
+                    .debug_selector(|| "runs-start".into())
+                    .selected(runs.starting.is_some())
+                    .tooltip("Start a workflow by hand")
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_start_run(window, cx))),
             );
         let picker = runs.picking.then(|| match &runs.workflows {
             None => muted_text("reading workflows...".into(), muted).into_any_element(),
@@ -331,6 +403,7 @@ impl Workspace {
             .child(h_flex().flex_wrap().gap_1().children(choices))
             .child(filters)
             .children(picker)
+            .children(runs.starting.clone())
             .children(
                 (runs.error.as_ref())
                     .map(|error| crate::sign_in::error_line("runs-sign-in", error, page, cx)),

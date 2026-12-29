@@ -468,10 +468,23 @@ impl RenderOnce for MarkdownBox {
                 .debug_selector(move || format!("{what}-{name}"))
                 .child(button)
         };
+        let writing = !shown && !self.disabled;
+        let replies = window.use_keyed_state(
+            ElementId::Name(format!("replies-{id}").into()),
+            cx,
+            |_, _| crate::replies::Replies::default(),
+        );
+        let host = crate::complete::place(&self.page).map(|(repository, _)| repository.host);
+        let (offer, saved) = match host.filter(|_| writing) {
+            Some(host) => crate::replies::offered(&replies, host, self.name, &self.state, cx),
+            None => (None, None),
+        };
         let sides = h_flex()
             .gap_1()
             .child(side(false, "write", "Write"))
-            .child(side(true, "preview", "Preview"));
+            .child(side(true, "preview", "Preview"))
+            .child(div().flex_1())
+            .children(offer);
         let body = if shown {
             let name = self.name;
             let markdown = ElementId::Name(format!("previewed-{id}").into());
@@ -490,7 +503,6 @@ impl RenderOnce for MarkdownBox {
                 .disabled(self.disabled)
                 .into_any_element()
         };
-        let writing = !shown && !self.disabled;
         let body = crate::complete::completing(
             body,
             self.name,
@@ -500,7 +512,7 @@ impl RenderOnce for MarkdownBox {
             window,
             cx,
         );
-        v_flex().gap_1().child(sides).child(body)
+        (v_flex().gap_1().child(sides).children(saved)).child(body)
     }
 }
 

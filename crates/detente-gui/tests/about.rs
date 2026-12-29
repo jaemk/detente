@@ -51,6 +51,8 @@ struct Hub {
     look: Mutex<Value>,
     /// The pull requests of the repository as they are looked through for a revert (`node`).
     reverts: Mutex<Value>,
+    /// The replies the viewer saved (`savedReplies`); null refuses them for the token's scopes.
+    replies: Mutex<Value>,
 }
 
 impl Hub {
@@ -123,6 +125,11 @@ impl Hub {
                 node = json!({"body": "Fine"});
             }
             json!({ "node": node })
+        } else if query.contains("savedReplies") {
+            match &*self.replies.lock().unwrap() {
+                Value::Null => return Err("it has not been granted the required scopes".into()),
+                replies => json!({ "viewer": { "savedReplies": { "nodes": replies } } }),
+            }
         } else if query.contains("milestones(") {
             json!({"repository": {"milestones": {"nodes": [
                 {"id": "MI_1", "number": 1, "title": "1.0"},
@@ -317,6 +324,51 @@ fn a_merged_pull_request_is_reverted_and_its_branch_restored(cx: &mut TestAppCon
         diff.and_then(|diff| Some(diff.read(cx).pull.as_ref()?.number))
     });
     assert_eq!(opened, Some(13));
+}
+
+#[gpui::test]
+fn a_saved_reply_is_written_in_a_comment_box(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let (_dir, _, diff, vcx) = show(cx, &hub, PullState::Open);
+    // Without the scope it says what to do, and the box is as it was.
+    click(vcx, "saved-replies-comment");
+    assert!(vcx.debug_bounds("saved-list-comment").is_some());
+    assert!(vcx.debug_bounds("saved-reply-comment-0").is_none());
+    click(vcx, "saved-replies-comment");
+    assert!(vcx.debug_bounds("saved-list-comment").is_none());
+
+    *hub.replies.lock().unwrap() = json!([{"title": "Thanks", "body": "Thank you."},
+        {"title": "Tests", "body": "Please add a test.\r\nSee below."}]);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("Hi. ", window, cx)));
+    vcx.run_until_parked();
+    click(vcx, "saved-replies-comment");
+    click(vcx, "saved-reply-comment-1");
+    assert!(vcx.debug_bounds("saved-list-comment").is_none());
+    let text = vcx.update(|_, cx| diff.read(cx).comment_text(cx));
+    assert!(text.contains("Please add a test.\nSee below."), "{text}");
+    assert!(text.contains("Hi. "), "{text}");
+    // There is nothing to write in while it is previewed.
+    click(vcx, "preview-comment");
+    assert!(vcx.debug_bounds("saved-replies-comment").is_none());
+}
+
+#[gpui::test]
+fn what_the_last_commit_was_deployed_to_opens_in_the_browser(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let deployed = |environment: &str, state: &str, url: Value| json!({"environment": environment, "latestStatus": {"state": state, "environmentUrl": url}});
+    let nodes = [
+        deployed("preview", "SUCCESS", json!("https://preview.example.com")),
+        deployed("live", "FAILURE", Value::Null),
+    ];
+    *hub.about.lock().unwrap() = json!({"__typename": "PullRequest", "id": "PR_12",
+        "pullState": "OPEN",
+        "last": {"nodes": [{"commit": {"deployments": {"nodes": nodes}}}]}});
+    let (_dir, _, _diff, vcx) = show(cx, &hub, PullState::Open);
+    click(vcx, "deployment-1");
+    assert_eq!(vcx.opened_url(), None, "it has no address");
+    click(vcx, "deployment-0");
+    let url = "https://preview.example.com";
+    assert_eq!(vcx.opened_url().as_deref(), Some(url));
 }
 
 /// What a change said that failed, not what reading the pull request again after it did: the

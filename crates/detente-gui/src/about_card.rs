@@ -2,12 +2,13 @@
 //! to, whether the user is told of it, and whether it is locked. It reads all of it by itself,
 //! after the issue or pull request shows.
 
-use detente_core::github::{About, Linked, Milestone, Repository, Subscription};
+use detente_core::github::{About, Deployment, Linked, Milestone, Repository, Subscription};
 use detente_core::recent::Section;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui::{AnyElement, Context, Hsla, SharedString, Window, div, prelude::*};
 
@@ -357,6 +358,44 @@ impl AboutCard {
                 .into_any_element()
         })
     }
+
+    /// What the last commit was deployed to, each a link to it where GitHub knows one.
+    fn deployments(&self, deployments: &[Deployment], cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (muted, hover) = (theme.muted_foreground, theme.list_hover);
+        let rows = deployments.iter().enumerate().map(|(i, deployment)| {
+            let state = match deployment.state.as_str() {
+                "success" => "deployed".to_owned(),
+                state => detente_core::github::run_word(state).to_owned(),
+            };
+            h_flex()
+                .id(("deployment", i))
+                .debug_selector(move || format!("deployment-{i}"))
+                .gap_2()
+                .px_1()
+                .rounded_md()
+                .child((div().flex_1().min_w_0().truncate()).child(deployment.environment.clone()))
+                .when_some(deployment.url.clone(), |d, url| {
+                    let to = url.clone();
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(hover))
+                        .tooltip(move |window, cx| Tooltip::new(to.clone()).build(window, cx))
+                        .child(Icon::new(IconName::ExternalLink).xsmall().text_color(muted))
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                })
+                .child(crate::chrome::chip(
+                    state,
+                    crate::diff::state_color(&deployment.state, cx),
+                ))
+        });
+        (!deployments.is_empty()).then(|| {
+            v_flex()
+                .gap_1()
+                .child(div().text_color(muted).child("Deployments"))
+                .children(rows)
+                .into_any_element()
+        })
+    }
 }
 
 fn linked_color(state: &str, cx: &gpui::App) -> Hsla {
@@ -425,7 +464,8 @@ impl Render for AboutCard {
             .sub_issue_count
             .saturating_sub(about.sub_issues.len() as u64);
         let more = (left > 0 && !about.sub_issues.is_empty()).then(|| format!("and {left} more"));
-        card.children(self.links(closes.into(), "linked", &about.linked, cx))
+        card.children(self.deployments(&about.deployments, cx))
+            .children(self.links(closes.into(), "linked", &about.linked, cx))
             .children(self.links(
                 "Duplicate of".into(),
                 "duplicate-of",

@@ -601,7 +601,11 @@ to 8 completions under the box: for `@`, the people of the pull request or issue
 reviewers, assignees, commenters) and then the users GitHub offers to assign, read once per
 repository; for `#`, the pull requests and issues listed or shown, by number or title. Up,
 down, enter, tab, and escape act on the list only while it shows, and a click takes a row
-(`crates/detente-gui/src/complete.rs`, `crates/detente-gui/tests/pulls.rs`).
+(`crates/detente-gui/src/complete.rs`, `crates/detente-gui/tests/pulls.rs`). In Write, a button at the
+right lists the replies the user saved on GitHub, read each time it is pressed
+(`Client::saved_replies`), and a click on one writes it at the cursor. A token without the
+`read:user` scope, or a GitHub App's, says what it takes
+(`crates/detente-gui/src/replies.rs`, `crates/detente-gui/tests/about.rs`).
 
 Built: the panel lists the review threads (where, the first author and comment line, its state:
 open, outdated, or resolved, pending when it has a pending comment, and its comment count). Over them
@@ -1011,6 +1015,18 @@ Approving a deployment needs the token's Deployments permission and the rest tha
 refusal names it. Not verified against GitHub: approving or rejecting a deployment
 (`crates/detente-gui/tests/action_runs.rs` answers in its place).
 
+Run over the list shows a form that starts a workflow by hand (`crates/detente-gui/src/start_run.rs`):
+the workflow (first the one whose runs are listed), the branch or tag (first the default one), and the
+workflow's inputs as its file at that branch says (`crates/detente-core/src/github/start.rs`): text,
+a number, a check box, one of its options, or one of the repository's environments. Another branch
+written is read before anything is started from it. A required input left empty is named, and nothing
+sent. The run it became opens; a GitHub Enterprise Server does not say which it is, so there the list
+is read again. A user without write access is told so. A workflow that cannot be read is left out.
+
+Once a run is over, the first 5 of its jobs that failed or were cancelled, those that never started
+first, show the annotations GitHub has on the job itself (`Job::notes`), but for the exit code. One
+that never started says so, and has no Show Log. Not verified against GitHub: starting a workflow.
+
 | Action | Keys |
 |--------|------|
 | ListRuns | ctrl-alt-u (cmd-alt-u on macOS) |
@@ -1025,7 +1041,9 @@ Built: a Details card in the conversation of a pull request and on an issue
 `crates/detente-core/src/github/about.rs`), so that a token which cannot read it loses only the
 card, which says why and has Try Again. It has the issues a pull request closes or the pull requests
 that close an issue, an issue's parent and sub-issues, the issue it is a duplicate of, those it is
-blocked by and those it blocks (each opens here, WORKSP-17), its type, the milestone,
+blocked by and those it blocks (each opens here, WORKSP-17), its type, the latest deployment of a
+pull request's last commit to each environment (`Deployment`), which opens in the browser when it
+succeeded and has an `http` or `https` address, the milestone,
 what the viewer is notified of, and whether only collaborators can comment. Those who can triage
 change the milestone and those who can write lock it, which asks first. It folds as the other
 sections do (REVIEW-5).
