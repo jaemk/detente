@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-29
+
 ### Added
 
 - Run, in the list of Actions runs, starts a workflow by hand: which, the branch or tag, and its inputs. The run it
