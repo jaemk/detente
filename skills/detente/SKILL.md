@@ -41,8 +41,8 @@ detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
 ## Setup
 
 - Check it is installed with `detente --version`. If it is not, tell the user and stop; it
-  installs with `curl -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh |
-  sh`, `cargo install --locked detente`, or `brew`: see
+  installs with Homebrew, or with `curl -fsSL
+  https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh`: see
   https://jaemk.github.io/detente/guide/install.html. Do not install it without asking.
 - Pass `--session NAME` on every call, with one name for the whole task (e.g.
   `--session detente-review-auth`). Calls with the same name share one window, also from another
