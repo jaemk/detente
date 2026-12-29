@@ -59,17 +59,43 @@ fn each_install_tab_shows_a_panel() {
     assert_eq!(
         tabs,
         [
-            "panel-curl",
             "panel-brew",
+            "panel-curl",
             "panel-app",
-            "panel-cargo",
-            "panel-github"
+            "panel-github",
+            "panel-cargo"
         ]
     );
     for panel in &tabs {
         assert!(page.contains(&format!("role=\"tabpanel\" id=\"{panel}\"")));
     }
     assert_eq!(page.matches("role=\"tabpanel\"").count(), tabs.len());
+}
+
+/// Homebrew first, then the script, which gets a release's binary, and cargo, which builds it, last.
+#[test]
+fn the_ways_to_install_are_in_order() {
+    let guide = read("docs/src/install.md");
+    let sections: Vec<_> = (guide.lines())
+        .filter_map(|line| line.strip_prefix("## "))
+        .take(4)
+        .collect();
+    assert_eq!(
+        sections,
+        ["Homebrew", "Install script", "GitHub releases", "cargo"]
+    );
+    let readme = read("README.md");
+    let at = |text: &str| readme.find(text).unwrap_or_else(|| panic!("no {text}"));
+    assert!(at("brew install detente") < at("scripts/install.sh | sh"));
+    assert!(at("scripts/install.sh | sh") < at("with cargo"));
+    // What the landing page shows without a click.
+    let page = read("docs/landing/index.html");
+    let shown: Vec<_> = between(&page, "role=\"tabpanel\" id=\"", ">")
+        .into_iter()
+        .filter(|panel| !panel.ends_with(" hidden"))
+        .collect();
+    assert_eq!(shown, ["panel-brew\" aria-labelledby=\"tab-brew\""]);
+    assert_eq!(between(&page, "aria-selected=\"true\">", "<"), ["brew"]);
 }
 
 /// The app, the skill, the script, and the readme link to the guide's pages, which are under

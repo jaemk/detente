@@ -23,13 +23,7 @@ from the shell. It runs on macOS and Linux.
 
 ## Install
 
-On macOS and Linux:
-
-```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh
-```
-
-With Homebrew:
+With Homebrew, on macOS and Linux:
 
 ```sh
 brew tap jaemk/detente https://github.com/jaemk/detente
@@ -37,8 +31,14 @@ brew trust jaemk/detente
 brew install detente
 ```
 
-[Install](https://jaemk.github.io/detente/guide/install.html) has the others: `Detente.app` for
-macOS, `cargo install --locked detente`, and the libraries Linux needs.
+Or the binary of the latest release, into `~/.local/bin`:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh
+```
+
+`detente update` updates either. [Install](https://jaemk.github.io/detente/guide/install.html) has
+`Detente.app` for macOS, the libraries Linux needs, and how to build it from source with cargo.
 
 ## Start
 

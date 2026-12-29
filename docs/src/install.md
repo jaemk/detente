@@ -1,18 +1,6 @@
 # Install
 
-## Install script
-
-On macOS and Linux:
-
-```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh
-```
-
-It downloads the latest release's binary, checks its checksum, and puts it in `~/.local/bin`. `DETENTE_INSTALL_DIR` chooses another directory and `DETENTE_VERSION` another release:
-
-```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | DETENTE_INSTALL_DIR=~/bin DETENTE_VERSION=0.16.0 sh
-```
+Use Homebrew if you have it, else the install script, which gets the binary of the latest release. Both are updated with [`detente update`](#updates). Building from source with cargo is for a system that neither works on.
 
 ## Homebrew
 
@@ -42,9 +30,27 @@ Notifications and `detente://` [links](views.md#links) need the app on macOS: a 
 
 Both install the man pages (`man detente`) and the bash, zsh, and fish completions.
 
+## Install script
+
+On macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh
+```
+
+It downloads the latest release's binary, checks its checksum, and puts it in `~/.local/bin`. `DETENTE_INSTALL_DIR` chooses another directory and `DETENTE_VERSION` another release:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | DETENTE_INSTALL_DIR=~/bin DETENTE_VERSION=0.16.0 sh
+```
+
+## GitHub releases
+
+Binaries for macOS and Linux (arm64 and x86_64) and a universal `Detente.app` are attached to each [release](https://github.com/jaemk/detente/releases).
+
 ## cargo
 
-Needs Rust 1.100 or later.
+Builds detente from source, which takes some minutes and needs Rust 1.100 or later.
 
 ```sh
 cargo install --locked detente
@@ -55,10 +61,6 @@ On Linux it also needs development packages, on Debian and Ubuntu:
 ```sh
 sudo apt install libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype-dev libvulkan-dev
 ```
-
-## GitHub releases
-
-Binaries for macOS and Linux (arm64 and x86_64) and a universal `Detente.app` are attached to each [release](https://github.com/jaemk/detente/releases).
 
 ## Linux libraries
 
@@ -138,4 +140,4 @@ detente man --dir ~/.local/share/man/man1
 | `update.json` | the last check for updates |
 | `crash.log` | the backtraces of crashes |
 
-To uninstall, run `detente auth logout` and on Linux `detente install-desktop --remove`, remove the program as it was installed (`rm ~/.local/bin/detente`, `brew uninstall detente`, or `cargo uninstall detente`), then delete the directories.
+To uninstall, run `detente auth logout` and on Linux `detente install-desktop --remove`, remove the program as it was installed (`brew uninstall detente`, `rm ~/.local/bin/detente`, or `cargo uninstall detente`), then delete the directories.

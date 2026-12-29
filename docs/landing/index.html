@@ -49,23 +49,14 @@
     <section class="install" id="install">
       <h2>Install</h2>
       <div class="tabs" role="tablist" aria-label="Install method">
-        <button class="tab" type="button" role="tab" id="tab-curl" aria-controls="panel-curl" aria-selected="true">curl</button>
-        <button class="tab" type="button" role="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1">brew</button>
+        <button class="tab" type="button" role="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="true">brew</button>
+        <button class="tab" type="button" role="tab" id="tab-curl" aria-controls="panel-curl" aria-selected="false" tabindex="-1">Script</button>
         <button class="tab" type="button" role="tab" id="tab-app" aria-controls="panel-app" aria-selected="false" tabindex="-1">Mac app</button>
-        <button class="tab" type="button" role="tab" id="tab-cargo" aria-controls="panel-cargo" aria-selected="false" tabindex="-1">cargo</button>
         <button class="tab" type="button" role="tab" id="tab-github" aria-controls="panel-github" aria-selected="false" tabindex="-1">GitHub</button>
+        <button class="tab" type="button" role="tab" id="tab-cargo" aria-controls="panel-cargo" aria-selected="false" tabindex="-1">Source</button>
       </div>
 
-      <div class="panel" role="tabpanel" id="panel-curl" aria-labelledby="tab-curl">
-        <div class="cmd">
-          <code><span class="prompt">$</span> curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh</code>
-          <button class="copy" type="button" aria-label="Copy the install script command" data-copy="curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh">Copy</button>
-        </div>
-        <p class="note">macOS and Linux. Checks the download's checksum and puts <code>detente</code> in
-           <code>~/.local/bin</code>. On Linux see the <a href="guide/install.html#linux-libraries">libraries it needs</a>.</p>
-      </div>
-
-      <div class="panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew" hidden>
+      <div class="panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew">
         <div class="cmd">
           <code><span class="prompt">$</span> brew tap jaemk/detente https://github.com/jaemk/detente
 <span class="prompt">$</span> brew trust jaemk/detente
@@ -75,6 +66,15 @@ brew trust jaemk/detente
 brew install detente">Copy</button>
         </div>
         <p class="note">macOS and Linux, with the man pages and shell completions.</p>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-curl" aria-labelledby="tab-curl" hidden>
+        <div class="cmd">
+          <code><span class="prompt">$</span> curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh</code>
+          <button class="copy" type="button" aria-label="Copy the install script command" data-copy="curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh">Copy</button>
+        </div>
+        <p class="note">macOS and Linux. Gets the latest release's binary, checks its checksum, and puts it in
+           <code>~/.local/bin</code>. On Linux see the <a href="guide/install.html#linux-libraries">libraries it needs</a>.</p>
       </div>
 
       <div class="panel" role="tabpanel" id="panel-app" aria-labelledby="tab-app" hidden>
@@ -90,21 +90,21 @@ brew install --cask detente">Copy</button>
            <a href="guide/install.html#homebrew">allow its first start</a>.</p>
       </div>
 
-      <div class="panel" role="tabpanel" id="panel-cargo" aria-labelledby="tab-cargo" hidden>
-        <div class="cmd">
-          <code><span class="prompt">$</span> cargo install --locked detente</code>
-          <button class="copy" type="button" aria-label="Copy the cargo command" data-copy="cargo install --locked detente">Copy</button>
-        </div>
-        <p class="note">Needs Rust 1.100 or later, and on Linux some
-           <a href="guide/install.html#cargo">development packages</a>.</p>
-      </div>
-
       <div class="panel" role="tabpanel" id="panel-github" aria-labelledby="tab-github" hidden>
         <div class="cmd">
           <code>github.com/jaemk/detente/releases</code>
           <a class="copy" href="https://github.com/jaemk/detente/releases/latest">Open</a>
         </div>
         <p class="note">Binaries for macOS and Linux (arm64 and x86_64), and a universal Detente.app.</p>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-cargo" aria-labelledby="tab-cargo" hidden>
+        <div class="cmd">
+          <code><span class="prompt">$</span> cargo install --locked detente</code>
+          <button class="copy" type="button" aria-label="Copy the cargo command" data-copy="cargo install --locked detente">Copy</button>
+        </div>
+        <p class="note">Builds it from source with Rust 1.100 or later, and on Linux needs some
+           <a href="guide/install.html#cargo">development packages</a>.</p>
       </div>
 
       <h3 id="agents">Connect your agent</h3>
