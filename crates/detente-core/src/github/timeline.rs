@@ -661,6 +661,31 @@ pub(super) fn reactions(node: &Value) -> Vec<Reaction> {
         .collect()
 }
 
+/// Those of a reaction's `reactors` in words, `viewer` as "you": the ones GitHub names, then how
+/// many more there are. It names no account that is gone.
+pub(super) fn reactors(reactors: &Value, viewer: Option<&str>) -> String {
+    let nodes = reactors["nodes"].as_array().into_iter().flatten();
+    let mut all: Vec<String> = nodes
+        .filter_map(|user| user["login"].as_str())
+        .map(|login| match Some(login) == viewer {
+            true => "you".to_owned(),
+            false => shown(login).to_owned(),
+        })
+        .collect();
+    let count = reactors["totalCount"].as_u64().unwrap_or(0);
+    match (count.saturating_sub(all.len() as u64), all.is_empty()) {
+        (0, _) => {}
+        (more, false) => all.push(format!("{more} more")),
+        (more, true) => all.push(format!("{more} whose accounts are gone")),
+    }
+    match all.as_slice() {
+        [] => "nobody any more".to_owned(),
+        [one] => one.clone(),
+        [one, other] => format!("{one} and {other}"),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+    }
+}
+
 fn reviewer_name(value: &Value) -> Option<String> {
     handle(value).or(value["name"].as_str().map(str::to_owned))
 }

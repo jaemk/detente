@@ -4827,6 +4827,26 @@ impl Client {
         self.graphql(&query, variables).map(drop)
     }
 
+    /// Who left the reaction `content` (one of [`REACTIONS`]' names) on the comment with node id
+    /// `subject`, in words: `ann, you, and 9 more`. Asked for one comment at a time, as with every
+    /// comment of a pull request it costs much of what GitHub allows an hour.
+    pub fn who_reacted(&mut self, subject: &str, content: &str) -> Result<String, String> {
+        // GitHub names 11 at most, however many are asked for.
+        let query = "query($subject: ID!) { viewer { login } node(id: $subject) { ... on Reactable { \
+             reactionGroups { content reactors(first: 30) { totalCount \
+             nodes { ... on Actor { login } } } } } } }";
+        let data = self.graphql(query, json!({ "subject": subject }))?;
+        let groups = data["node"]["reactionGroups"].as_array();
+        let groups = groups.ok_or("GitHub does not have that comment any more")?;
+        let content = content.to_uppercase();
+        let group = groups.iter().find(|g| g["content"] == content.as_str());
+        let reactors = group.map_or(&Value::Null, |g| &g["reactors"]);
+        Ok(timeline::reactors(
+            reactors,
+            data["viewer"]["login"].as_str(),
+        ))
+    }
+
     /// Merges the pull request with node id `pull` by `method`, when its head is still `head`,
     /// the commit titled and worded as `message` (title, then body) when given, else as
     /// GitHub would.
@@ -6536,6 +6556,62 @@ mod tests {
         (pull.viewer, pull.viewer_is_author) = (None, true);
         assert!(pull.waits_for_viewer(&thread(vec![said("bob")])));
         assert!(!pull.waits_for_viewer(&thread(vec![said("bob"), said("ann")])));
+    }
+
+    #[test]
+    fn who_left_a_reaction_is_said_in_words() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let page = |count: u64, logins: &[Value]| {
+            let nodes: Vec<Value> = (logins.iter())
+                .map(|login| match login {
+                    Value::Null => Value::Null,
+                    login => json!({ "login": login }),
+                })
+                .collect();
+            json!({"data": {"viewer": {"login": "me"}, "node": {"reactionGroups": [
+                {"content": "EYES", "reactors": {"totalCount": 1, "nodes": [{"login": "eve"}]}},
+                {"content": "THUMBS_UP", "reactors": {"totalCount": count, "nodes": nodes}},
+            ]}}})
+        };
+        let said = [
+            (page(1, &[json!("me")]), "you"),
+            (page(2, &[json!("ann"), json!("me")]), "ann and you"),
+            (
+                page(3, &[json!("ann"), json!("me"), json!("bo")]),
+                "ann, you, and bo",
+            ),
+            (page(40, &[json!("ann")]), "ann and 39 more"),
+            (
+                page(3, &[json!("copilot-swe-agent"), Value::Null, json!("bo")]),
+                "Copilot, bo, and 1 more",
+            ),
+            (page(2, &[Value::Null]), "2 whose accounts are gone"),
+            (page(0, &[]), "nobody any more"),
+            (
+                json!({"data": {"viewer": {"login": "me"}, "node": {"reactionGroups": []}}}),
+                "nobody any more",
+            ),
+        ];
+        let mut pages: Vec<Value> = said.iter().map(|(page, _)| page.clone()).collect();
+        pages.push(json!({"data": {"viewer": {"login": "me"}, "node": null}}));
+        pages.push(json!({"errors": [{"message": "Resource not accessible"}]}));
+        let mut client = Client::new(transport(pages, sent.clone()));
+        for (_, words) in &said {
+            assert_eq!(
+                client.who_reacted("C_1", "thumbs_up").as_deref(),
+                Ok(*words)
+            );
+        }
+        assert_eq!(
+            client.who_reacted("C_1", "thumbs_up"),
+            Err("GitHub does not have that comment any more".into())
+        );
+        assert_eq!(
+            client.who_reacted("C_1", "thumbs_up"),
+            Err("Resource not accessible".into())
+        );
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[0]["variables"], json!({"subject": "C_1"}));
     }
 
     #[test]

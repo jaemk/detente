@@ -1240,6 +1240,11 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
                 let query = body["query"].as_str().unwrap_or_default();
                 Ok(if vars["id"] == "C_bad" || vars["subject"] == "C_bad" {
                     json!({"errors": [{"message": "no"}]})
+                } else if query.contains("... on Reactable") {
+                    json!({"data": {"viewer": {"login": "me"}, "node": {"reactionGroups": [
+                        {"content": "HEART", "reactors": {"totalCount": 2,
+                            "nodes": [{"login": "ann"}, {"login": "me"}]}},
+                    ]}}})
                 } else if query.contains("... on PullRequestReviewComment { body }") {
                     let text = if vars["id"] == "IC_1" { "top" } else { "new" };
                     json!({"data": {"node": {"body": text}}})
@@ -1447,6 +1452,30 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     let (query, vars) = last(&sent);
     assert!(query.contains("addReaction("), "{query}");
     assert_eq!(vars, json!({"subject": "C_other", "content": "HEART"}));
+
+    // Who left one is asked for once the mouse rests on it, and said beside it.
+    let none = gpui::Modifiers::none();
+    let rest = |vcx: &mut VisualTestContext| {
+        (vcx.executor()).advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+    };
+    let asked = |sent: &Arc<Mutex<Vec<Value>>>| {
+        let sent = sent.lock().unwrap();
+        let asks = |body: &&Value| body["query"].as_str().unwrap().contains("... on Reactable");
+        sent.iter().filter(asks).count()
+    };
+    let heart = vcx.debug_bounds("reaction-heart-C_other").unwrap();
+    vcx.simulate_mouse_move(heart.center(), None, none);
+    assert_eq!(asked(&sent), 0, "not while it passes");
+    rest(vcx);
+    assert_eq!(asked(&sent), 1);
+    assert_eq!(last(&sent).1, json!({"subject": "C_other"}));
+    assert!(vcx.debug_bounds("heart: ann and you").is_some());
+    let away = gpui::point(heart.right() + gpui::px(300.), heart.center().y);
+    vcx.simulate_mouse_move(away, None, none);
+    rest(vcx);
+    assert!(vcx.debug_bounds("heart: ann and you").is_none());
+    assert_eq!(asked(&sent), 1);
     react(vcx, "C_other", "thumbs_up").unwrap();
     assert_eq!(
         reactions(vcx, 0, 1),

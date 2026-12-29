@@ -15,7 +15,7 @@ use gpui::{
 
 use super::DiffView;
 use crate::QuoteInNewIssue;
-use crate::comments::{self, Act, Comments, Found, LedTo, Open, Said, flip};
+use crate::comments::{self, Act, Comments, Found, Host, LedTo, Open, Said, flip};
 use crate::edits::{self, MARKED};
 use crate::outbox::shared;
 
@@ -579,6 +579,7 @@ impl DiffView {
     /// What is open on the pull request's comments.
     fn open_comments(&self) -> Open<'_> {
         Open {
+            host: Host::Named(self.host()),
             page: self.pull.as_ref().map_or("", |pull| &pull.url),
             editing: (self.pr.editing.as_ref()).map(|(id, panel)| (id.as_str(), *panel)),
             edit: &self.pr.edit,

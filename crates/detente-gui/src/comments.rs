@@ -2,23 +2,25 @@
 //! (REVIEW-4): its reactions, and buttons to react, edit, hide, and delete it.
 
 use detente_core::github::{
-    CommentKind, Event, HIDE_REASONS, Hiding, REACTIONS, Reaction, Repository, ReviewComment,
+    self, CommentKind, Event, HIDE_REASONS, Hiding, REACTIONS, Reaction, Repository, ReviewComment,
     TimelineItem, reaction_emoji,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::native_menu::NativeMenu;
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, IntoElement,
-    MouseButton, Pixels, RenderOnce, ScrollHandle, Window, div, prelude::*, px,
+    MouseButton, Pixels, Render, RenderOnce, ScrollHandle, Task, Window, div, prelude::*, px,
 };
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::chrome::Answers as _;
+use crate::diff::GitHub;
 use crate::{CopyText, QuoteInNewIssue};
 
 /// The comment a link led to: it is marked, and brought up, where it stays until the user scrolls.
@@ -502,8 +504,71 @@ impl RenderOnce for MarkdownBox {
     }
 }
 
+/// The GitHub host that comments are on.
+#[derive(Clone)]
+pub(crate) enum Host {
+    Named(String),
+    /// The one of the work tree at this path, which takes a `git` to tell.
+    Of(PathBuf),
+}
+
+/// Who left a reaction, as its tooltip says it. It asks GitHub when it is made, which is once the
+/// mouse rests on the reaction.
+struct Reactors {
+    /// The reaction's name, e.g. `thumbs up`.
+    name: String,
+    /// Who, or why that could not be read; `None` until then.
+    who: Option<Result<String, String>>,
+    /// Dropped with the tooltip, so that nothing is read for one that closed.
+    _reading: Task<()>,
+}
+
+impl Reactors {
+    fn new(host: Host, id: String, content: String, cx: &mut Context<Self>) -> Self {
+        let connect = cx.default_global::<GitHub>().clone();
+        let name = content.replace('_', " ");
+        let read = cx.background_spawn(async move {
+            let host = match host {
+                Host::Named(host) => host,
+                Host::Of(root) => github::repo_host(&root)?,
+            };
+            connect.0(&host)?.who_reacted(&id, &content)
+        });
+        let reading = cx.spawn(async move |this, cx| {
+            let who = read.await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.who = Some(who);
+                cx.notify();
+            });
+        });
+        Reactors {
+            name,
+            who: None,
+            _reading: reading,
+        }
+    }
+}
+
+impl Render for Reactors {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let name = &self.name;
+        let said = match &self.who {
+            None => format!("{name}: ..."),
+            Some(Ok(who)) => format!("{name}: {who}"),
+            Some(Err(error)) => format!("{name}: could not read who: {error}"),
+        };
+        let named = said.clone();
+        div()
+            .debug_selector(move || named.clone())
+            .max_w(px(320.))
+            .child(said)
+    }
+}
+
 /// What is open on a view's comments, each by the comment's node id.
 pub(crate) struct Open<'a> {
+    /// The host the comments are on.
+    pub host: Host,
     /// The URL of the pull request or issue they are on.
     pub page: &'a str,
     /// The comment being edited, and whether its box is in the conversation or issue panel.
@@ -651,13 +716,25 @@ pub(crate) fn footer<V: Comments>(
     let chips: Vec<_> = reactions
         .iter()
         .map(|r| {
-            Button::new(name(&format!("reaction-{}", r.content)))
+            let named = format!("reaction-{}-{id}", r.content);
+            let chip = Button::new(name(&format!("reaction-{}", r.content)))
                 .ghost()
                 .xsmall()
                 .selected(r.viewer)
                 .label(format!("{} {}", reaction_emoji(&r.content), r.count))
-                .tooltip(r.content.replace('_', " "))
-                .on_click(react(&r.content))
+                .accessibility_label(format!("{} {}", r.content.replace('_', " "), r.count))
+                .on_click(react(&r.content));
+            // The button itself takes a tooltip of fixed text only.
+            let (host, id, content) = (open.host.clone(), id.to_owned(), r.content.clone());
+            div()
+                .id(name(&format!("reactors-{}", r.content)))
+                .debug_selector(move || named.clone())
+                .child(chip)
+                .tooltip(move |window, cx| {
+                    let (host, id, content) = (host.clone(), id.clone(), content.clone());
+                    let who = cx.new(|cx| Reactors::new(host, id, content, cx));
+                    Tooltip::element(move |_, _| who.clone()).build(window, cx)
+                })
         })
         .collect();
     let sent = detente_core::outbox::waiting_id(id).is_none();

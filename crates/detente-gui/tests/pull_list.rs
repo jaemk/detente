@@ -1480,6 +1480,16 @@ fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
                     let comment = comments.iter().find(|c| vars["id"] == c.0).unwrap();
                     return Ok(json!({"data": {"node": {"body": comment.1}}}));
                 }
+                if query.contains("... on Reactable") {
+                    if *refuse {
+                        return Err("no".into());
+                    }
+                    assert_eq!(vars["subject"], "IC_1");
+                    return Ok(json!({"data": {"viewer": {"login": "me"}, "node": {
+                        "reactionGroups": [{"content": "HEART", "reactors": {"totalCount": 40,
+                            "nodes": [{"login": "bo"}]}}],
+                    }}}));
+                }
                 if !query.contains("mutation") {
                     return Ok(
                         json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
@@ -1607,6 +1617,28 @@ fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(shown(vcx)[0], same);
     assert_eq!(open(vcx).2, None);
+
+    // Who left it shows once the mouse rests on it, or why that cannot be read.
+    let mut point = |on: bool| {
+        let heart = vcx.debug_bounds("reaction-heart-IC_1").unwrap();
+        let to = match on {
+            true => heart.center(),
+            false => gpui::point(heart.right() + gpui::px(200.), heart.center().y),
+        };
+        vcx.simulate_mouse_move(to, None, gpui::Modifiers::none());
+        (vcx.executor()).advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+        (
+            vcx.debug_bounds("heart: bo and 39 more").is_some(),
+            (vcx.debug_bounds("heart: could not read who: no")).is_some(),
+        )
+    };
+    assert_eq!(point(true), (true, false));
+    assert_eq!(point(false), (false, false));
+    refuse(true);
+    assert_eq!(point(true), (false, true));
+    refuse(false);
+    assert_eq!(point(false), (false, false));
 
     // Only the user's own comments are edited and deleted.
     edit(vcx, Some("IC_1"));

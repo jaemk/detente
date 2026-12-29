@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::QuoteInNewIssue;
 use crate::chrome::Answers as _;
-use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
+use crate::comments::{self, Act, Comments, Found, Host, Open, Said, flip};
 use crate::diff::GitHub;
 use crate::edits::{self, MARKED};
 use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
@@ -184,6 +184,7 @@ impl ShownIssue {
     /// What is open on its comments.
     fn open_comments(&self) -> Open<'_> {
         Open {
+            host: Host::Of(self.root.clone()),
             page: self.issue.as_ref().map_or("", |issue| &issue.url),
             editing: self.editing.as_deref().map(|id| (id, true)),
             edit: &self.edit,
