@@ -9,6 +9,7 @@
 | [`auth`](#auth), [`config`](#config) | sign in to GitHub, and the settings file |
 | [`mcp`, `agent`, `wait`, `link`](#for-agents) | for agents |
 | [`completions`, `man`, `install-desktop`](#set-up) | set up the shell and the desktop |
+| [`update`](#update) | update detente to its latest release |
 
 A command that shows something starts the app when it is not running. `detente help COMMAND` has every option.
 
@@ -135,6 +136,16 @@ detente install-desktop [--remove]
 `completions` prints a completion script for `bash`, `zsh`, `fish`, `elvish`, or `powershell`. `man` prints the man page, or with `--dir` writes it and a page per command into DIR. Homebrew installs both; see [Install](install.md#completions-and-man-pages) for other installs.
 
 `install-desktop`, on Linux, writes the desktop entry and icon that list detente among the applications and open `detente://` links with it, and prints their paths. `--remove` deletes them.
+
+## `update`
+
+```sh
+detente update [--check] [--yes] [--to VERSION]
+```
+
+Updates detente to its latest release, or to VERSION, the way it was installed: a binary from a release and `Detente.app` are replaced after the download's checksum is checked, for Homebrew it runs `brew upgrade`, and for cargo `cargo install`, which builds it for some minutes. It asks first, but not with `--yes`. An older release is refused, and Homebrew has the latest one only.
+
+`--check` prints whether there is a newer release, and changes nothing. `self-update` is the same command. Exits 2 when it is not updated for an error. The window offers [updates](install.md#updates) too.
 
 ## Environment
 

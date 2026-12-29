@@ -91,7 +91,13 @@ From the Dock, a desktop menu, or an app that runs an agent, a program gets a sh
 
 ## Updates
 
-detente looks for a newer release once a day, and Help > Check for Updates... looks at once. When there is one, a panel shows your version, the latest one, and what changed:
+```sh
+detente update            # --check only says whether there is a newer release
+```
+
+This updates detente the way it was installed, asking first; see [`update`](cli.md#update). A detente that is open stays the version it was until it is started again.
+
+The window looks for a newer release once a day, and Help > Check for Updates... looks at once. When there is one, a panel shows your version, the latest one, and what changed:
 
 - **Update** installs it, then offers to restart detente on the repositories that are open. An install from Homebrew is upgraded with `brew`; `Detente.app` and a binary from a release are replaced, after the download's checksum is checked. For an install from cargo the panel shows the command to run.
 - **Later** closes the panel, and **Ignore** does not show that release again. Check for Updates... still does.

@@ -1165,6 +1165,8 @@ installs the latest release the way detente was installed (`detente_core::update
   beside it, checked against the SHA-256 GitHub lists, unpacked, and run with `--version`; only
   one that runs and is that version is renamed into place. A failure leaves the old one.
 
+`detente update` (CLI-18) does the same from a terminal, and runs cargo too.
+
 `scripts/install.sh`, which the docs give as the one-line install, puts the latest release's binary
 in `~/.local/bin` with the same checks (`xtask/tests/install_sh.rs`).
 

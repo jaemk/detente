@@ -199,3 +199,15 @@ in the first window (`crates/detente-gui/tests/workspace.rs`). tcsh and csh, whi
 are run without it. `detente mcp` does the same before it reads its input.
 `DETENTE_SHELL_ENV` is set for the shell and the app started again, and with it set nothing is asked
 (`detente_core::shell_env`, tests there).
+
+## CLI-18 `detente update [--check] [-y|--yes] [--to VERSION]`
+
+Updates detente as the window does (WORKSP-16, `detente_core::update`), to the latest release or to VERSION; `self-update`
+is an alias. It gives the release's page and asks `[y/N]`; without a terminal it refuses, but for `--yes`. A VERSION that is older
+than the one running, no release, or not the latest for Homebrew is refused. For a cargo install, where the window
+shows the command, it runs `cargo install detente --locked --version VERSION --root ROOT` in the terminal, where its
+output shows. When an app answers on the socket it says that one is still the old version. `--check` prints whether there is a newer
+release and exits 0 either way. Exits 2 on an error.
+
+Built: `crates/detente/src/update.rs` (tests there and in `crates/detente/tests/cli.rs`). An update that was killed, as by
+ctrl-c, leaves its download in `.detente-update-PID` beside the program, which the next one removes.
