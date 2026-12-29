@@ -327,11 +327,39 @@ fn target() -> Option<&'static str> {
 /// when dropped.
 struct Work(PathBuf);
 
+/// What a [`Work`]'s name starts with, before the id of its process.
+const WORK: &str = ".detente-update-";
+
+/// Removes the [`Work`]s in `beside` that were left by a process that was killed, as by ctrl-c.
+fn clear_left(beside: &Path) {
+    for entry in std::fs::read_dir(beside).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let of = (name.to_str().and_then(|name| name.strip_prefix(WORK)))
+            .and_then(|id| id.parse::<u32>().ok());
+        if of.is_some_and(|id| id == std::process::id() || !runs(id)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether process `id` runs.
+#[cfg(unix)]
+fn runs(id: u32) -> bool {
+    use rustix::process::{Pid, test_kill_process};
+
+    let id = i32::try_from(id).ok().and_then(Pid::from_raw);
+    id.is_some_and(|id| test_kill_process(id) != Err(rustix::io::Errno::SRCH))
+}
+
+#[cfg(not(unix))]
+fn runs(_: u32) -> bool {
+    true
+}
+
 impl Work {
     fn new(beside: &Path) -> Result<Work, String> {
-        let dir = beside.join(format!(".detente-update-{}", std::process::id()));
-        // Left by one that was killed.
-        let _ = std::fs::remove_dir_all(&dir);
+        clear_left(beside);
+        let dir = beside.join(format!("{WORK}{}", std::process::id()));
         std::fs::create_dir(&dir)
             .map_err(|e| format!("cannot write to {}: {e}", beside.display()))?;
         Ok(Work(dir))
@@ -726,6 +754,32 @@ mod tests {
         assert_eq!(updated, Ok(exe.clone()));
         assert_eq!(version_of(&exe).unwrap(), version("9.9.9"));
         assert!(!app.join("Contents/old").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_killed_update_left_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let mut ended = Command::new("true").spawn().unwrap();
+        ended.wait().unwrap();
+        let mut runs = Command::new("sleep").arg("60").spawn().unwrap();
+        let own = std::process::id();
+        let work = |id: &str| d.join(format!("{WORK}{id}"));
+        let (left, other) = (work(&ended.id().to_string()), work(&runs.id().to_string()));
+        for dir in [&left, &other, &work(&own.to_string()), &work("mine")] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("download"), "x").unwrap();
+        }
+        let begun = Work::new(d).unwrap();
+        assert!(!left.exists());
+        assert_eq!(std::fs::read_dir(&begun.0).unwrap().count(), 0);
+        assert!(other.join("download").exists(), "one that is under way");
+        assert!(work("mine").exists(), "not one of these");
+        drop(begun);
+        assert!(!work(&own.to_string()).exists());
+        runs.kill().unwrap();
+        runs.wait().unwrap();
     }
 
     #[cfg(unix)]

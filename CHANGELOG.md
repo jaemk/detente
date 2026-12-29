@@ -9,6 +9,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - A reaction pointed at says who left it: the logins GitHub names (11 at most for each reaction) and how many more.
+- `detente update` (or `self-update`) updates detente to its latest release, or the one `--to` names, the way it was
+  installed; for cargo it runs `cargo install`. `--check` only says whether there is one.
 
 ## [0.18.0] - 2026-12-28
 

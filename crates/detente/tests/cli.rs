@@ -224,6 +224,18 @@ fn clone_prints_the_folder_and_finds_it_again() {
         .stderr(predicate::str::contains("not a repository"));
 }
 
+/// What it refuses before it asks GitHub (CLI-18); the rest is tested in `src/update.rs`.
+#[test]
+fn update_takes_a_release_that_is_not_older() {
+    for name in ["update", "self-update"] {
+        let to = |version: &str| detente().args([name, "--yes", "--to", version]).assert();
+        to("0.0.1").code(2).stderr(predicate::str::contains(
+            "is newer than 0.0.1: an older one is not installed",
+        ));
+        (to("latest").code(2)).stderr(predicate::str::contains("not a release like 0.18.0"));
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn install_desktop_writes_an_entry_that_runs_this_binary() {

@@ -15,6 +15,7 @@ mod say;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod desktop;
+mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -285,6 +286,13 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
+    /// Update detente to its latest release, the way it was installed.
+    ///
+    /// Asks first. A binary from a release, or `Detente.app`, is replaced once the download's checksum
+    /// is checked; for Homebrew runs `brew upgrade`, and for cargo `cargo install`, which builds it.
+    /// Exits 2 when it is not updated for an error.
+    #[command(visible_alias = "self-update")]
+    Update(update::Args),
     /// Run the app with no window, serving `detente open` and agents.
     #[command(hide = true)]
     Serve {
@@ -962,6 +970,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some(Command::Update(args)) => match update::run(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::from(2)
+            }
+        },
         Some(Command::Serve { detached }) => {
             #[cfg(unix)]
             if detached {
