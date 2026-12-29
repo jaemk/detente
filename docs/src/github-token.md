@@ -102,9 +102,14 @@ Under `auto`, a stored token is used before `gh auth token` and the environment.
 | merge, or commit a suggestion | Contents: read and write |
 | write issues | Issues: read and write |
 | read a check's log | Actions: read |
-| run checks again, cancel a run, or let one start | Actions: read and write |
+| start a workflow, run checks again, cancel a run, or let one start | Actions: read and write |
 | approve a deployment | Deployments: read and write |
+| see what a pull request was deployed to | Deployments: read |
 
-A classic token needs the `repo` scope. With `read:org` too, the teams asked to review are shown.
+A classic token needs the `repo` scope. With `read:org` too, the teams asked to review are shown. With `read:user`, the replies you saved on GitHub are offered in comment boxes. To add it to `gh`'s token:
+
+```sh
+gh auth refresh -h github.com -s read:user
+```
 
 GitHub does not let a fine-grained personal access token read checks. With one, a pull request says so in place of its checks, and the lists show none. The GitHub App, `gh`'s token, and a classic one read them.

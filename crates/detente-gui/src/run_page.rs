@@ -614,7 +614,8 @@ impl RunTab {
         let steps = self.shows_steps(job);
         let id = job.id;
         // One that ran has a log once it ended.
-        let ran = job.completed_at.is_some() && job.state != "skipped";
+        let ended = job.completed_at.is_some() && job.state != "skipped";
+        let ran = ended && !job.never_ran();
         let failed = |step: &Step| matches!(step.state.as_str(), "failure" | "timed_out");
         let show = |step: Option<&Step>| crate::ShowCheckLog {
             root: self.repo.root().to_path_buf(),
@@ -636,7 +637,7 @@ impl RunTab {
                     window.dispatch_action(Box::new(show.clone()), cx)
                 })
         });
-        let rerun = (ran && self.may(RunAct::RerunJob(id))).then(|| {
+        let rerun = (ended && self.may(RunAct::RerunJob(id))).then(|| {
             Button::new(("job-rerun", at))
                 .ghost()
                 .xsmall()
@@ -652,6 +653,8 @@ impl RunTab {
             true => IconName::ChevronDown,
             false => IconName::ChevronRight,
         };
+        // How long one that never ran waited is not how long it took.
+        let took = job_took(job).filter(|_| !job.never_ran());
         let row = h_flex()
             .id(("job", at))
             .debug_selector(move || format!("job-{id}"))
@@ -680,7 +683,7 @@ impl RunTab {
                     .text_color(state_color(&job.state, cx)),
             )
             .child(crate::chrome::one_line(&job.name, cx))
-            .children(job_took(job).map(|took| div().text_xs().text_color(muted).child(took)))
+            .children(took.map(|took| div().text_xs().text_color(muted).child(took)))
             .child(
                 div()
                     .text_xs()
@@ -755,7 +758,19 @@ impl RunTab {
             Row::Folded(steps) => folded(steps),
         });
         let rows: Vec<_> = rows.collect();
-        v_flex().child(row).children(rows).into_any_element()
+        let unstarted = (ended && job.never_ran()).then(|| "It did not start.".to_owned());
+        let notes = unstarted.into_iter().chain(job.notes.iter().cloned());
+        let notes = notes.enumerate().map(|(nth, note)| {
+            div()
+                .debug_selector(move || format!("job-note-{id}-{nth}"))
+                .ml(px(36.))
+                .px_1()
+                .text_xs()
+                .text_color(muted)
+                .child(note)
+        });
+        let notes: Vec<_> = notes.collect();
+        (v_flex().child(row).children(notes).children(rows)).into_any_element()
     }
 }
 
@@ -1037,6 +1052,7 @@ mod tests {
                 completed_at: None,
                 url: None,
                 steps: steps.iter().map(step).collect(),
+                notes: Vec::new(),
             }
         };
         let steps = [

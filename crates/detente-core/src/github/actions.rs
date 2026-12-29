@@ -85,6 +85,24 @@ pub struct Job {
     pub url: Option<String>,
     /// Its steps, in order.
     pub steps: Vec<Step>,
+    /// What GitHub says of it besides, e.g. why no machine took it or that it ran out of time:
+    /// read for the first few that failed or were cancelled, once the run is over.
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+impl Job {
+    /// Whether it ended without having started: it has no steps, and no log.
+    pub fn never_ran(&self) -> bool {
+        self.steps.is_empty() && matches!(self.state.as_str(), "failure" | "cancelled")
+    }
+
+    fn broke(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "failure" | "timed_out" | "cancelled" | "startup_failure"
+        )
+    }
 }
 
 /// A step of a job.
@@ -195,6 +213,8 @@ pub const RUNS_LISTED: usize = 50;
 /// How many jobs are read at once, the most GitHub gives, and in how many pages at most.
 const JOBS: usize = 100;
 const JOB_PAGES: usize = 5;
+/// How many of a run's jobs that failed or were cancelled are asked about ([`Job::notes`]).
+const NOTED: usize = 5;
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
@@ -272,7 +292,23 @@ fn read_job(node: &Value) -> Option<Job> {
                 completed_at: some_text(&step["completed_at"]),
             })
             .collect(),
+        notes: Vec::new(),
     })
+}
+
+/// What the annotations of a job say went wrong with the job itself, not at a line of a file, but
+/// for the code it exited with, which its log has. Of one that never ran, `all` it says.
+fn read_notes(annotations: &Value, all: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    for node in annotations.as_array().into_iter().flatten() {
+        let of_job = (all || node["annotation_level"] == "failure")
+            && (node["path"].as_str()).is_none_or(|path| path.is_empty() || path == ".github");
+        let said = some_text(&node["message"]).filter(|said| {
+            of_job && !said.starts_with("Process completed with exit code") && !notes.contains(said)
+        });
+        notes.extend(said);
+    }
+    notes
 }
 
 fn read_artifact(node: &Value) -> Option<Artifact> {
@@ -352,8 +388,12 @@ impl Client {
             }
             false => Vec::new(),
         };
+        let over = !run.going() && !run.waits_to_start();
+        if over {
+            self.read_job_notes(repository, &mut jobs);
+        }
         // The run is there without them.
-        let left = (!run.going() && !run.waits_to_start())
+        let left = over
             .then(|| self.read_actions(repository, &format!("runs/{id}/artifacts?per_page=100")));
         let left = left.and_then(Result::ok).unwrap_or_default();
         let artifacts = left["artifacts"].as_array().into_iter().flatten();
@@ -363,6 +403,22 @@ impl Client {
             gates,
             artifacts: artifacts.filter_map(read_artifact).collect(),
         })
+    }
+
+    /// Reads the notes of the first of `jobs` that failed or were cancelled, those that never
+    /// ran before the others. Without what cannot be read, the jobs are there all the same.
+    fn read_job_notes(&mut self, repository: &Repository, jobs: &mut [Job]) {
+        let Repository { owner, name, .. } = repository;
+        let mut broke: Vec<&mut Job> = jobs.iter_mut().filter(|job| job.broke()).collect();
+        broke.sort_by_key(|job| !job.never_ran());
+        for job in broke.into_iter().take(NOTED) {
+            let path = format!("/repos/{owner}/{name}/check-runs/{}/annotations", job.id);
+            let Ok(read) = self.rest(RestMethod::Get, &path) else {
+                return;
+            };
+            let read: Value = serde_json::from_slice(&read).unwrap_or_default();
+            job.notes = read_notes(&read, job.never_ran());
+        }
     }
 
     /// Whether the viewer can write to `repository`, as starting and stopping its runs takes.
@@ -639,6 +695,45 @@ mod tests {
         let left = [left(4, "report", 2048, false), left(5, "old", 1, true)];
         assert_eq!(page.artifacts, left);
         assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_job_that_never_ran_says_why() {
+        let (mut client, sent) = client(|path| {
+            let note = |level: &str, path: &str, message: &str| json!({"annotation_level": level, "path": path, "message": message});
+            Ok(match path.rsplit('/').next().unwrap() {
+                "3" => node(3, "completed", Some("failure")),
+                "annotations" if path.contains("/12/") => json!([
+                    note("failure", ".github", "No machine took it."),
+                    note("failure", ".github", "No machine took it."),
+                    note("notice", ".github", "They are busy.")
+                ]),
+                "annotations" => json!([
+                    note("failure", ".github", "Process completed with exit code 1."),
+                    note("warning", ".github", "A tag moves soon."),
+                    note("failure", "src/a.rs", "mismatched types")
+                ]),
+                "artifacts?per_page=100" => json!({ "artifacts": [] }),
+                _ => json!({"jobs": [
+                    {"id": 10, "name": "ok", "status": "completed", "conclusion": "success"},
+                    {"id": 11, "name": "test", "status": "completed", "conclusion": "failure",
+                     "steps": [{"name": "make", "status": "completed", "conclusion": "failure"}]},
+                    {"id": 12, "name": "mac", "status": "completed", "conclusion": "cancelled"}]}),
+            })
+        });
+        let page = client.action_run(&Repository::new("o", "r"), 3).unwrap();
+        let said: Vec<_> = (page.jobs.iter())
+            .map(|job| (job.never_ran(), job.notes.join("|")))
+            .collect();
+        let why = "No machine took it.|They are busy.".to_owned();
+        let none = String::new;
+        assert_eq!(said, [(false, none()), (false, none()), (true, why)]);
+        let sent = sent.lock().unwrap();
+        let asked = |job: u64| {
+            let path = format!("/repos/o/r/check-runs/{job}/annotations");
+            sent.iter().position(|(_, at)| *at == path)
+        };
+        assert!(asked(12) < asked(11) && asked(12).is_some() && asked(10).is_none());
     }
 
     #[test]

@@ -81,7 +81,7 @@ The header's conversation button shows it in the side panel: the description, th
 
 - **Checks**: failed ones come first, and those skipped, or many that passed, are behind a button. A GitHub Actions check opens [its run](#github-actions-runs), Show Log opens a failed one's log at the first error, and Re-run failed starts the failed jobs again.
 - **Reviewers, assignees, labels**: the button in each row lists what to add, and an x takes one off. One you add stays in the list, marked with a check, and a second click on it takes it off again. A team is asked for its review as `org/team`. The button beside someone who reviewed asks for their review again. Dismiss, on a review that approves or requests changes, asks why.
-- **Details**: the issues it closes, the milestone, what you are notified of, and whether only collaborators can comment.
+- **Details**: what the last commit was deployed to, with links, the issues it closes, the milestone, what you are notified of, and whether only collaborators can comment.
 - **Edit** in the header changes the title and description. If someone else changed them on GitHub meanwhile, both changes are put in the box, for you to look at and save. A task (`- [ ]`) in a description you may edit is ticked with a click.
 - **Comments** can be reacted to, quoted, edited, deleted, and hidden for everyone, as far as GitHub lets you. The right-click menu copies a comment's link or opens an issue that quotes it.
 - **Links** to a pull request, an issue, a run, a commit, or a file open in the app when a folder you opened has the repository. Hold `secondary` to open one in the browser.
@@ -97,6 +97,7 @@ Click the `+` beside a line number, or select lines and press `c`. Comment on fi
 - `secondary-enter` does what the leading button does, in every box.
 - `@` and `#` list the people, or the pull requests and issues, that complete what you type.
 - Preview draws the Markdown.
+- The arrow at the right lists the [replies you saved on GitHub](https://github.com/settings/replies). A click writes one at the cursor. This needs a token with [the scope](github-token.md#permissions).
 - Suggest adds the lines as a `suggestion` to edit.
 
 A suggestion shows as the lines it replaces and its own. Commit suggestion, under one on new lines, commits it to the pull request's branch. To commit several as one, click Add to batch on each and then Commit in the header. The commit credits who suggested them.
@@ -200,9 +201,9 @@ A server can run the code it reads (rust-analyzer runs build scripts and macros)
 
 Review > Action Runs (`secondary-alt-u`) lists the repository's latest runs: all, those waiting for an approval, those running, and those that failed, of one workflow or of the branch checked out.
 
-- **A run** opens in a tab with its jobs, their steps, and how long each took, failed jobs first. Under its title are its workflow file, pull request, and commit, and under its jobs the artifacts to download.
+- **A run** opens in a tab with its jobs, their steps, and how long each took, failed jobs first. Under its title are its workflow file, pull request, and commit, and under its jobs the artifacts to download. A job that failed or was cancelled shows what GitHub says of it, e.g. why no machine took it.
 - **A log** opens from a step, or from Show Log at the first error. `f8` and `shift-f8` go through its errors and warnings.
-- **With write access** you can cancel the run, or start all of it, its failed jobs, or one job again.
+- **With write access** you can cancel the run, or start all of it, its failed jobs, or one job again. Run, over the list, starts a workflow by hand (one with `workflow_dispatch`): choose it, the branch or tag, and its inputs. The run it becomes opens.
 - **A run that waits to deploy** names the environment and who can approve it. Approve and Reject send your decision with a comment. This needs a token with [the permission](github-token.md#permissions).
 - **A run of a new contributor** waits to start: Approve and Run starts it.
 

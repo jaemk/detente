@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::{
-    CHECKS_STATE_FIELDS, Client, GITHUB, MERGE_FIELDS, MergeMethod, MergeState, PullRequest,
-    PullState, PullSummary, Repository, RestMethod, Reviews, UNLISTED, merge_state, timeline,
+    CHECKS_STATE_FIELDS, Client, MERGE_FIELDS, MergeMethod, MergeState, PullRequest, PullState,
+    PullSummary, Repository, RestMethod, Reviews, UNLISTED, merge_state, timeline,
 };
 
 /// A pull request's place in a stack on GitHub.
@@ -300,7 +300,7 @@ impl Client {
 
     /// Whether the host is one GitHub runs, which has what GitHub added last.
     pub(super) fn is_cloud(&self) -> bool {
-        self.host == GITHUB || self.host.ends_with(".ghe.com")
+        super::hosted(&self.host)
     }
 
     /// The fields [`StackPlace::read`] reads, where the host has them.

@@ -22,15 +22,19 @@ mod installed;
 mod new_pull;
 mod news;
 mod references;
+mod replies;
 mod resolve;
 mod rules;
 mod stack;
+mod start;
 mod suggestions;
 mod tasks;
 mod timeline;
 mod upstream;
 
-pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
+pub use about::{
+    About, Deleted, Deployment, HIDE_REASONS, Hiding, Linked, Milestone, Subscription,
+};
 pub use actions::{
     ActionRun, Artifact, Gate, Job, RUNS_LISTED, RunFilter, RunPage, Runs, Step, Workflow,
 };
@@ -43,8 +47,10 @@ pub use news::{News, Told, Verdict, What};
 pub use references::{
     link_references, plain_links, plain_markdown, with_dark_pictures, with_emoji, with_plain_code,
 };
+pub use replies::SavedReply;
 pub use rules::Rules;
 pub use stack::{Branches, Joining, Landed, Merging, Stack, StackPlace, Stacked, stack_order};
+pub use start::{InputKind, StartInput, Startable, Startables};
 pub use suggestions::{NewCommit, Replaced, apply_suggestions};
 pub use tasks::{Described, Task, task_at};
 pub use timeline::{
@@ -1768,7 +1774,7 @@ pub fn keychain_token(host: &str) -> Result<Option<String>, Unkept> {
 pub fn installations(host: &str, token: &str) -> Result<Installed, String> {
     crate::ui_thread::waits("a request to GitHub");
     let url = format!("{}/user/installations?per_page=100", api_urls(host).1);
-    let mut response = rest_headers(agent().get(&url), token, &url)
+    let mut response = rest_headers(agent().get(&url), (host, token), &url)
         .call()
         .map_err(|e| lost(&e))?;
     let status = response.status();
@@ -2215,10 +2221,17 @@ impl Limits {
     }
 }
 
-/// The version of the REST API `path` is of. Stacks came with one that a GitHub Enterprise
-/// Server may not have, so the rest stays on the one before.
-fn api_version(path: &str) -> &'static str {
-    match path.contains("/stacks") || path.contains("/merge-async") {
+/// Whether GitHub runs `host`, which has what GitHub added last.
+fn hosted(host: &str) -> bool {
+    host == GITHUB || host.ends_with(".ghe.com")
+}
+
+/// The version of the REST API that `path` of `host` is asked in. Stacks came with one that a
+/// GitHub Enterprise Server may not have, so the rest stays on the one before. In the later one
+/// GitHub also says which run a workflow started by hand became.
+fn api_version(host: &str, path: &str) -> &'static str {
+    let starts = path.ends_with("/dispatches") && hosted(host);
+    match starts || path.contains("/stacks") || path.contains("/merge-async") {
         true => "2026-03-10",
         false => "2022-11-28",
     }
@@ -2227,14 +2240,14 @@ fn api_version(path: &str) -> &'static str {
 /// `request`, to `path`, with the headers of a REST request authenticated with `token`.
 fn rest_headers<B>(
     request: ureq::RequestBuilder<B>,
-    token: &str,
+    (host, token): (&str, &str),
     path: &str,
 ) -> ureq::RequestBuilder<B> {
     request
         .header("Authorization", &format!("bearer {token}"))
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", api_version(path))
+        .header("X-GitHub-Api-Version", api_version(host, path))
 }
 
 /// A REST request. A redirect is followed without the token: a job's log is on another host.
@@ -2252,19 +2265,20 @@ fn send_rest(
         refused: false,
     };
     let url = format!("{}{path}", api_urls(host).1);
+    let auth = (host, token);
     let sent = match method {
-        RestMethod::Get => rest_headers(agent.get(&url), token, path).call(),
+        RestMethod::Get => rest_headers(agent.get(&url), auth, path).call(),
         RestMethod::Post(body) => {
-            let request = rest_headers(agent.post(&url), token, path);
+            let request = rest_headers(agent.post(&url), auth, path);
             match body {
                 Some(body) => request.send_json(body),
                 None => request.send_empty(),
             }
         }
-        RestMethod::Put(body) => rest_headers(agent.put(&url), token, path).send_json(body),
-        RestMethod::Patch => rest_headers(agent.patch(&url), token, path).send_empty(),
-        RestMethod::Delete => rest_headers(agent.delete(&url), token, path).call(),
-        RestMethod::DeleteOf(body) => (rest_headers(agent.delete(&url), token, path))
+        RestMethod::Put(body) => rest_headers(agent.put(&url), auth, path).send_json(body),
+        RestMethod::Patch => rest_headers(agent.patch(&url), auth, path).send_empty(),
+        RestMethod::Delete => rest_headers(agent.delete(&url), auth, path).call(),
+        RestMethod::DeleteOf(body) => (rest_headers(agent.delete(&url), auth, path))
             .force_send_body()
             .send_json(body),
     };

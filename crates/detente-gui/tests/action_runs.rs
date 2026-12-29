@@ -12,7 +12,9 @@ use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::run_page::{RunAct, RunTab};
 use detente_gui::start::RecentFolders;
+use detente_gui::start_run::StartForm;
 use detente_gui::workspace::{View, Workspace};
+use gpui::component::input::InputState;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -49,6 +51,12 @@ struct Hub {
     passed: Mutex<usize>,
     /// How many times it was run again.
     again: Mutex<u64>,
+    /// Whether no machine took the second job.
+    untaken: Mutex<bool>,
+    /// Whether GitHub says which run a workflow started by hand became.
+    silent: Mutex<bool>,
+    /// The branches or tags whose workflows were read.
+    looked: Mutex<Vec<Value>>,
 }
 
 impl Hub {
@@ -71,6 +79,29 @@ impl Hub {
             "html_url": "https://github.com/o/r/actions/runs/9"})
     }
 
+    /// The workflow files, as they are read to start one by hand.
+    fn files(&self, at: &Value) -> Value {
+        self.looked.lock().unwrap().push(at.clone());
+        let may = self.permission.lock().unwrap().unwrap_or("WRITE");
+        let release = "name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: What to release, required: true }
+      level: { type: choice, options: [patch, minor], default: patch }
+      dry-run: { type: boolean, default: true }
+      note: { type: string }
+";
+        let files = match at == "docs" {
+            true => json!([{"name": "ci.yml", "object": {"text": "on: push"}}]),
+            false => json!([
+                {"name": "nightly.yml", "object": {"text": "name: nightly\non: workflow_dispatch"}},
+                {"name": "release.yml", "object": {"text": release}}]),
+        };
+        json!({"viewerPermission": may, "isArchived": false, "defaultBranchRef": {"name": "main"},
+            "at": {"oid": "abc"}, "files": {"entries": files}})
+    }
+
     fn answer(&self, method: RestMethod, path: &str) -> Result<Vec<u8>, String> {
         let path = path.trim_start_matches("/repos/o/r/actions/").to_owned();
         let answer = match method {
@@ -78,7 +109,8 @@ impl Hub {
                 self.posted.lock().unwrap().push((path, body));
                 match self.refuses.lock().unwrap().clone() {
                     Some(error) => return Err(error),
-                    None => json!({}),
+                    None if *self.silent.lock().unwrap() => json!({}),
+                    None => json!({"workflow_run_id": 9}),
                 }
             }
             RestMethod::Put(_)
@@ -132,7 +164,16 @@ impl Hub {
                         let set_up = std::iter::repeat_n(set_up, *self.passed.lock().unwrap());
                         let steps = answer["jobs"][0]["steps"].as_array_mut().unwrap();
                         steps.splice(0..0, set_up);
+                        if *self.untaken.lock().unwrap() {
+                            answer["jobs"][1]["status"] = json!("completed");
+                            answer["jobs"][1]["conclusion"] = json!("cancelled");
+                            answer["jobs"][1]["completed_at"] = json!("2026-01-02T00:05:00Z");
+                        }
                         answer
+                    }
+                    "/repos/o/r/check-runs/2/annotations" => {
+                        json!([{"annotation_level": "failure", "path": ".github",
+                            "message": "No machine took it."}])
                     }
                     "jobs/1/logs" => {
                         let log = "2026-01-02T00:00:01.1Z ##[group]Run fetch\n\
@@ -208,6 +249,10 @@ fn open(
             let asked = asked.clone();
             let may = asked.clone();
             let client = Client::new(Box::new(move |body| {
+                if body.to_string().contains(".github/workflows") {
+                    let files = may.files(&body["variables"]["at"]);
+                    return Ok(json!({ "data": { "repository": files } }));
+                }
                 let permission = *may.permission.lock().unwrap();
                 match permission.filter(|_| body.to_string().contains("viewerPermission")) {
                     Some(may) => Ok(json!({"data": {"repository": {"viewerPermission": may}}})),
@@ -281,6 +326,133 @@ fn a_run_without_jobs_says_so(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("run-no-jobs").is_some());
     // There are no failed jobs to run again.
     assert!(vcx.debug_bounds("run-rerun-failed").is_none());
+}
+
+#[gpui::test]
+fn a_job_no_machine_took_says_why_and_has_no_log(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("completed", Some("failure"));
+    *hub.untaken.lock().unwrap() = true;
+    follow(&ws, vcx, LINK);
+    assert!(vcx.debug_bounds("job-note-2-0").is_some());
+    assert!(vcx.debug_bounds("job-note-2-1").is_some());
+    let notes = shown(&ws, vcx).read_with(vcx, |run, _| {
+        let jobs = &run.page.as_ref().unwrap().jobs;
+        jobs.iter().find(|job| job.id == 2).unwrap().notes.clone()
+    });
+    assert_eq!(notes, ["No machine took it."]);
+    assert!(vcx.debug_bounds("job-log-2").is_none());
+    assert!(vcx.debug_bounds("job-rerun-2").is_some());
+    // One that ran has its log, and nothing to say when GitHub has not.
+    assert!(vcx.debug_bounds("job-log-1").is_some());
+    assert!(vcx.debug_bounds("job-note-1-0").is_none());
+}
+
+/// The form that starts a workflow by hand, shown in the Runs tab.
+fn start_form(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> Entity<StartForm> {
+    vcx.dispatch_action(detente_gui::ListRuns);
+    vcx.run_until_parked();
+    click(vcx, "runs-start");
+    let form = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref()?.runs.starting.clone());
+    form.expect("the form shows")
+}
+
+fn write(vcx: &mut VisualTestContext, state: &Entity<InputState>, text: &str) {
+    let text = text.to_owned();
+    vcx.update(|window, cx| state.update(cx, |state, cx| state.set_value(text, window, cx)));
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_workflow_is_started_by_hand_with_its_inputs(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    let form = start_form(&ws, vcx);
+    // The first by name, which has no inputs.
+    let name = |vcx: &mut VisualTestContext| {
+        form.read_with(vcx, |form, _| form.workflow().map(|w| w.name.clone()))
+    };
+    assert_eq!(name(vcx).as_deref(), Some("nightly"));
+    assert!(vcx.debug_bounds("start-input-version").is_none());
+    vcx.update(|window, cx| form.update(cx, |form, cx| form.choose("release.yml", window, cx)));
+    vcx.run_until_parked();
+    for input in ["version", "level", "dry-run", "note"] {
+        let id: &'static str = format!("start-input-{input}").leak();
+        assert!(vcx.debug_bounds(id).is_some(), "{input}");
+    }
+
+    // What is required is asked for before anything is sent.
+    click(vcx, "start-run");
+    let error = |vcx: &mut VisualTestContext| form.read_with(vcx, |form, _| form.error.clone());
+    assert_eq!(error(vcx).as_deref(), Some("version is required"));
+    assert_eq!(hub.posted(), []);
+
+    let version = form.read_with(vcx, |form, _| form.typed["version"].clone());
+    write(vcx, &version, "1.2");
+    // The box is at the start of its row.
+    let check = vcx.debug_bounds("start-input-dry-run").unwrap();
+    let at = gpui::point(check.left() + gpui::px(6.), check.center().y);
+    vcx.simulate_click(at, Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|_, cx| form.update(cx, |form, cx| form.pick("level", "minor".into(), cx)));
+    // A refusal leaves the form as it is filled in.
+    *hub.refuses.lock().unwrap() = Some("422: no".into());
+    click(vcx, "start-run");
+    assert_eq!(error(vcx).as_deref(), Some("422: no"));
+    *hub.refuses.lock().unwrap() = None;
+    hub.posted();
+    click(vcx, "start-run");
+    let inputs = json!({"version": "1.2", "level": "minor", "dry-run": "false"});
+    let sent = Some(json!({"ref": "main", "inputs": inputs}));
+    let path = "workflows/release.yml/dispatches".to_owned();
+    assert_eq!(hub.posted(), [(path, sent)]);
+    // The run it became is in front, and the form is gone.
+    assert_eq!(shown(&ws, vcx).read_with(vcx, |run, _| run.id), 9);
+    assert!(vcx.debug_bounds("start-form").is_none());
+    hub.read.lock().unwrap().clear();
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    vcx.run_until_parked();
+    let read = hub.read.lock().unwrap().clone();
+    assert!(
+        read.iter().any(|path| path.starts_with("runs?")),
+        "{read:?}"
+    );
+}
+
+#[gpui::test]
+fn a_workflow_is_started_from_the_branch_written(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    let form = start_form(&ws, vcx);
+    let at = form.read_with(vcx, |form, _| form.at.clone());
+    assert_eq!(at.read_with(vcx, |at, _| at.value().to_string()), "main");
+    // Its workflows are read before one is started.
+    write(vcx, &at, "docs");
+    click(vcx, "start-run");
+    assert_eq!(hub.posted(), []);
+    assert!(vcx.debug_bounds("start-none").is_some());
+    assert_eq!(*hub.looked.lock().unwrap(), [json!("HEAD"), json!("docs")]);
+    write(vcx, &at, "v1");
+    click(vcx, "start-run");
+    // A server that does not name the run has it listed.
+    *hub.silent.lock().unwrap() = true;
+    click(vcx, "start-run");
+    let sent = Some(json!({"ref": "v1", "inputs": {}}));
+    let path = "workflows/nightly.yml/dispatches".to_owned();
+    assert_eq!(hub.posted(), [(path, sent)]);
+    assert!(vcx.debug_bounds("start-form").is_none());
+    assert!(vcx.debug_bounds("run-tab").is_none());
+}
+
+#[gpui::test]
+fn a_reader_is_told_they_can_not_start_a_workflow(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    *hub.permission.lock().unwrap() = Some("READ");
+    start_form(&ws, vcx);
+    assert!(vcx.debug_bounds("start-none").is_some());
+    assert!(vcx.debug_bounds("start-workflow").is_none());
+    click(vcx, "start-run");
+    assert_eq!(hub.posted(), []);
+    click(vcx, "start-close");
+    assert!(vcx.debug_bounds("start-form").is_none());
 }
 
 #[gpui::test]
