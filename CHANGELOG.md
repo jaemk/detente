@@ -18,6 +18,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pull requests open with a classic token that has the `repo` scope only. GitHub refused them for the names of teams,
+  which take `read:org`.
 - Squash in an interactive rebase keeps the lines of the messages that start with `#`. git took them for comments.
 - Ours and Theirs of a file that both sides renamed take that side's version. git's conflict markers were committed when
   it had merged the two.

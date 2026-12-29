@@ -351,7 +351,9 @@ One chosen stays where it is in the list, marked with a check (`picked-ID`), and
 off (`picker::Applied`); the author is not listed as a reviewer. A reviewer who is waited for has a button that takes
 the request back (`Client::unrequest_review`). The reviewers GitHub suggests are listed first
 (`Client::suggested_reviewers`): those who changed or reviewed the code, and bots that review, as
-Copilot. Teams are not listed, as that takes more access (`read:org`): one typed as `org/team` is
+Copilot. A classic token without `read:org` may not read the names of teams, and GitHub refuses it the whole query for one:
+that is asked again without them (`without_teams`), and the teams asked to review are not shown.
+Teams are not listed, as that takes more access (`read:org`): one typed as `org/team` is
 offered as it is, and GitHub says if there is none. A bot is requested by its login and a team by its
 name, a user by their node id (`Reviewer::user_id`).
 

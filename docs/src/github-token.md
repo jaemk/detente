@@ -105,6 +105,6 @@ Under `auto`, a stored token is used before `gh auth token` and the environment.
 | run checks again, cancel a run, or let one start | Actions: read and write |
 | approve a deployment | Deployments: read and write |
 
-A classic token needs the `repo` scope.
+A classic token needs the `repo` scope. With `read:org` too, the teams asked to review are shown.
 
 GitHub does not let a fine-grained personal access token read checks. With one, a pull request says so in place of its checks, and the lists show none. The GitHub App, `gh`'s token, and a classic one read them.

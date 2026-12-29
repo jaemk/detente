@@ -1,6 +1,7 @@
 //! GitHub access (ARCH-3): finding a work tree's repository on GitHub, the user's token, and
 //! pull requests through the GraphQL API.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -3276,6 +3277,22 @@ const UNREADABLE: &[&str] = &[
     "statusCheckRollup",
 ];
 
+/// What GitHub says of a query with a field that the scopes of a classic token do not allow.
+const NOT_IN_SCOPE: &str = "has not been granted the required scopes";
+
+/// `query` without what it asks of teams, when it asks for any. GitHub refuses the whole query of
+/// a classic token for those without `read:org`, whether or not there is a team.
+fn without_teams(query: &str) -> Option<String> {
+    let mut parts = query.split(" ... on Team {");
+    let mut less = parts.next()?.to_owned();
+    let mut any = false;
+    for part in parts {
+        less.push_str(part.split_once('}')?.1);
+        any = true;
+    }
+    any.then_some(less)
+}
+
 /// The one of `fields` that `error` is on: the deepest in its path.
 fn field_of<'a>(error: &Value, fields: &[&'a str]) -> Option<&'a str> {
     let mut path = error["path"].as_array()?.iter().rev();
@@ -3490,24 +3507,35 @@ impl Client {
         Ok((data, unread))
     }
 
-    /// [`Client::graphql`], taking what was read when `skips` each of the errors.
+    /// [`Client::graphql`], taking what was read when `skips` each of the errors. A query refused
+    /// for the scopes of the token is asked again [`without_teams`].
     fn graphql_where(
         &mut self,
         query: &str,
         variables: Value,
-        skips: impl FnMut(&Value) -> bool,
+        mut skips: impl FnMut(&Value) -> bool,
     ) -> Result<Value, String> {
-        let response = (self.transport)(json!({ "query": query, "variables": variables }))?;
-        if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty())
-            && !(response["data"].is_object() && errors.iter().all(skips))
-        {
+        let mut query = Cow::Borrowed(query);
+        loop {
+            let body = json!({ "query": query, "variables": variables });
+            let mut response = (self.transport)(body)?;
+            let errors = response["errors"].as_array().filter(|e| !e.is_empty());
+            let Some(errors) =
+                errors.filter(|e| !(response["data"].is_object() && e.iter().all(&mut skips)))
+            else {
+                return Ok(response["data"].take());
+            };
             let messages: Vec<&str> = errors
                 .iter()
                 .map(|e| e["message"].as_str().unwrap_or("unknown error"))
                 .collect();
-            return Err(explained(&messages.join("; "), &self.host));
+            let messages = messages.join("; ");
+            let scopes = messages.contains(NOT_IN_SCOPE);
+            match without_teams(&query).filter(|_| scopes) {
+                Some(less) => query = Cow::Owned(less),
+                None => return Err(explained(&messages, &self.host)),
+            }
         }
-        Ok(response["data"].clone())
     }
 
     /// Pull request `number` of `repository`, with every changed file and review thread.
@@ -7017,6 +7045,33 @@ mod tests {
         let pull = client.pull_request(&repository(), 12).unwrap();
         let names: Vec<&str> = pull.reviewers.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["bob"]);
+
+        // GitHub refuses the whole of what a classic token without `read:org` asks for.
+        let said = "Your token has not been granted the required scopes to execute this query. \
+            The 'name' field requires one of the following scopes: ['read:org', 'read:discussion']";
+        let whole = || json!({ "errors": [{ "type": "INSUFFICIENT_SCOPES", "message": said }] });
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![whole(), page(json!([]))];
+        let mut client = Client::new(transport(pages, asked.clone()));
+        let pull = client.pull_request(&repository(), 12).unwrap();
+        assert_eq!(pull.reviewers.len(), 1);
+        let queries: Vec<String> = asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|b| b["query"].to_string())
+            .collect();
+        assert_eq!(queries.len(), 2);
+        assert!(queries[0].contains("on Team {") && !queries[1].contains("on Team"));
+        assert!(queries[1].contains(
+            "requestedReviewer { __typename ... on Actor { login } ... on User { id name } }"
+        ));
+        let braces = |of: &str, brace: char| of.matches(brace).count();
+        assert_eq!(braces(&queries[1], '{'), braces(&queries[1], '}'));
+        // One refused for something else is not asked again and again.
+        let mut client = Client::new(transport(vec![whole(), whole()], sent.clone()));
+        let error = client.pull_request(&repository(), 12).err().unwrap();
+        assert!(error.contains("read:org"), "{error}");
 
         // Any other error is the read's.
         let files = on(json!(["repository", "pullRequest", "files"]));
