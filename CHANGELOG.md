@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
 ### Added
 
 - The commit message starts with what `commit.template` has, without its comments.

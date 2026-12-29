@@ -152,7 +152,9 @@ scenario_open() {
   shot highlight "the side panel is shown, and clicking lib.rs:77-80 in it scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
   r=$(gui send '{"command":"annotate","view":1,"lines":{"start":78,"end":78},"note":"Returns the **sum** of `f19` and one"}')
   check "annotate answers with its id" "$r" '.outcome == "highlighted" and .highlight == 3'
-  sleep 0.3
+  # Off the list of activity, whose tooltip would cover it in the docs.
+  xdotool mousemove 1302 82
+  sleep 0.6
   shot annotate "line 78 banded in the info color across the editor's whole width; right below it, between lines 78 and 79, a note with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar, and line 79 moved down to make room; no notes strip below the editor"
   click 1151 112
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
