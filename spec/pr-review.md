@@ -560,7 +560,10 @@ lines at the cursor, on a thread a suggestion could be committed on whose lines 
 Comments of threads and top-level comments show their reactions (an emoji and a count, marked
 when the user is one of them), each a button adding the user's reaction or taking it away, and
 a React button listing GitHub's eight to add; the change shows at once and goes back with the
-error shown when GitHub refuses. A comment GitHub lets the user edit (`viewerCanUpdate`) has
+error shown when GitHub refuses. One the mouse rests on says who left it in its tooltip
+(`Client::who_reacted`): the logins GitHub names (11 at most for each reaction, though 30 are asked for), the user
+as "you", and how many more. That is asked for then, one comment at a time, as with every comment it would cost much
+of GitHub's limit, and an error shows in its place. A comment GitHub lets the user edit (`viewerCanUpdate`) has
 Edit, which opens a box holding its text in its place, with Save (or secondary-enter) and
 Cancel: the comment shows the new text once GitHub has it, and when GitHub refuses, the box
 keeps the text and the error is shown. One GitHub lets the user delete (`viewerCanDelete`) has

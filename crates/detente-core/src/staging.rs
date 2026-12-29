@@ -2084,9 +2084,11 @@ mod tests {
             };
             let said = cancelled("touch begun\nexec sleep 60");
             assert_eq!(said, "the commit was cancelled");
-            // It puts back what it set aside, as it does on ctrl-c.
+            // It puts back what it set aside, as it does on ctrl-c. The shell runs the trap between
+            // commands, so no `sleep` is long: one begun just after the signal is waited for.
             let said = cancelled(
-                "mv a aside\ntrap 'mv aside a; echo put back; exit 1' INT\ntouch begun\nsleep 60",
+                "mv a aside\ntrap 'mv aside a; echo put back; exit 1' INT\ntouch begun\n\
+                 while :; do sleep 0.1; done",
             );
             assert_eq!(said, "the commit was cancelled\nput back");
             assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "2\n");

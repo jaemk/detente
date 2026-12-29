@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A reaction pointed at says who left it: the logins GitHub names (11 at most for each reaction) and how many more.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added
