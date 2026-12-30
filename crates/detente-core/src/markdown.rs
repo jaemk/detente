@@ -1,14 +1,14 @@
 //! Markdown files: which files are, where their relative links lead, and which heading an anchor
 //! names, as GitHub has it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use markdown::mdast::Node;
 use regex::Regex;
-use tree_sitter::Parser;
+use tree_sitter::{Parser, Tree};
 
 use crate::navigate::Symbol;
 
@@ -169,13 +169,21 @@ fn parts(text: &str) -> Vec<Part> {
     let Some(tree) = parser.parse(text, None) else {
         return found;
     };
-    let mut cursor = tree.walk();
-    loop {
-        let node = cursor.node();
+    // They can be after the headings that use them.
+    let mut defined = HashSet::new();
+    if text.contains("]:") {
+        walk(&tree, |node| {
+            if node.kind() == "link_label" {
+                defined.insert(label(&text[node.byte_range()]));
+            }
+            true
+        });
+    }
+    walk(&tree, |node| {
         let at = node.byte_range();
-        let within = match node.kind() {
+        match node.kind() {
             "atx_heading" | "setext_heading" => {
-                heading_of(node, text, &mut found);
+                heading_of(node, text, &defined, &mut found);
                 false
             }
             "html_block" => {
@@ -190,20 +198,56 @@ fn parts(text: &str) -> Vec<Part> {
                 false
             }
             _ => true,
-        };
-        if within && cursor.goto_first_child() {
+        }
+    });
+    found
+}
+
+/// Calls `enter` with the nodes of `tree` in order, those in a node only when it says so of that.
+fn walk<'t>(tree: &'t Tree, mut enter: impl FnMut(tree_sitter::Node<'t>) -> bool) {
+    let mut cursor = tree.walk();
+    loop {
+        if enter(cursor.node()) && cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
-                return found;
+                return;
             }
         }
     }
 }
 
-/// Adds the heading `node` of `text`, and the elements in it that have a name.
-fn heading_of(node: tree_sitter::Node, text: &str, found: &mut Vec<Part>) {
+/// The name of a link's definition, `written` in its brackets or without them, as those of links
+/// are compared.
+fn label(written: &str) -> String {
+    let name = written.strip_prefix('[').unwrap_or(written);
+    let name = name.strip_suffix(']').unwrap_or(name);
+    let words: Vec<_> = name.split_whitespace().map(str::to_lowercase).collect();
+    words.join(" ")
+}
+
+/// Definitions of those links in `words` that are among `defined`, a line each: without them,
+/// `[1.0]` is not read as a link.
+fn definitions(words: &str, defined: &HashSet<String>) -> String {
+    static LABEL: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"\[((?:[^\[\]\\]|\\.)+)\]").ok());
+    let names = LABEL.iter().flat_map(|label| label.captures_iter(words));
+    let names = names.filter_map(|name| Some(name.get(1)?.as_str()));
+    names
+        .filter(|name| defined.contains(&label(name)))
+        .map(|name| format!("\n[{name}]: x"))
+        .collect()
+}
+
+/// Adds the heading `node` of `text`, whose links are `defined`, and the elements in it that have
+/// a name.
+fn heading_of(
+    node: tree_sitter::Node,
+    text: &str,
+    defined: &HashSet<String>,
+    found: &mut Vec<Part>,
+) {
     let mut level = 1;
     let mut inline = None;
     let mut children = node.walk();
@@ -211,8 +255,11 @@ fn heading_of(node: tree_sitter::Node, text: &str, found: &mut Vec<Part>) {
         match child.kind() {
             "inline" => inline = Some(child),
             "paragraph" => inline = child.named_child(0),
-            // `atx_h2_marker` or `setext_h2_underline`.
-            mark => level = mark.chars().find_map(|c| c.to_digit(10)).unwrap_or(1) as usize,
+            // `atx_h2_marker` or `setext_h2_underline`; in a list others too.
+            mark => {
+                let digit = mark.chars().find_map(|c| c.to_digit(10));
+                level = digit.map_or(level, |digit| digit as usize);
+            }
         }
     }
     let start = node.start_byte();
@@ -224,7 +271,8 @@ fn heading_of(node: tree_sitter::Node, text: &str, found: &mut Vec<Part>) {
         true => words.trim().to_owned(),
         false => {
             // As a heading: alone, `1. Install` is a list.
-            let line = format!("# {}", words.replace(['\r', '\n'], " "));
+            let line = words.replace(['\r', '\n'], " ");
+            let line = format!("# {line}{}", definitions(&line, defined));
             parsed(&line).as_ref().map(shown).unwrap_or_default()
         }
     };
@@ -235,8 +283,10 @@ fn heading_of(node: tree_sitter::Node, text: &str, found: &mut Vec<Part>) {
     }
 }
 
+/// `text` as the `markdown` crate reads it; `None` for one it panics on.
 fn parsed(text: &str) -> Option<Node> {
-    markdown::to_mdast(text, &markdown::ParseOptions::gfm()).ok()
+    let read = || markdown::to_mdast(text, &markdown::ParseOptions::gfm());
+    std::panic::catch_unwind(read).ok()?.ok()
 }
 
 /// The parts in the HTML of `text`, which starts at byte `start` of its file and is no block of
@@ -413,6 +463,50 @@ The App
         assert_eq!(at("1-first-x"), Some("## 1. First, `x`"));
         for none in ["title-front", "front", "coded", ""] {
             assert_eq!(at(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_the_parser_panics_on_has_its_other_sections() {
+        let text = "# App\n\n- [ ] 1. <!--\0\n- [ ] <a id=b>\n\n## Use\n";
+        let found: Vec<_> = sections(text).into_iter().map(|s| s.name).collect();
+        assert_eq!(found, ["App", "Use"]);
+    }
+
+    #[test]
+    fn links_in_headings_are_read_by_their_definitions() {
+        let text = "\
+# App [![Build Status]][ci] [docs][]
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-30
+
+## [not one] [a\\]b]
+
+- list
+
+    ### Within
+
+[build status]: https://example.com/a.svg
+[CI]: https://example.com
+[docs]: <https://example.com/docs> \"The docs\"
+[unreleased]: https://example.com/c
+> [1.0.0]: https://example.com/d
+";
+        let found: Vec<_> = (sections(text).into_iter())
+            .map(|s| format!("{} {}", s.kind, s.name))
+            .collect();
+        let expected = [
+            "# App docs",
+            "## Unreleased",
+            "## 1.0.0 - 2026-12-30",
+            "## [not one] [a]b]",
+            "### Within",
+        ];
+        assert_eq!(found, expected);
+        for anchor in ["app--docs", "unreleased", "100---2026-12-30", "within"] {
+            assert!(heading(text, anchor).is_some(), "{anchor}");
         }
     }
 

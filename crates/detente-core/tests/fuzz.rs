@@ -6,13 +6,15 @@
 
 use std::collections::BTreeSet;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use detente_core::conflict;
+use detente_core::declarations;
 use detente_core::diff::{Diff, Row};
+use detente_core::markdown;
 use detente_core::merge::Merge;
 use detente_core::resolution::{Choice, FileResolution, Region, State};
 use detente_core::settings::Settings;
@@ -292,14 +294,83 @@ fn settings(random: &mut Random) {
     let _ = Settings::parse(&text);
 }
 
+fn headings(random: &mut Random) {
+    let text = random.join(
+        &[
+            "# ",
+            "## ",
+            "#",
+            "a",
+            "b c",
+            "\u{e9}\u{1f980}",
+            "\u{a0}",
+            "\n",
+            "\n",
+            "\n\n",
+            "\r\n",
+            "\r",
+            "\t",
+            "    ",
+            "===\n",
+            "---\n",
+            "```\n",
+            "~~~",
+            "`",
+            "> ",
+            "- ",
+            "1. ",
+            "<h2 id=\"a\">",
+            "</h2>",
+            "<a name=b>",
+            "<!--",
+            "-->",
+            "[a](b)",
+            "|a|b|\n|-|-|\n",
+            "\\",
+            "&amp;",
+            "\0",
+        ],
+        24,
+    );
+    let lines: Vec<&str> = text.split('\n').collect();
+    let sections = declarations::outline(Path::new("a.md"), &text);
+    for (nth, section) in sections.iter().enumerate() {
+        let case = format!("{text:?}: {section:?}");
+        assert!(
+            section.line <= section.end && section.end < lines.len(),
+            "{case}"
+        );
+        assert!(
+            section.column <= lines[section.line].chars().count(),
+            "{case}"
+        );
+        assert!(!section.name.trim().is_empty(), "{case}");
+        let before = nth.checked_sub(1).map(|before| &sections[before]);
+        assert!(
+            before.is_none_or(|before| before.line <= section.line),
+            "{case}"
+        );
+        assert!(
+            section.depth <= before.map_or(0, |before| before.depth + 1),
+            "{case}"
+        );
+    }
+    for anchor in ["a", "b", "b-c", "a-1", "\u{e9}"] {
+        if let Some(at) = markdown::heading(&text, anchor) {
+            assert!(text.get(at.clone()).is_some(), "{text:?}: {at:?}");
+        }
+    }
+}
+
 type Target = (&'static str, fn(&mut Random));
 
-const TARGETS: [Target; 5] = [
+const TARGETS: [Target; 6] = [
     ("merge", merge),
     ("markers", markers),
     ("diff", diff),
     ("motions", motions),
     ("settings", settings),
+    ("headings", headings),
 ];
 
 #[test]
