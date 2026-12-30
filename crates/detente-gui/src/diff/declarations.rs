@@ -34,7 +34,12 @@ impl ListChanged {
                     How::Changed => " in",
                     How::Removed => " removed from",
                 };
-                let (kind, path) = (edited.kind, go.path.display());
+                // A section of a Markdown file has its heading's `#`s for a kind.
+                let kind = match edited.kind.starts_with('#') {
+                    true => "section",
+                    false => edited.kind,
+                };
+                let path = go.path.display();
                 let mut doc = format!("{kind}{how} {path},");
                 if edited.additions > 0 {
                     doc.push_str(&format!(" +{}", edited.additions));

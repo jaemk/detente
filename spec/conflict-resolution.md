@@ -235,7 +235,8 @@ list, status, and `get_conflicts` (`Session::left`). An agent keeps a side with 
 
 `conflict::parse` reads git's markers in the `merge`, `diff3`, and `zdiff3` styles: each hunk's
 line range, labels, ours, optional base, and theirs. A marker is exactly seven marker
-characters, then end of line or a space and label; a lone `=======` outside a hunk is text.
+characters, or as many as `conflict-marker-size` in `.gitattributes` says (`Repo::marker_size`,
+`parse_sized`), then end of line or a space and label; a lone `=======` outside a hunk is text.
 Markers out of order or an unclosed hunk are errors with the line number.
 
 A `<<<<<<<`, `|||||||`, or `>>>>>>>` line in a settled result that is not a line of either

@@ -684,8 +684,10 @@ fn changed_declarations_are_listed_and_stepped_through(cx: &mut TestAppContext) 
     std::fs::write(d.join("a.rs"), before).unwrap();
     std::fs::write(d.join("b.txt"), "b\n").unwrap();
     std::fs::write(d.join("c.py"), "def gone():\n    pass\n\n\nx = 1\n").unwrap();
+    std::fs::write(d.join("d.md"), "# App\n\n## Use\nit\n").unwrap();
     git(d, &["add", "."]);
     git(d, &["commit", "-qm", "before"]);
+    std::fs::write(d.join("d.md"), "# App\n\n## Use\nthat\n").unwrap();
     let after = before.replace("1;", "10;").replace("2;", "2;\n        3;");
     std::fs::write(d.join("a.rs"), after).unwrap();
     std::fs::write(d.join("b.txt"), "c\n").unwrap();
@@ -723,6 +725,7 @@ fn changed_declarations_are_listed_and_stepped_through(cx: &mut TestAppContext) 
             entry("A > one", "fn in a.rs, +1 -1"),
             entry("A > two", "fn in a.rs, +1"),
             entry("gone", "def removed from c.py, -2"),
+            entry("App > Use", "section in d.md, +1 -1"),
         ]
     );
     // In a file not shown, at a line only the old version has.

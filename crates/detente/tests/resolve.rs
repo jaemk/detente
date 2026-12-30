@@ -47,6 +47,16 @@ fn conflicted(base: &str, ours: &str, theirs: &str) -> tempfile::TempDir {
     dir
 }
 
+/// As [`conflicted`], in a repository that has git write markers of nine characters.
+fn conflicted_with_long_markers(base: &str, ours: &str, theirs: &str) -> tempfile::TempDir {
+    let dir = conflicted(base, ours, theirs);
+    let d = dir.path();
+    git(d, &["merge", "--abort"]);
+    std::fs::write(d.join(".gitattributes"), "file conflict-marker-size=9\n").unwrap();
+    git(d, &["merge", "-q", "topic"]);
+    dir
+}
+
 fn detente(dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("detente").unwrap();
     cmd.current_dir(dir)
@@ -97,6 +107,51 @@ fn leaves_real_conflicts_as_diff3_markers() {
         git(d, &["diff", "--name-only", "--diff-filter=U"]),
         "file\n"
     );
+}
+
+#[test]
+fn markers_are_of_the_size_the_repository_asks_for() {
+    let dir = conflicted_with_long_markers(
+        "a b c\nkeep\nx = 1\n",
+        "A b c\nkeep\nx = 2\n",
+        "a b C\nkeep\nx = 3\n",
+    );
+    let d = dir.path();
+    // One conflict, to git, for two this near each other.
+    let listed = "file:1-9: HEAD <-> topic\n";
+    detente(d).arg("conflicts").assert().code(1).stdout(listed);
+    // A file given, from another directory.
+    let outside = tempfile::tempdir().unwrap();
+    detente(outside.path())
+        .arg("conflicts")
+        .arg(d.join("file"))
+        .assert()
+        .code(1)
+        .stdout(predicate::str::ends_with("file:1-9: HEAD <-> topic\n"));
+    detente(d)
+        .args(["resolve", "file"])
+        .assert()
+        .code(1)
+        .stdout("file: 1 conflict left\n");
+    assert_eq!(
+        std::fs::read_to_string(d.join("file")).unwrap(),
+        "A b C\nkeep\n<<<<<<<<< ours\nx = 2\n||||||||| base\nx = 1\n=========\nx = 3\n\
+         >>>>>>>>> theirs\n"
+    );
+    let listed = "file:3-9: ours <-> theirs\n";
+    detente(d).arg("conflicts").assert().code(1).stdout(listed);
+    // What it wrote itself is no edit by hand, nor what it wrote with markers of seven.
+    detente(d).args(["resolve", "file"]).assert().code(1);
+    let written = std::fs::read_to_string(d.join("file")).unwrap();
+    let before = ["<", "|", "=", ">"].iter().fold(written, |text, mark| {
+        text.replace(&mark.repeat(9), &mark.repeat(7))
+    });
+    std::fs::write(d.join("file"), before).unwrap();
+    detente(d).args(["resolve", "file"]).assert().code(1);
+    // One is an edit still.
+    let edited = std::fs::read_to_string(d.join("file")).unwrap() + "more\n";
+    std::fs::write(d.join("file"), edited).unwrap();
+    detente(d).args(["resolve", "file"]).assert().code(2);
 }
 
 #[test]

@@ -3,7 +3,8 @@
 
 use std::fmt;
 
-const MARKER_LEN: usize = 7;
+/// How long git makes a marker, unless `conflict-marker-size` in `.gitattributes` says otherwise.
+pub const MARKER_SIZE: usize = 7;
 
 /// One conflict hunk. Line numbers are 1-based and inclusive of the marker lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,17 +56,21 @@ enum Marker {
     Theirs,
 }
 
-/// The marker `line` starts, and the label after it.
-fn marker(line: &str) -> Option<(Marker, &str)> {
+/// The marker of `size` characters that `line` starts, and the label after it.
+fn marker(line: &str, size: usize) -> Option<(Marker, &str)> {
     let body = line.trim_end_matches(['\n', '\r']);
-    let kind = match body.get(..MARKER_LEN)? {
-        "<<<<<<<" => Marker::Ours,
-        "|||||||" => Marker::Base,
-        "=======" => Marker::Separator,
-        ">>>>>>>" => Marker::Theirs,
+    let first = body.chars().next()?;
+    let kind = match first {
+        '<' => Marker::Ours,
+        '|' => Marker::Base,
+        '=' => Marker::Separator,
+        '>' => Marker::Theirs,
         _ => return None,
     };
-    let rest = &body[MARKER_LEN..];
+    let rest = body.trim_start_matches(first);
+    if body.len() - rest.len() != size {
+        return None;
+    }
     match kind {
         Marker::Separator if rest.is_empty() => Some((kind, "")),
         Marker::Separator => None,
@@ -77,7 +82,7 @@ fn marker(line: &str) -> Option<(Marker, &str)> {
 /// Whether `line` is a `<<<<<<<`, `|||||||`, or `>>>>>>>` marker. A `=======` line is left
 /// out: alone, it is often text.
 pub fn is_marker(line: &str) -> bool {
-    marker(line).is_some_and(|(kind, _)| kind != Marker::Separator)
+    marker(line, MARKER_SIZE).is_some_and(|(kind, _)| kind != Marker::Separator)
 }
 
 enum State {
@@ -87,14 +92,20 @@ enum State {
     Theirs(Conflict),
 }
 
-/// Finds every conflict hunk in `text`.
+/// Finds every conflict hunk in `text`, by markers of git's own size.
 pub fn parse(text: &str) -> Result<Vec<Conflict>, Error> {
+    parse_sized(text, MARKER_SIZE)
+}
+
+/// Finds every conflict hunk in `text`, by markers of `size` characters
+/// ([`crate::git::Repo::marker_size`]).
+pub fn parse_sized(text: &str, size: usize) -> Result<Vec<Conflict>, Error> {
     let mut found = Vec::new();
     let mut state = State::Outside;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let n = index + 1;
         let err = |message| Error { line: n, message };
-        state = match (state, marker(line)) {
+        state = match (state, marker(line, size)) {
             (State::Outside, Some((Marker::Ours, label))) => State::Ours(Conflict {
                 start: n,
                 end: n,
@@ -209,6 +220,13 @@ mod tests {
         // Longer runs and markers without a space before the label are not markers.
         let text = "========\n<<<<<<<<\n<<<<<<<x\n=======\n";
         assert_eq!(parse(text).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn markers_of_another_size() {
+        let text = "<<<<<<< a\n<<<<<<<<< a\nx\n=======\n=========\ny\n>>>>>>>>> b\n";
+        assert_eq!(parse_sized(text, 9).unwrap()[0].ours, "x\n=======\n");
+        assert_eq!(parse_sized(text, 8).unwrap(), vec![]);
     }
 
     #[test]

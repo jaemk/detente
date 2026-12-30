@@ -27,6 +27,7 @@ rustls = { version = "0.23.48", default-features = false, features = ["ring", "s
 ureq = { version = "3.6.0", default-features = false, features = ["gzip", "json", "rustls-no-provider", "platform-verifier"] }
 keyring = "4.2.0"
 emojis = "0.9.1"
+markdown = "1.0.0"
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 ring = "0.17.14"
 # Declarations (NAVIGA-6), in the versions gpui-component's highlighter uses.
@@ -40,6 +41,7 @@ tree-sitter-java = "0.23.5"
 tree-sitter-javascript = "0.23.1"
 tree-sitter-kotlin-sg = "0.4.1"
 tree-sitter-lua = "0.4.1"
+tree-sitter-md = "0.5.4"
 tree-sitter-php = "0.24.2"
 tree-sitter-python = "0.23.6"
 tree-sitter-ruby = "0.23.1"

@@ -422,7 +422,11 @@ impl CodeView {
             .collect();
         let text = self.editor.read(cx).text().to_string();
         self.listed.texts.insert(path, text.into());
-        let all = crate::activity::counted(self.outline.len(), "declaration");
+        let what = match detente_core::markdown::is_markdown(&self.location.path) {
+            true => "section",
+            false => "declaration",
+        };
+        let all = crate::activity::counted(self.outline.len(), what);
         self.choices_title = match self.choices.len() {
             n if n == self.outline.len() => format!("Outline: {all}"),
             n => format!("Outline: {n} of {all}"),

@@ -6,6 +6,21 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The headings of a Markdown file are its outline: `secondary-shift-o` lists them, the path bar names the sections the
+  cursor is in, and the list of what a diff changes names the sections changed.
+
+### Fixed
+
+- A file edited in the second it was committed or checked out, to a text of the same length, was missing from a diff of
+  the work tree while there were untracked files.
+- Go to Symbol listed words of prose, such as `type of` in a README, as declarations.
+- `detente conflicts` lists the conflicts of a file for which `conflict-marker-size` is set in `.gitattributes`: it
+  found none, and exited 0. `detente resolve` writes those it leaves with markers of that size.
+- In the preview of a Markdown file, `#anchor` leads to headings underlined with `===` or `---`, to those in HTML, and to
+  an element with that `id` or `name`. Lines with `#` in indented code and in longer fences no longer count as headings.
+
 ## [0.21.1] - 2026-12-30
 
 ### Changed

@@ -89,7 +89,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file. |
 | `secondary-k secondary-i` | `input::ShowHover` | Show the type and the documentation of the name at the cursor. |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
-| `secondary-shift-o` | `Outline` | List the shown file's declarations in a picker, filtered as one types. |
+| `secondary-shift-o` | `Outline` | List the shown file's declarations, or a Markdown file's headings, in a picker, filtered as one types. |
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
 | `f2` | `Rename` | Ask for a new name for the identifier at the cursor and rename it everywhere the file's language server finds it. |
 | `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it. |
