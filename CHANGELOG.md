@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-30
+
 ### Added
 
 - The headings of a Markdown file are its outline: `secondary-shift-o` lists them, the path bar names the sections the
