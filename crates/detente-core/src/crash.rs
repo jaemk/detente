@@ -32,10 +32,17 @@ pub fn install(log: PathBuf) {
         );
         // Nothing is left to tell of a failure here.
         let _ = write(&log, &text);
-        if crate::ui_thread::is_current() {
+        let caught = panic.location().is_some_and(|at| is_caught(at.file()));
+        if crate::ui_thread::is_current() && !caught {
             let _ = std::fs::write(mark(&log), "");
         }
     }));
+}
+
+/// Whether those who call what is in the source `file` go on after it panics: the `markdown` crate
+/// does on some texts, such as a list in which code is not ended before a list of another kind.
+fn is_caught(file: &str) -> bool {
+    file.ends_with("to_mdast.rs")
 }
 
 /// Adds `text` to the end of the file at `log`, for the user alone, starting it again when it is
@@ -76,7 +83,27 @@ mod tests {
         if std::env::var_os("DETENTE_TEST_CRASH_UI").is_some() {
             crate::ui_thread::claim();
         }
+        if std::env::var_os("DETENTE_TEST_CRASH_CAUGHT").is_some() {
+            let read = || markdown::to_mdast("1) ```\n- ", &markdown::ParseOptions::gfm());
+            assert!(std::panic::catch_unwind(read).is_err(), "it reads it now");
+            return;
+        }
         panic!("it broke");
+    }
+
+    #[test]
+    fn one_that_is_caught_is_not_told_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("crash.log");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "crash::tests::panics", "--ignored"])
+            .env("DETENTE_TEST_CRASH_LOG", &log)
+            .env("DETENTE_TEST_CRASH_UI", "1")
+            .env("DETENTE_TEST_CRASH_CAUGHT", "1");
+        assert!(child.output().unwrap().status.success());
+        assert!(log.exists(), "still logged");
+        assert!(!ended(&log), "the app goes on");
     }
 
     fn crash(log: &Path, ui: bool) {

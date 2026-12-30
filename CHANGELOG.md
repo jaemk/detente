@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The outline of a Markdown file shows a link in a heading by its text when the link is defined elsewhere in the file, as
+  in `## [1.0.0]`, and leaves out such pictures. `#anchor` leads to those headings.
+- A heading in a list has its own level in the outline.
+- detente said at its start that it had crashed when it had only shown a comment its Markdown parser fails on.
+
 ## [0.21.2] - 2026-12-30
 
 ### Added

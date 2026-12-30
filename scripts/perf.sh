@@ -40,7 +40,7 @@ cargo build --release --locked -q -p detente
 trap 'gui stop >/dev/null 2>&1 || true' EXIT
 
 timed 2000 'start, to its first answer' gui start
-timed 400 'a file of 6,000 lines' gui cli open crates/detente-core/src/github.rs
+timed 400 'the largest file' gui cli open crates/detente-core/src/github.rs
 timed 400 'the diff of that file since v0.6.0' \
   gui cli diff v0.6.0 HEAD -- crates/detente-core/src/github.rs
 timed 800 'a diff of 176 files (v0.1.0 to v0.9.0)' gui cli diff v0.1.0 v0.9.0
