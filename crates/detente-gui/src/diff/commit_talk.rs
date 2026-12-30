@@ -249,7 +249,9 @@ impl CommitTalk {
 }
 
 impl Render for CommitTalk {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The diff keeps its place in a low window.
+        let most = px(300.).min(window.viewport_size().height * 0.35);
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let page = self.page().unwrap_or_default();
@@ -301,7 +303,7 @@ impl Render for CommitTalk {
         let list = v_flex()
             .id("commit-talk-list")
             .debug_selector(|| "commit-talk-list".into())
-            .max_h(px(300.))
+            .max_h(most)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .gap_2()
@@ -337,10 +339,14 @@ impl DiffView {
         self.talks.get(&commit.id)
     }
 
-    /// Shows what is said on GitHub of the commit, or hides it.
+    /// Shows what is said on GitHub of the commit, reading it again when it was shown before, or
+    /// hides it.
     pub fn toggle_commit_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.talk_shown = !self.talk_shown;
-        self.read_commit_talk(window, cx);
+        match self.commit_talk().cloned() {
+            Some(talk) => talk.update(cx, |talk, cx| talk.read(cx)),
+            None => self.read_commit_talk(window, cx),
+        }
         cx.notify();
     }
 

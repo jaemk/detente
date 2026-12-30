@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The comments on a commit are read again each time they are shown, and leave room for the diff in a low window.
+
+### Fixed
+
+- The form that starts a workflow gave an input the default of another workflow's input of that name.
+- In that form, None can be chosen for an environment that has a default, and is not offered for a choice that has one.
+- With the branch cleared, that form reads the default branch's workflows, rather than have GitHub refuse to start one.
+- Whether a workflow was started is told when the form is closed meanwhile.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added

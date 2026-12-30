@@ -92,11 +92,20 @@ on:
       dry-run: { type: boolean, default: true }
       note: { type: string }
 ";
+        let zip = "name: zip
+on:
+  workflow_dispatch:
+    inputs:
+      version: { default: latest }
+      target: { type: environment, default: staging }
+      level: { type: choice, options: [patch, minor], default: minor }
+";
         let files = match at == "docs" {
             true => json!([{"name": "ci.yml", "object": {"text": "on: push"}}]),
             false => json!([
                 {"name": "nightly.yml", "object": {"text": "name: nightly\non: workflow_dispatch"}},
-                {"name": "release.yml", "object": {"text": release}}]),
+                {"name": "release.yml", "object": {"text": release}},
+                {"name": "zip.yml", "object": {"text": zip}}]),
         };
         json!({"viewerPermission": may, "isArchived": false, "defaultBranchRef": {"name": "main"},
             "at": {"oid": "abc"}, "files": {"entries": files}})
@@ -170,6 +179,9 @@ on:
                             answer["jobs"][1]["completed_at"] = json!("2026-01-02T00:05:00Z");
                         }
                         answer
+                    }
+                    "/repos/o/r/environments?per_page=100" => {
+                        json!({"environments": [{"name": "staging"}, {"name": "live"}]})
                     }
                     "/repos/o/r/check-runs/2/annotations" => {
                         json!([{"annotation_level": "failure", "path": ".github",
@@ -440,6 +452,75 @@ fn a_workflow_is_started_from_the_branch_written(cx: &mut TestAppContext) {
     assert_eq!(hub.posted(), [(path, sent)]);
     assert!(vcx.debug_bounds("start-form").is_none());
     assert!(vcx.debug_bounds("run-tab").is_none());
+}
+
+#[gpui::test]
+fn what_was_not_filled_in_is_the_default_of_the_workflow_chosen(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    let form = start_form(&ws, vcx);
+    let choose = |vcx: &mut VisualTestContext, file: &str| {
+        vcx.update(|window, cx| form.update(cx, |form, cx| form.choose(file, window, cx)));
+        vcx.run_until_parked();
+        let version = form.read_with(vcx, |form, _| form.typed["version"].clone());
+        version.read_with(vcx, |version, _| version.value().to_string())
+    };
+    assert_eq!(choose(vcx, "release.yml"), "");
+    assert_eq!(choose(vcx, "zip.yml"), "latest");
+    assert_eq!(choose(vcx, "release.yml"), "");
+    assert_eq!(choose(vcx, "zip.yml"), "latest");
+    let version = form.read_with(vcx, |form, _| form.typed["version"].clone());
+    write(vcx, &version, "2");
+    assert_eq!(choose(vcx, "release.yml"), "2", "what was typed stays");
+    choose(vcx, "zip.yml");
+    // No environment can be chosen in place of the default, but a choice is one of its options.
+    for input in ["target", "level"] {
+        vcx.update(|_, cx| form.update(cx, |form, cx| form.pick(input, String::new(), cx)));
+    }
+    click(vcx, "start-run");
+    let inputs = json!({"version": "2", "target": "", "level": "minor"});
+    let sent = Some(json!({"ref": "main", "inputs": inputs}));
+    assert_eq!(
+        hub.posted(),
+        [("workflows/zip.yml/dispatches".to_owned(), sent)]
+    );
+}
+
+#[gpui::test]
+fn without_a_branch_the_default_one_is_read(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    let form = start_form(&ws, vcx);
+    let at = form.read_with(vcx, |form, _| form.at.clone());
+    write(vcx, &at, "v1");
+    click(vcx, "start-run");
+    write(vcx, &at, "");
+    click(vcx, "start-run");
+    assert_eq!(hub.posted(), []);
+    assert_eq!(at.read_with(vcx, |at, _| at.value().to_string()), "main");
+    let looked = [json!("HEAD"), json!("v1"), json!("HEAD")];
+    assert_eq!(*hub.looked.lock().unwrap(), looked);
+}
+
+#[gpui::test]
+fn what_comes_of_a_form_closed_meanwhile_is_told(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    vcx.dispatch_action(detente_gui::ListRuns);
+    vcx.run_until_parked();
+    for (refuses, told) in [(None, "Started nightly."), (Some("422: no"), "422: no")] {
+        *hub.refuses.lock().unwrap() = refuses.map(str::to_owned);
+        click(vcx, "runs-start");
+        let form = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref()?.runs.starting.clone());
+        let form = form.expect("the form shows");
+        vcx.update(|window, cx| {
+            form.update(cx, |form, cx| form.start(cx));
+            ws.update(cx, |ws, cx| ws.toggle_start_run(window, cx));
+        });
+        drop(form);
+        assert!(vcx.debug_bounds("start-form").is_none());
+        vcx.run_until_parked();
+        assert_eq!(hub.posted().len(), 1);
+        let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+        assert_eq!(notice.as_deref(), Some(told));
+    }
 }
 
 #[gpui::test]

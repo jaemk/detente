@@ -24,6 +24,8 @@ pub enum StartEvent {
         workflow: String,
         run: Option<u64>,
     },
+    /// It was not, or it is not known to be, and why.
+    Failed(String),
     Closed,
 }
 
@@ -44,6 +46,8 @@ pub struct StartForm {
     picked: BTreeMap<String, String>,
     /// The boxes of inputs that are typed, by name.
     pub typed: BTreeMap<String, Entity<InputState>>,
+    /// What those boxes had in them at first, by name.
+    given: BTreeMap<String, String>,
     pub reading: bool,
     pub sending: bool,
     pub error: Option<String>,
@@ -80,6 +84,7 @@ impl StartForm {
             wanted,
             picked: BTreeMap::new(),
             typed: BTreeMap::new(),
+            given: BTreeMap::new(),
             reading: false,
             sending: false,
             error: None,
@@ -93,10 +98,14 @@ impl StartForm {
         self.at.read(cx).value().trim().to_owned()
     }
 
-    /// Whether another branch is written than the one whose workflows show.
+    /// Whether another branch is written than the one whose workflows show: none is the default
+    /// branch, which is filled in once it is read.
     fn moved(&self, cx: &Context<Self>) -> bool {
         let at = self.branch(cx);
-        !at.is_empty() && self.found.as_ref().is_none_or(|found| found.at != at)
+        match &self.found {
+            Some(found) => found.at != at,
+            None => !at.is_empty(),
+        }
     }
 
     /// Reads what can be started from the branch written, off the UI thread.
@@ -183,15 +192,25 @@ impl StartForm {
         }
     }
 
-    /// Makes a box for each input of the workflow chosen that is typed and has none yet.
+    /// Makes a box for each input of the workflow chosen that is typed and has none yet. One that
+    /// was not typed in since it was filled in takes the default of this workflow's input.
     fn make_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let inputs = self.workflow().map(|w| w.inputs.clone());
         for input in inputs.unwrap_or_default() {
             let typed = input.kind() != InputKind::Check && self.choices(&input).is_none();
-            if !typed || self.typed.contains_key(&input.name) {
+            if !typed {
                 continue;
             }
             let value = input.default.clone().unwrap_or_default();
+            if let Some(state) = self.typed.get(&input.name) {
+                if self.given.get(&input.name).map(String::as_str) == Some(&*state.read(cx).value())
+                {
+                    state.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
+                    self.given.insert(input.name, value);
+                }
+                continue;
+            }
+            self.given.insert(input.name.clone(), value.clone());
             let state = cx.new(|cx| InputState::new(window, cx).default_value(value));
             cx.subscribe_in(&state, window, |this, _, event, _, cx| {
                 let sent = matches!(
@@ -210,6 +229,16 @@ impl StartForm {
         }
     }
 
+    /// Whether none of the choices can be chosen for `input`: a choice with a default has to be one
+    /// of its options.
+    fn takes_none(input: &StartInput) -> bool {
+        let default = input
+            .default
+            .as_ref()
+            .is_some_and(|value| !value.is_empty());
+        !input.required && !(input.kind() == InputKind::Choice && default)
+    }
+
     /// What `input` is given: `None` for GitHub to take its default.
     fn value(&self, input: &StartInput, cx: &Context<Self>) -> Option<String> {
         let picked = self.picked.get(&input.name);
@@ -222,7 +251,11 @@ impl StartForm {
         }
         if let Some(choices) = self.choices(input) {
             // One of another workflow's input of this name may not be among them.
-            let picked = picked.filter(|value| choices.contains(value)).cloned();
+            let is = |value: &&String| match value.is_empty() {
+                true => Self::takes_none(input),
+                false => choices.contains(value),
+            };
+            let picked = picked.filter(is).cloned();
             let first = || choices.first().filter(|_| input.required).cloned();
             return picked.or(default).or_else(first);
         }
@@ -256,9 +289,11 @@ impl StartForm {
         let sent = crate::busy::change("Starting the workflow...", cx, async move {
             connect.0(&repository.host)?.start_workflow(&repository, &file, &at, &inputs)
         });
-        cx.spawn(async move |this, cx| {
+        // It goes on when the form is closed, and is told of all the same.
+        let form = cx.entity();
+        cx.spawn(async move |_, cx| {
             let sent = sent.await;
-            let _ = this.update(cx, |this, cx| {
+            form.update(cx, |this, cx| {
                 this.sending = false;
                 match sent {
                     Ok(run) => cx.emit(StartEvent::Started {
@@ -267,7 +302,9 @@ impl StartForm {
                     }),
                     Err(error) => {
                         let lost = outbox::lost("the workflow may have been started", &error);
-                        this.error = Some(lost.unwrap_or(error));
+                        let error = lost.unwrap_or(error);
+                        this.error = Some(error.clone());
+                        cx.emit(StartEvent::Failed(error));
                     }
                 }
                 cx.notify();
@@ -336,7 +373,7 @@ impl StartForm {
         };
         let control = match (self.choices(input), self.typed.get(&name)) {
             (Some(choices), _) => {
-                let none = (!input.required).then(|| (NONE.to_owned(), String::new()));
+                let none = Self::takes_none(input).then(|| (NONE.to_owned(), String::new()));
                 let choices = choices.into_iter().map(|choice| (choice.clone(), choice));
                 let value = self.value(input, cx).filter(|value| !value.is_empty());
                 self.select(
