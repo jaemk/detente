@@ -1668,6 +1668,29 @@ fn the_outline_lists_declarations_filtered_as_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_markdown_file_is_outlined_by_its_headings(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let text = "# App\n\n## Install\n\n```sh\n# not one\n```\n\n## Use\ntype this\n";
+    std::fs::write(dir.path().join("notes.md"), text).unwrap();
+    let (view, cx) = open(cx, repo, None, at("notes.md", 5, 0));
+    let around = view.read_with(cx, |v, cx| {
+        let around = v.declarations_around(cx);
+        around.iter().map(|s| s.name.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(around, ["App", "Install"]);
+    cx.simulate_keystrokes(&format!("{}-shift-o", detente_gui::SECONDARY));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices_title, "Outline: 3 sections");
+        assert_eq!(v.previews, ["# App", "  ## Install", "  ## Use"]);
+        assert_eq!(v.chosen, 1);
+    });
+    cx.simulate_input("use");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("notes.md", 8, 0)));
+}
+
+#[gpui::test]
 fn go_to_symbol_lists_the_repository_s_declarations_by_name(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let d = dir.path();

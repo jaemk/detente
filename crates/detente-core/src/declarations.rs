@@ -14,11 +14,13 @@ use crate::navigate::{Symbol, outline_lines};
 /// The largest text parsed; a larger one is read by its lines.
 const LARGEST: usize = 2 << 20;
 
-/// The declarations in `text`, the file at `path`, by line. Prose and a file in no known
-/// language have none: a line starting with a word such as "type" declares nothing there.
+/// The declarations in `text`, the file at `path`, by line; the sections of a Markdown file. A
+/// file in no known language has none: a line starting with a word such as "type" declares
+/// nothing there.
 pub fn outline(path: &Path, text: &str) -> Vec<Symbol> {
     match language_for(path, text) {
-        None | Some("markdown") => Vec::new(),
+        None => Vec::new(),
+        Some("markdown") => crate::markdown::sections(text),
         Some(language) => parsed(language, text).unwrap_or_else(|| outline_lines(text)),
     }
 }
@@ -197,6 +199,13 @@ fn changed(diff: &Diff, old: Option<&Version>, new: &Version) -> Vec<Edited> {
 /// Whether the file at `path` is read from its syntax tree, by its name alone.
 pub(crate) fn parses(path: &Path) -> bool {
     language_for(path, "").is_some_and(|language| grammar(language).is_some())
+}
+
+/// Whether the file at `path` is prose by its name: a line of it that starts with a word such as
+/// "type" declares nothing.
+pub(crate) fn is_prose(path: &Path) -> bool {
+    let plain = (path.extension()).is_some_and(|e| ["txt", "rst", "adoc"].iter().any(|p| e == *p));
+    plain || language_for(path, "") == Some("markdown")
 }
 
 /// Whether what the file at `path` declares is always after a keyword on its line, as

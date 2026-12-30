@@ -213,7 +213,8 @@ actions!(
         /// Finding in a file or everywhere reads the text as a regular expression, or as it is
         /// again.
         MatchExpression,
-        /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
+        /// List the shown file's declarations, or a Markdown file's headings, in a picker,
+        /// filtered as one types (NAVIGA-6).
         Outline,
         /// List the repository's declarations whose name holds what is typed, in a picker: the
         /// language servers' workspace symbols, else those found by name.

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
+use crate::conflict::MARKER_SIZE;
 use crate::git::{self, Repo};
 use crate::merge::{Chunk, Conflict, How, Merge};
 
@@ -35,20 +36,18 @@ impl Choice {
     }
 }
 
-/// `text` with LF line endings and conflict markers without their labels.
-fn unlabelled(text: &str) -> String {
+/// `text` with LF line endings and conflict markers of `size` without their labels.
+fn unlabelled(text: &str, size: usize) -> String {
+    let markers = ["<", "|", "=", ">"].map(|mark| mark.repeat(size));
     text.split_inclusive('\n')
         .map(|line| {
             let content = line.trim_end_matches(['\n', '\r']);
-            let marker = ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-                .into_iter()
-                .find(|marker| {
-                    content
-                        .strip_prefix(marker)
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-                });
+            let marker = markers.iter().find(|marker| {
+                (content.strip_prefix(marker.as_str()))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            });
             let end = if line.ends_with('\n') { "\n" } else { "" };
-            format!("{}{end}", marker.unwrap_or(content))
+            format!("{}{end}", marker.map_or(content, String::as_str))
         })
         .collect()
 }
@@ -362,8 +361,15 @@ impl FileResolution {
             // Removed, or no longer text.
             return Ok(true);
         };
-        let found = unlabelled(&found);
-        if unlabelled(&self.result()) == found {
+        // The markers written here before were of git's own size, whatever is asked for.
+        let sizes = [repo.marker_size(&self.path), MARKER_SIZE];
+        let wrote = |file: &FileResolution| {
+            sizes.into_iter().any(|size| {
+                let written = file.pieces(false, size).concat();
+                unlabelled(&written, size) == unlabelled(&found, size)
+            })
+        };
+        if wrote(self) {
             return Ok(false);
         }
         let mut loaded = self.clone();
@@ -376,10 +382,7 @@ impl FileResolution {
         }
         let mut wand = loaded.clone();
         wand.magic_wand();
-        if [loaded.result(), wand.result()]
-            .iter()
-            .any(|written| unlabelled(written) == found)
-        {
+        if wrote(&loaded) || wrote(&wand) {
             return Ok(false);
         }
         // Git's own markers group lines into conflicts its own way and may be longer than
@@ -414,7 +417,11 @@ impl FileResolution {
     /// index with LF. A file with a filter driver goes through its smudge filter, as git wrote
     /// the merge's result.
     pub fn result_for_work_tree(&self, repo: &Repo) -> String {
-        let result = self.result();
+        let size = match self.open().next() {
+            Some(_) => repo.marker_size(&self.path),
+            None => MARKER_SIZE,
+        };
+        let result = self.pieces(false, size).concat();
         if repo.filtered(&self.path).unwrap_or(false)
             && let Ok(smudged) = repo.smudged(&self.path, result.as_bytes())
             && let Ok(smudged) = String::from_utf8(smudged)
@@ -466,18 +473,18 @@ impl FileResolution {
 
     /// The result text, with each open conflict as diff3-style markers.
     pub fn result(&self) -> String {
-        self.pieces(false).concat()
+        self.pieces(false, MARKER_SIZE).concat()
     }
 
     /// The result to edit as a whole ([`Self::edited`]): each open conflict's markers have its
     /// number, so that they are told apart.
     pub fn editable(&self) -> String {
-        self.pieces(true).concat()
+        self.pieces(true, MARKER_SIZE).concat()
     }
 
-    /// Each region's text in the result, an open conflict's with markers, `numbered` or not,
-    /// that have the file's line breaks.
-    fn pieces(&self, numbered: bool) -> Vec<String> {
+    /// Each region's text in the result, an open conflict's with markers of `size`,
+    /// `numbered` or not, that have the file's line breaks.
+    fn pieces(&self, numbered: bool, size: usize) -> Vec<String> {
         let line_break = self.line_break();
         // Whether the text before a region ends its line, as a marker starts one.
         let mut ended = true;
@@ -492,8 +499,8 @@ impl FileResolution {
                             false => side.to_owned(),
                         };
                         let chunks = vec![Chunk::Conflict(conflict.clone())];
-                        let marked =
-                            Merge { chunks }.text_with_markers(&label("ours"), &label("theirs"));
+                        let (ours, theirs) = (label("ours"), label("theirs"));
+                        let marked = Merge { chunks }.text_with_markers_of(size, &ours, &theirs);
                         let start = if ended { "" } else { "\n" };
                         let piece = format!("{start}{marked}");
                         match line_break {
@@ -513,7 +520,7 @@ impl FileResolution {
 
     /// The first line (from 0) of region `index` in [`Self::editable`].
     pub fn editable_line(&self, index: usize) -> usize {
-        let before = self.pieces(true).into_iter().take(index);
+        let before = self.pieces(true, MARKER_SIZE).into_iter().take(index);
         before.map(|piece| piece.matches('\n').count()).sum()
     }
 
@@ -524,7 +531,7 @@ impl FileResolution {
     /// unless that is an open conflict.
     pub fn edited(&self, text: &str) -> Result<FileResolution, (usize, String)> {
         let text = &self.put(text.to_owned());
-        let pieces = self.pieces(true);
+        let pieces = self.pieces(true, MARKER_SIZE);
         let open: HashSet<usize> = self.open().collect();
         // Where each region starts, in lines.
         let mut starts = vec![0];

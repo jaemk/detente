@@ -116,12 +116,22 @@ impl Merge {
 
     /// The merged text with each conflict written as `diff3`-style markers.
     pub fn text_with_markers(&self, ours_label: &str, theirs_label: &str) -> String {
+        self.text_with_markers_of(crate::conflict::MARKER_SIZE, ours_label, theirs_label)
+    }
+
+    /// [`Self::text_with_markers`], each of `size` characters.
+    pub(crate) fn text_with_markers_of(
+        &self,
+        size: usize,
+        ours_label: &str,
+        theirs_label: &str,
+    ) -> String {
         let mut out = String::new();
         let marker = |out: &mut String, m: &str, label: &str| {
             if !out.is_empty() && !out.ends_with('\n') {
                 out.push('\n');
             }
-            out.push_str(m);
+            out.push_str(&m.repeat(size));
             if !label.is_empty() {
                 out.push(' ');
                 out.push_str(label);
@@ -132,13 +142,13 @@ impl Merge {
             match chunk {
                 Chunk::Unchanged(text) | Chunk::Resolved { text, .. } => out.push_str(text),
                 Chunk::Conflict(c) => {
-                    marker(&mut out, "<<<<<<<", ours_label);
+                    marker(&mut out, "<", ours_label);
                     out.push_str(&c.ours);
-                    marker(&mut out, "|||||||", "base");
+                    marker(&mut out, "|", "base");
                     out.push_str(&c.base);
-                    marker(&mut out, "=======", "");
+                    marker(&mut out, "=", "");
                     out.push_str(&c.theirs);
-                    marker(&mut out, ">>>>>>>", theirs_label);
+                    marker(&mut out, ">", theirs_label);
                 }
             }
         }

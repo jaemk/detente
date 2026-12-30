@@ -1259,6 +1259,35 @@ mod tests {
     }
 
     #[test]
+    fn a_change_in_the_second_a_file_was_added_is_found_beside_an_untracked_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        // The one time that cannot be set here.
+        git(d, &["config", "core.trustCtime", "false"]);
+        let second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let at_once = |path: &str| {
+            let file = std::fs::File::options().write(true).open(d.join(path));
+            file.unwrap().set_modified(second).unwrap();
+        };
+        std::fs::write(d.join("a"), "one\n").unwrap();
+        at_once("a");
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        std::fs::write(d.join("a"), "two\n").unwrap();
+        at_once("a");
+        at_once(".git/index");
+        std::fs::write(d.join("b"), "new\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let changed = repo.changed("HEAD", None, None).unwrap();
+        let paths: Vec<_> = changed
+            .iter()
+            .map(|c| c.path.display().to_string())
+            .collect();
+        assert_eq!(paths, ["a", "b"]);
+    }
+
+    #[test]
     fn generated_files_are_marked_by_attribute_and_name() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();

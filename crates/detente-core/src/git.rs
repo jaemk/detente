@@ -902,6 +902,23 @@ impl Repo {
         })
     }
 
+    /// What `.gitattributes` says of `name` for `path`: `unspecified` when it says nothing.
+    fn attribute(&self, name: &str, path: &Path) -> Result<Vec<u8>, Error> {
+        let out = self.git(&["check-attr", "-z", name, "--", &path.to_string_lossy()])?;
+        // `PATH NUL NAME NUL VALUE NUL`
+        let value = out.split(|b| *b == 0).nth(2).unwrap_or_default();
+        Ok(value.to_vec())
+    }
+
+    /// How many characters the conflict markers git writes into `path` have
+    /// (`conflict-marker-size`).
+    pub fn marker_size(&self, path: &Path) -> usize {
+        (self.attribute("conflict-marker-size", path).ok())
+            .and_then(|value| std::str::from_utf8(&value).ok()?.parse().ok())
+            .filter(|size| *size > 0)
+            .unwrap_or(crate::conflict::MARKER_SIZE)
+    }
+
     /// What git itself has in the work tree for unmerged `path`, a text file with all three
     /// versions, as each of its ways to compare lines gives it. One it is told not to merge
     /// (`-merge`, `binary`, or `merge=binary` in `.gitattributes`) is left as ours. None from a
@@ -910,10 +927,7 @@ impl Repo {
         let shown = path.to_string_lossy();
         let stage = |n: u8| format!(":{n}:{shown}");
         let (base, ours, theirs) = (stage(1), stage(2), stage(3));
-        let out = self.git(&["check-attr", "-z", "merge", "--", &shown])?;
-        // `PATH NUL merge NUL VALUE NUL`
-        let value = out.split(|b| *b == 0).nth(2).unwrap_or_default();
-        if matches!(value, b"unset" | b"binary") {
+        if matches!(&self.attribute("merge", path)?[..], b"unset" | b"binary") {
             let ours = self.git(&["show", &ours])?;
             return Ok(String::from_utf8(ours).into_iter().collect());
         }
@@ -1167,13 +1181,19 @@ impl Repo {
         let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = format!("detente-{}-{copy}.index", std::process::id());
         let scratch = path(&["rev-parse", "--absolute-git-dir"])?.join(name);
+        // With the time of the index, by which git tells the files that may have changed in the
+        // second they were added: it reads those, and takes the rest to be as they were.
+        let copy = || {
+            let written = index.metadata()?.modified()?;
+            std::fs::copy(&index, &scratch)?;
+            let scratch = std::fs::File::options().write(true).open(&scratch)?;
+            scratch.set_modified(written)
+        };
         let copied = match index.exists() {
-            true => std::fs::copy(&index, &scratch)
-                .map(drop)
-                .map_err(|e| Error {
-                    command: "copy the index".into(),
-                    message: e.to_string(),
-                }),
+            true => copy().map_err(|e: std::io::Error| Error {
+                command: "copy the index".into(),
+                message: e.to_string(),
+            }),
             false => Ok(()),
         };
         // A setting after those the environment has.
@@ -1198,11 +1218,8 @@ impl Repo {
     /// `.gitattributes`), whose clean and smudge commands change its text between the work tree
     /// and the repository.
     pub fn filtered(&self, path: &Path) -> Result<bool, Error> {
-        let shown = path.to_string_lossy();
-        let out = self.git(&["check-attr", "-z", "filter", "--", &shown])?;
-        // `PATH NUL filter NUL VALUE NUL`
-        let value = out.split(|b| *b == 0).nth(2).unwrap_or_default();
-        Ok(!matches!(value, b"unspecified" | b"unset" | b""))
+        let value = self.attribute("filter", path)?;
+        Ok(!matches!(&value[..], b"unspecified" | b"unset" | b""))
     }
 
     /// Work tree file `path` as the repository would store it: through its clean filter and

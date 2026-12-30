@@ -174,7 +174,8 @@ A collapsible file tree of the current tree and an outline of the current file's
 
 The path bar shows, after the file's path, the declarations around the cursor, outermost
 first: those of the same outline from whose name's line to whose last line the cursor's is. Clicking one is a jump to it. The outline is read off the UI thread when the text is
-shown and 300 ms after the last edit; markdown and plain text have none. In a narrow bar the
+shown and 300 ms after the last edit. A Markdown file's are its sections, by their headings
+(`detente_core::markdown`, up to 1 MiB); plain text has none. In a narrow bar the
 file's name and the innermost declaration stay: the directories go first, from the root on, then the
 other declarations, from the outermost on, with `...` in their place (`CodeView::path_line`,
 `crates/detente-gui/tests/code.rs`).
@@ -197,7 +198,7 @@ languages of a server that is starting, still indexing, or finds none, did not a
 `Repo::symbols` beside what the others found, and says so in the title; with none running or none found,
 and in other revisions, in every file. Those are the files
 `git grep` finds holding the text, and the declarations of NAVIGA-6's outline whose name holds it.
-Exact names come first, then those starting with it, then the rest, shorter names first; at most 500.
+Prose (Markdown, `.txt`, `.rst`, `.adoc`) declares nothing here. Exact names come first, then those starting with it, then the rest, shorter names first; at most 500.
 Each is a row in that order: its kind and name, with its file and line at the right
 (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).
 

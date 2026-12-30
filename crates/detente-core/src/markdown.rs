@@ -4,6 +4,13 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
+
+use markdown::mdast::Node;
+use regex::Regex;
+use tree_sitter::Parser;
+
+use crate::navigate::Symbol;
 
 /// Whether the file at `path` is Markdown.
 pub fn is_markdown(path: &Path) -> bool {
@@ -63,55 +70,238 @@ pub(crate) fn unescape(text: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
 }
 
-/// The bytes of the heading of `text` that `#anchor` names: its words in lowercase joined by
-/// `-`, with `-1`, `-2`, ... for those of the same words after the first.
+/// The bytes of what `#anchor` names in `text`: a heading, by its words in lowercase joined by
+/// `-`, with `-1`, `-2`, ... for those of the same words after the first, or an HTML element, by
+/// its `id` or `name`.
 pub fn heading(text: &str, anchor: &str) -> Option<Range<usize>> {
     let anchor = anchor.to_lowercase();
+    // As GitHub has the names in the page itself.
+    let anchor = anchor.strip_prefix("user-content-").unwrap_or(&anchor);
     let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut fence: Option<&str> = None;
-    let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        let at = start;
-        start += line.len();
-        let line = line.trim_end();
-        let bare = line.trim_start();
-        // What is in a fenced block is no heading.
-        let marks = ["```", "~~~"].into_iter().find(|m| bare.starts_with(m));
-        match (fence, marks) {
-            (Some(open), Some(marks)) if open == marks => fence = None,
-            (None, Some(marks)) => fence = Some(marks),
-            _ => {}
-        }
-        let level = bare.bytes().take_while(|b| *b == b'#').count();
-        let title = &bare[level..];
-        if fence.is_some() || !(1..=6).contains(&level) || !title.starts_with([' ', '\t']) {
-            continue;
-        }
-        let slug = slug(title.trim().trim_end_matches('#').trim_end());
-        let before = seen.entry(slug.clone()).or_default();
-        let named = match *before {
-            0 => slug,
-            n => format!("{slug}-{n}"),
+    for part in parts(text) {
+        let name = match part.what {
+            What::Id(id) => id.to_lowercase(),
+            What::Heading { title, .. } => {
+                let slug = slug(&title);
+                let before = seen.entry(slug.clone()).or_default();
+                *before += 1;
+                match *before {
+                    1 => slug,
+                    n => format!("{slug}-{}", n - 1),
+                }
+            }
         };
-        *before += 1;
-        if named == anchor {
-            return Some(at..at + line.len());
+        if name == anchor {
+            return Some(part.at);
         }
     }
     None
 }
 
-/// The anchor of a heading titled `title`: a link in it counts as its text.
-fn slug(title: &str) -> String {
-    let mut shown = String::new();
-    let mut rest = title;
-    while let Some(end) = rest.find("](") {
-        shown.push_str(&rest[..end]);
-        let after = &rest[end + 2..];
-        rest = after.split_once(')').map_or("", |(_, rest)| rest);
+/// The largest text whose sections are read.
+const LARGEST: usize = 1 << 20;
+
+/// The sections of `text` as declarations are (NAVIGA-6): each heading, of the kind its `#`s are,
+/// down to the next one of its level or a higher one. Empty for a text over 1 MiB.
+pub(crate) fn sections(text: &str) -> Vec<Symbol> {
+    const KINDS: [&str; 6] = ["#", "##", "###", "####", "#####", "######"];
+    if text.len() > LARGEST {
+        return Vec::new();
     }
-    shown.push_str(rest);
-    (shown.to_lowercase().chars())
+    let starts: Vec<usize> = (std::iter::once(0))
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let last = text.lines().count().saturating_sub(1);
+    let mut found: Vec<Symbol> = Vec::new();
+    // Those the next heading may be in, with their levels.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    for part in parts(text) {
+        let What::Heading { level, title } = part.what else {
+            continue;
+        };
+        let name = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            continue;
+        }
+        let line = starts.partition_point(|&start| start <= part.at.start) - 1;
+        while let Some((_, at)) = open.pop_if(|(around, _)| *around >= level) {
+            found[at].end = line.saturating_sub(1).max(found[at].line);
+        }
+        let before = &text[starts[line]..part.at.start];
+        let depth = open.len();
+        open.push((level, found.len()));
+        found.push(Symbol {
+            line,
+            column: before.chars().count(),
+            end: last,
+            kind: KINDS[level.clamp(1, 6) - 1],
+            name,
+            depth,
+        });
+    }
+    found
+}
+
+/// What an anchor can lead to, with its bytes.
+struct Part {
+    at: Range<usize>,
+    what: What,
+}
+
+enum What {
+    Heading {
+        level: usize,
+        title: String,
+    },
+    /// An HTML element, by its `id` or `name`.
+    Id(String),
+}
+
+/// The parts of `text`, in order. Its blocks are told by the grammar the editor colors them with,
+/// and only the lines that need it are read by the parser the preview draws them with, whose time
+/// grows with the square of a text's length.
+fn parts(text: &str) -> Vec<Part> {
+    let mut found = Vec::new();
+    let mut parser = Parser::new();
+    if (parser.set_language(&tree_sitter_md::LANGUAGE.into())).is_err() {
+        return found;
+    }
+    let Some(tree) = parser.parse(text, None) else {
+        return found;
+    };
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        let at = node.byte_range();
+        let within = match node.kind() {
+            "atx_heading" | "setext_heading" => {
+                heading_of(node, text, &mut found);
+                false
+            }
+            "html_block" => {
+                found.extend(of_html(&text[at.clone()], at));
+                false
+            }
+            "inline" => {
+                found.extend(html_in(&text[at.clone()], at.start));
+                false
+            }
+            "fenced_code_block" | "indented_code_block" | "minus_metadata" | "plus_metadata" => {
+                false
+            }
+            _ => true,
+        };
+        if within && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
+}
+
+/// Adds the heading `node` of `text`, and the elements in it that have a name.
+fn heading_of(node: tree_sitter::Node, text: &str, found: &mut Vec<Part>) {
+    let mut level = 1;
+    let mut inline = None;
+    let mut children = node.walk();
+    for child in node.children(&mut children) {
+        match child.kind() {
+            "inline" => inline = Some(child),
+            "paragraph" => inline = child.named_child(0),
+            // `atx_h2_marker` or `setext_h2_underline`.
+            mark => level = mark.chars().find_map(|c| c.to_digit(10)).unwrap_or(1) as usize,
+        }
+    }
+    let start = node.start_byte();
+    let indent = text[start..].len() - text[start..].trim_start().len();
+    let at = start + indent..start + text[node.byte_range()].trim_end().len();
+    let words = inline.map_or("", |inline| &text[inline.byte_range()]);
+    let plain = |c: char| c.is_alphanumeric() || " -.,()'".contains(c);
+    let title = match words.chars().all(plain) {
+        true => words.trim().to_owned(),
+        false => {
+            // As a heading: alone, `1. Install` is a list.
+            let line = format!("# {}", words.replace(['\r', '\n'], " "));
+            parsed(&line).as_ref().map(shown).unwrap_or_default()
+        }
+    };
+    let what = What::Heading { level, title };
+    found.push(Part { at, what });
+    if let Some(inline) = inline {
+        found.extend(html_in(words, inline.start_byte()));
+    }
+}
+
+fn parsed(text: &str) -> Option<Node> {
+    markdown::to_mdast(text, &markdown::ParseOptions::gfm()).ok()
+}
+
+/// The parts in the HTML of `text`, which starts at byte `start` of its file and is no block of
+/// its own: HTML in code is none.
+fn html_in(text: &str, start: usize) -> Vec<Part> {
+    fn read(node: &Node, start: usize, found: &mut Vec<Part>) {
+        if let (Node::Html(html), Some(at)) = (node, node.position()) {
+            let at = start + at.start.offset..start + at.end.offset;
+            found.extend(of_html(&html.value, at));
+        }
+        (node.children().into_iter().flatten()).for_each(|child| read(child, start, found));
+    }
+    let mut found = Vec::new();
+    if of_html(text, 0..0).next().is_some()
+        && let Some(tree) = parsed(text)
+    {
+        read(&tree, start, &mut found);
+    }
+    found
+}
+
+/// The parts in `html`, whose bytes are `at`.
+fn of_html(html: &str, at: Range<usize>) -> impl Iterator<Item = Part> {
+    let titles = html_titles(html).map(|(level, title)| What::Heading { level, title });
+    let ids = ids(html).map(|id| What::Id(id.to_owned()));
+    (titles.chain(ids)).map(move |what| Part {
+        at: at.clone(),
+        what,
+    })
+}
+
+/// The text of `node`: a link in it counts as its text, and a picture as nothing.
+fn shown(node: &Node) -> String {
+    match node {
+        Node::Text(text) => text.value.clone(),
+        Node::InlineCode(code) => code.value.clone(),
+        _ => (node.children().into_iter().flatten()).map(shown).collect(),
+    }
+}
+
+/// What the elements of `html` are named.
+fn ids(html: &str) -> impl Iterator<Item = &str> {
+    static ID: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        let id = r#"(?i)<[a-z][^<>]*?\s(?:id|name)\s*=\s*["']?([^"'\s<>]+)"#;
+        Regex::new(id).ok()
+    });
+    let found = (ID.iter()).flat_map(|id| id.captures_iter(html));
+    found.filter_map(|found| Some(found.get(1)?.as_str()))
+}
+
+/// The level and the text of each heading in `html`.
+fn html_titles(html: &str) -> impl Iterator<Item = (usize, String)> {
+    static TITLE: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?is)<h([1-6])\b[^<>]*>(.*?)</h[1-6]\s*>").ok());
+    static TAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?s)<[^<>]*>").ok());
+    let titles = TITLE.iter().flat_map(|title| title.captures_iter(html));
+    titles.zip(TAG.iter().cycle()).map(|(found, tag)| {
+        let title = tag.replace_all(&found[2], "");
+        (found[1].parse().unwrap_or(1), title.trim().to_owned())
+    })
+}
+
+/// The anchor of a heading that shows `title`.
+fn slug(title: &str) -> String {
+    (title.to_lowercase().chars())
         .filter(|c| c.is_alphanumeric() || "-_ ".contains(*c))
         .map(|c| if c == ' ' { '-' } else { c })
         .collect()
@@ -167,5 +357,103 @@ mod tests {
         assert_eq!(at("link-code"), Some("## [Link](x) `code` ##"));
         assert_eq!(at("no"), None);
         assert_eq!(at("the-app-2"), None);
+    }
+
+    #[test]
+    fn anchors_name_headings_however_they_are_written() {
+        let text = "\
+---
+title: Front
+---
+
+The App
+=======
+
+````md
+```
+# Usage
+```
+````
+
+    # Usage
+
+> Usage
+> ---
+
+- item
+
+  ## _Usage_
+
+<h2 align=\"center\">
+  Get <b>it</b>
+</h2>
+
+<a name=\"Install\"></a>
+
+## <a id='build'></a>Build it
+
+## :tada: snake_case
+
+`<a id=\"coded\">` and <a id=\"here\"></a> there
+
+## 1. First, `x`
+";
+        let at = |anchor| heading(text, anchor).map(|range| &text[range]);
+        assert_eq!(at("the-app"), Some("The App\n======="));
+        assert_eq!(at("usage"), Some("Usage\n> ---"));
+        assert_eq!(at("usage-1"), Some("## _Usage_"));
+        assert_eq!(at("usage-2"), None);
+        assert!(at("get-it").unwrap().starts_with("<h2 align"));
+        assert!(at("install").unwrap().starts_with("<a name="));
+        assert_eq!(at("user-content-install"), at("install"));
+        assert_eq!(at("build"), Some("<a id='build'>"));
+        assert_eq!(at("build-it"), Some("## <a id='build'></a>Build it"));
+        assert_eq!(at("tada-snake_case"), Some("## :tada: snake_case"));
+        assert_eq!(at("here"), Some("<a id=\"here\">"));
+        assert_eq!(at("1-first-x"), Some("## 1. First, `x`"));
+        for none in ["title-front", "front", "coded", ""] {
+            assert_eq!(at(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn sections_run_to_the_next_heading_of_their_level() {
+        let text = "\
+intro
+
+# The `App`
+text
+## Install
+```sh
+# not one
+```
+Linux
+-----
+### Deep *er*
+end
+<h2>Use</h2>
+
+- # In a list
+
+##
+";
+        let found: Vec<_> = (sections(text).into_iter())
+            .map(|s| (s.kind, s.name, s.line..s.end + 1, s.column, s.depth))
+            .collect();
+        let section =
+            |kind, name: &str, lines, column, depth| (kind, name.to_owned(), lines, column, depth);
+        assert_eq!(
+            found,
+            [
+                section("#", "The App", 2..14, 0, 0),
+                section("##", "Install", 4..8, 0, 1),
+                section("##", "Linux", 8..12, 0, 1),
+                section("###", "Deep er", 10..12, 0, 2),
+                section("##", "Use", 12..14, 0, 1),
+                section("#", "In a list", 14..17, 2, 0),
+            ]
+        );
+        assert!(sections("").is_empty());
+        assert!(sections(&"# a\n".repeat(LARGEST / 4 + 1)).is_empty());
     }
 }

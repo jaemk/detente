@@ -17,7 +17,7 @@ mod say;
 mod desktop;
 mod update;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -805,6 +805,16 @@ fn unmerged_texts() -> Result<(Vec<(PathBuf, PathBuf)>, bool), detente_core::git
     Ok((texts, others))
 }
 
+/// The size of the conflict markers git writes into the file at `path`, in a repository or not.
+fn marker_size(path: &Path) -> usize {
+    let sized = || {
+        let path = path.canonicalize().ok()?;
+        let repo = detente_core::git::Repo::discover(path.parent()?).ok()?;
+        Some(repo.marker_size(&path))
+    };
+    sized().unwrap_or(conflict::MARKER_SIZE)
+}
+
 fn conflicts(files: &[PathBuf]) -> ExitCode {
     let mut any = false;
     let mut failed = false;
@@ -829,7 +839,9 @@ fn conflicts(files: &[PathBuf]) -> ExitCode {
         let shown = name.display();
         let parsed = std::fs::read_to_string(path)
             .map_err(|e| detente_core::files::said(&e))
-            .and_then(|text| conflict::parse(&text).map_err(|e| e.to_string()));
+            .and_then(|text| {
+                conflict::parse_sized(&text, marker_size(path)).map_err(|e| e.to_string())
+            });
         match parsed {
             Ok(found) => {
                 for c in &found {

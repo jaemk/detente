@@ -560,11 +560,15 @@ impl Repo {
         args.extend(["-e", query]);
         // The declarations read from the lines found, by file, until the file is parsed.
         let mut files: Vec<(PathBuf, Vec<Symbol>)> = Vec::new();
+        // Whether the last of them declares nothing.
+        let mut prose = false;
         self.grep_lines(rev, &args, within, |path, line, text| {
             if (files.last()).is_none_or(|(last, _)| last.as_os_str() != path) {
                 files.push((path.into(), Vec::new()));
+                prose = declarations::is_prose(std::path::Path::new(path));
             }
-            let declared = declaration(text).map(|(column, kind, name)| Symbol {
+            let declared = declaration(text).filter(|_| !prose);
+            let declared = declared.map(|(column, kind, name)| Symbol {
                 line,
                 column,
                 end: line,
@@ -1027,6 +1031,9 @@ mod tests {
         )
         .unwrap();
         std::fs::write(d.join("app.py"), "def unspin():\n    spin()\n").unwrap();
+        // Prose declares nothing, nor do the sections of a document count here.
+        std::fs::write(d.join("notes.md"), "# Spin\ntype spin here\n").unwrap();
+        std::fs::write(d.join("notes.txt"), "type spin here\n").unwrap();
         git(d, &["add", "."]);
         git(d, &["commit", "-qm", "one"]);
         let repo = Repo::discover(d).unwrap();
