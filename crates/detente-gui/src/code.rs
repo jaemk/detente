@@ -1550,8 +1550,12 @@ impl CodeView {
         self.outline = detente_core::declarations::outline(&self.shown.borrow(), &text);
         self.finding = true;
         self.outlining = true;
+        let filter = match detente_core::markdown::is_markdown(&self.location.path) {
+            true => "Filter sections",
+            false => "Filter declarations",
+        };
         self.find_box.update(cx, |input, cx| {
-            input.set_placeholder("Filter declarations", window, cx);
+            input.set_placeholder(filter, window, cx);
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
@@ -1792,12 +1796,13 @@ impl CodeView {
             return;
         };
         self.search_from = None;
-        let named = self.names_file(ix);
+        let (named, outlined) = (self.names_file(ix), self.outlining);
         self.keep_results(Some(ix), cx);
         self.clear_choices();
         self.close_find();
         match named {
             true => self.open_file(&to.path, window, cx),
+            false if outlined => self.go_to_section(to, window, cx),
             false => self.navigate(to, window, cx),
         }
     }
@@ -1819,7 +1824,10 @@ impl CodeView {
             self.open_file(&to.path, window, cx);
         } else if self.location != to {
             // Going to the choice it is already at would only grow the history.
-            self.navigate(to, window, cx);
+            match self.outlining {
+                true => self.go_to_section(to, window, cx),
+                false => self.navigate(to, window, cx),
+            }
         }
         window.focus(&self.picker, cx);
     }

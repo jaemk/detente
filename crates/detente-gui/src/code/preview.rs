@@ -109,7 +109,7 @@ pub struct Preview {
     reveal: Option<usize>,
     /// The byte scrolled to, to be put at the top once it is drawn, and since when: scrolling to
     /// it only brings it into view.
-    top: Option<(usize, Instant)>,
+    top: Option<(usize, CaretAffinity, Instant)>,
 }
 
 /// How long after scrolling to a place it may still be put at the top.
@@ -207,13 +207,25 @@ impl CodeView {
             return;
         }
         preview.reveal = None;
-        preview.top = Some((at, cx.background_executor().now()));
+        let drawn = shown.as_str();
+        let before = shown.range_for_source(0..at).map_or(0, |range| range.end);
+        let after = (shown.range_for_source(at..source.len())).map(|range| range.start);
+        let line = source[at..].find('\n').map_or(source.len(), |end| at + end);
+        // What HTML draws has no place in the source: it is after the text before it.
+        let html = shown.range_for_source(at..line).is_none()
+            && (drawn.get(before..after.unwrap_or(drawn.len())))
+                .is_some_and(|between| !between.trim().is_empty());
+        let (to, side) = match html {
+            true => (Some(before), CaretAffinity::Upstream),
+            false => (after, CaretAffinity::Downstream),
+        };
+        // With no text before it, it is at the start.
+        let settles = !html || before > 0;
+        preview.top = settles.then(|| (at, side, cx.background_executor().now()));
         cx.notify();
-        if let Some(range) = shown.range_for_source(at..source.len()) {
+        if let Some(to) = to {
             // Refused only for a range outside the text, which this one came from.
-            let _ = (preview.text).update(cx, |text, cx| {
-                text.reveal_range(range.start..range.start, cx)
-            });
+            let _ = (preview.text).update(cx, |text, cx| text.reveal_range(to..to, cx));
         }
     }
 
@@ -222,13 +234,17 @@ impl CodeView {
         let Some(preview) = &mut self.preview else {
             return;
         };
-        let Some((at, since)) = preview.top else {
+        let Some((at, side, since)) = preview.top else {
             return;
         };
         let shown = preview.text.read(cx);
-        let drawn = shown.bounds_for_source_offset(at, CaretAffinity::Downstream);
+        let drawn = shown.bounds_for_source_offset(at, side);
         if let Some(drawn) = drawn {
-            let by = drawn.top() - shown.bounds().top() - TOP;
+            let top = shown.bounds().top();
+            let by = match side {
+                CaretAffinity::Downstream => drawn.top() - top - TOP,
+                CaretAffinity::Upstream => drawn.bottom() - top,
+            };
             shown.list_state().scroll_by(by);
             preview.text.update(cx, |_, cx| cx.notify());
         }
@@ -256,6 +272,22 @@ impl CodeView {
             self.preview = None;
         } else if other {
             self.start_preview(cx);
+        }
+    }
+
+    /// Goes to `to`, a section of the shown file, which stays drawn when it is.
+    pub(super) fn go_to_section(
+        &mut self,
+        to: Location,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drawn = self.preview.take();
+        self.navigate(to, window, cx);
+        if drawn.is_some() {
+            self.preview = drawn;
+            let (_, at) = self.cursor_line(cx);
+            self.reveal(at, cx);
         }
     }
 

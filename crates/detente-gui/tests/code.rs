@@ -8,6 +8,7 @@ use detente_core::diff::MarkKind;
 use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use detente_gui::code::{self, CodeView};
+use gpui::base::text::CaretAffinity;
 use gpui::component::input::GoToDefinition;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -6179,6 +6180,71 @@ fn the_text_and_its_preview_show_the_same_place(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(gpui::px(500.), gpui::px(700.)));
     cx.run_until_parked();
     assert!(top(cx).abs_diff(again) <= 1, "{} for {again}", top(cx));
+}
+
+#[gpui::test]
+fn the_preview_goes_to_a_heading_in_html_and_to_a_section_of_the_outline(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let words = |name: &str| -> String { (0..60).map(|i| format!("{name} {i}\n\n")).collect() };
+    let (one, two, three) = (words("one"), words("two"), words("three"));
+    let readme =
+        format!("<h1>App</h1>\n\n{one}<h2 align=\"center\">Use it</h2>\n\n{two}## Last\n\n{three}");
+    std::fs::write(dir.path().join("README.md"), &readme).unwrap();
+    let (view, cx) = open(cx, repo, None, at("README.md", 0, 0));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.toggle_preview(window, cx)));
+    // It scrolls to a place once that is laid out, in the frames after.
+    let settle = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        for _ in 0..4 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+    };
+    let follow = |cx: &mut VisualTestContext, link: &str| {
+        cx.update(|window, cx| view.update(cx, |v, cx| v.follow_link(link, window, cx)));
+        settle(cx);
+        view.read_with(cx, |v, _| assert_eq!(v.status, ""));
+    };
+    // How far below the top of the view the line `text` is drawn.
+    let below = |cx: &mut VisualTestContext, text: &str| {
+        let offset = readme.find(&format!("{text}\n")).unwrap();
+        view.read_with(cx, |v, cx| {
+            let state = v.preview().expect("still drawn").read(cx);
+            let drawn = state.bounds_for_source_offset(offset, CaretAffinity::Downstream);
+            drawn.map(|drawn| f32::from(drawn.top() - state.bounds().top()))
+        })
+    };
+    settle(cx);
+    follow(cx, "#use-it");
+    // The heading, of a line and its margins, is between the top and the text after it.
+    let after = below(cx, "two 0").expect("in view");
+    assert!((20. ..90.).contains(&after), "{after}");
+    let before = below(cx, "one 59");
+    assert!(before.is_none_or(|before| before < 0.), "{before:?}");
+
+    // The outline keeps the preview, and scrolls it.
+    let section = |cx: &mut VisualTestContext, name: &str| {
+        cx.simulate_keystrokes(&format!("{}-shift-o", detente_gui::SECONDARY));
+        cx.simulate_input(name);
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+    };
+    section(cx, "last");
+    let last = below(cx, "## Last").expect("in view");
+    assert!((0. ..20.).contains(&last), "{last}");
+    let line = view.read_with(cx, |v, cx| v.editor.read(cx).cursor_position().line);
+    let headed = readme.lines().position(|l| l == "## Last").unwrap();
+    assert_eq!(line as usize, headed, "for the text, once shown");
+    section(cx, "use");
+    assert_eq!(below(cx, "two 0"), Some(after));
+
+    // One with no text before it is at the start.
+    follow(cx, "#app");
+    let top = view.read_with(cx, |v, cx| {
+        let state = v.preview().unwrap().read(cx);
+        state.list_state().logical_scroll_top()
+    });
+    assert_eq!((top.item_ix, f32::from(top.offset_in_item)), (0, 0.));
 }
 
 #[gpui::test]

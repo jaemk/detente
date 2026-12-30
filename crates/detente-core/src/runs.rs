@@ -553,10 +553,13 @@ mod tests {
         run.stop();
         assert_eq!(end(&run), End::Stopped);
 
-        // So does one that was missed: this takes the first signal, and ends at the next.
-        let (_dir, run) = start(
-            r#"sh -c "trap 'trap - TERM' TERM; echo ready; while :; do sleep 0.1; done" & sleep 90"#,
-        );
+        // So does one that was missed: this takes the first signal, and ends at the next, which
+        // comes after the command ended. That waits for the first to be taken, however long.
+        let (_dir, run) = start(concat!(
+            "trap 'until [ -e taken ]; do sleep 0.01; done; exit' TERM; ",
+            r#"sh -c "trap 'trap - TERM; : > taken' TERM; echo ready; while :; do sleep 0.1; done" "#,
+            "& sleep 90",
+        ));
         while !run.lines(0).1.contains(&"ready".to_owned()) {
             std::thread::sleep(Duration::from_millis(10));
         }
