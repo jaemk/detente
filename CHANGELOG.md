@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-30
+
 ### Changed
 
 - The comments on a commit are read again each time they are shown, and leave room for the diff in a low window.
