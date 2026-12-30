@@ -218,7 +218,7 @@ The plus over the list, or Review > New Pull Request..., opens one from the bran
 
 ## Issues
 
-An issue opens in the panel, or with Open in Tab at full width: its description, comments, what happened between them, and a box to comment. The pencil edits its title and description. Assignees and labels are changed as [a pull request's](#the-conversation), and Details has its type, parent and sub-issues, and what blocks it. Close issue asks whether it was completed, is not planned, or is a duplicate of another. A comment you have written is posted with it.
+An issue opens in the panel, or with Open in Tab at full width: its description, comments, what happened between them, and a box to comment. The pencil edits its title and description. Assignees and labels are changed as [a pull request's](#the-conversation), and Details has its type, parent and sub-issues, what blocks it, and the branches made for it. New branch there makes one on GitHub, and Check Out switches to one. Close issue asks whether it was completed, is not planned, or is a duplicate of another. A comment you have written is posted with it.
 
 The plus on the Issues tab, or Review > New Issue..., opens a new one, from one of the repository's templates if you choose it. The button at the top right opens GitHub's page, for a repository with issue forms.
 

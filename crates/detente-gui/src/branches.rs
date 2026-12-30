@@ -979,6 +979,31 @@ impl Workspace {
         }
     }
 
+    /// Fetches a branch made on GitHub, and switches to it.
+    pub(crate) fn check_out_linked(
+        &mut self,
+        of: crate::CheckOutLinked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let crate::CheckOutLinked {
+            root,
+            repository,
+            name,
+        } = of;
+        let label = format!("Fetching {name}...");
+        self.with_repo(
+            Repo::at(root),
+            label,
+            window,
+            cx,
+            move |repo| repo.branch_on(&repository, &name),
+            |this, branch, repo, window, cx| {
+                this.check_out(Choice::Switch(branch), None, repo, window, cx)
+            },
+        )
+    }
+
     /// Says what was done, and reads what is checked out again.
     pub(crate) fn did(&mut self, said: String, _: Repo, _: &mut Window, cx: &mut Context<Self>) {
         self.read_marks_now(cx);

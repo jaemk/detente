@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The bar over a commit's diff has a button that shows what is said of the commit on GitHub, with a box to comment.
+  A comment on a line leads to it.
+- The Details of an issue list the branches made for it on GitHub, make one named after the issue, and check one out.
+
+### Fixed
+
+- `#12`, `@name`, and commits in the notes of a release, in the update window, are links.
+- `zbus` and `zvariant` are at versions without RUSTSEC-2026-0724, RUSTSEC-2026-0740, and RUSTSEC-2026-0741, by which a
+  message on D-Bus could cut the app off from it.
+
 ## [0.20.0] - 2026-12-29
 
 ### Added

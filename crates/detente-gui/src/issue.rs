@@ -823,7 +823,8 @@ impl Workspace {
             return;
         };
         let card = (shown.about).get_or_insert_with(|| {
-            cx.new(|_| crate::about_card::AboutCard::new(repository, number))
+            let here = (!shown.apart).then(|| root.to_path_buf());
+            cx.new(|_| crate::about_card::AboutCard::new(repository, number).in_folder(here))
         });
         card.update(cx, |card, cx| card.read(cx));
     }

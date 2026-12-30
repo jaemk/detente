@@ -78,7 +78,7 @@ Right-click a commit to:
 
 In the blame column a bar is brighter the more recent the commit is, and lines you changed say `not committed`. The lists have 200 commits at a time, and are filtered by subject, author, date, or hash.
 
-A commit's diff has its hash (click to copy), subject, author, and age over it. Click the subject for the whole message. `f4` and `shift-f4`, or the arrows, go to the next and the previous commit, of the branch or of the file. Whole commit shows everything the commit changed, and the last button opens its pull request.
+A commit's diff has its hash (click to copy), subject, author, and age over it. Click the subject for the whole message. `f4` and `shift-f4`, or the arrows, go to the next and the previous commit, of the branch or of the file. Whole commit shows everything the commit changed. The speech bubble shows what is said of the commit on GitHub, with a box to comment, and the last button opens its pull request.
 
 ## Interactive rebase
 

@@ -6855,6 +6855,9 @@ impl Render for Workspace {
                     this.pull_of_line(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, of: &crate::CheckOutLinked, window, cx| {
+                this.check_out_linked(of.clone(), window, cx)
+            }))
             .on_action(cx.listener(|this, of: &crate::PullOfCommit, window, cx| {
                 let crate::PullOfCommit { root, rev } = of.clone();
                 this.find_pull(Repo::at(root), move || Ok(rev), window, cx)

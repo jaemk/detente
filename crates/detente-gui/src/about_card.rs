@@ -1,16 +1,21 @@
 //! The Details card of an issue and a pull request (REVIEW-15): its milestone, what it is linked
-//! to, whether the user is told of it, and whether it is locked. It reads all of it by itself,
+//! to, whether the user is told of it, whether it is locked, and the branches made for an issue. It reads all of it by itself,
 //! after the issue or pull request shows.
 
-use detente_core::github::{About, Deployment, Linked, Milestone, Repository, Subscription};
+use std::path::PathBuf;
+
+use detente_core::github::{
+    About, Deployment, Linked, LinkedBranch, Milestone, Repository, Subscription, branch_for_issue,
+};
 use detente_core::recent::Section;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
-use gpui::{AnyElement, Context, Hsla, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Hsla, SharedString, Window, div, prelude::*};
 
 use crate::chrome::Answers as _;
 use crate::chrome::{field, field_end};
@@ -24,6 +29,8 @@ pub enum AboutAct {
     Subscribe(Subscription),
     /// Lets only those who can write to the repository comment, or everyone again.
     Lock(bool),
+    /// Makes a branch of this name for the issue.
+    Branch(String),
 }
 
 pub struct AboutCard {
@@ -40,6 +47,10 @@ pub struct AboutCard {
     pub choosing: Option<Option<Vec<Milestone>>>,
     /// Whether locking it is asked about.
     pub locking: bool,
+    /// The box the name of a new branch is written in, while one is made.
+    pub naming: Option<Entity<InputState>>,
+    /// The work tree a branch of it is checked out in, when it has one.
+    folder: Option<PathBuf>,
     /// Counts what makes a running read out of date.
     turn: u64,
 }
@@ -55,8 +66,47 @@ impl AboutCard {
             acting: false,
             choosing: None,
             locking: false,
+            naming: None,
+            folder: None,
             turn: 0,
         }
+    }
+
+    /// The card, whose branches are checked out in the work tree `folder`.
+    pub fn in_folder(mut self, folder: Option<PathBuf>) -> Self {
+        self.folder = folder;
+        self
+    }
+
+    /// Asks for the name of a new branch, offering one after the issue, or stops asking.
+    pub fn name_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.naming.take().is_some() {
+            return;
+        }
+        let title = self.about.as_ref().map_or("", |about| &about.title);
+        let name = branch_for_issue(self.number, title);
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        cx.subscribe_in(&input, window, |this, _, event, _, cx| match event {
+            InputEvent::PressEnter { .. } => this.make_branch(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.naming = Some(input);
+    }
+
+    /// Makes the branch that is named in the box.
+    pub fn make_branch(&mut self, cx: &mut Context<Self>) {
+        if let Some(name) = self.branch_named(cx) {
+            self.act(AboutAct::Branch(name), cx);
+        }
+    }
+
+    fn branch_named(&self, cx: &Context<Self>) -> Option<String> {
+        let name = self.naming.as_ref()?.read(cx).value().trim().to_owned();
+        (!name.is_empty()).then_some(name)
     }
 
     /// Reads it off the UI thread. A read that fails leaves what an earlier one found.
@@ -134,15 +184,16 @@ impl AboutCard {
         (self.acting, self.locking, self.choosing, self.error) = (true, false, None, None);
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
-        let (host, asked) = (self.repository.host.clone(), act.clone());
+        let (repository, asked) = (self.repository.clone(), act.clone());
         let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
-            let mut client = connect.0(&host)?;
+            let mut client = connect.0(&repository.host)?;
             match asked {
                 AboutAct::Milestone(to) => {
                     client.set_milestone(&about, to.map(|m| m.id).as_deref())
                 }
                 AboutAct::Subscribe(to) => client.subscribe(&about.id, to),
                 AboutAct::Lock(locked) => client.set_locked(&about.id, locked),
+                AboutAct::Branch(name) => client.branch_from_issue(&repository, &about.id, &name),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -156,6 +207,13 @@ impl AboutCard {
                                 AboutAct::Milestone(to) => about.milestone = to,
                                 AboutAct::Subscribe(to) => about.subscription = to,
                                 AboutAct::Lock(locked) => about.locked = locked,
+                                AboutAct::Branch(name) => {
+                                    this.naming = None;
+                                    about.branches.push(LinkedBranch {
+                                        repository: this.repository.clone(),
+                                        name,
+                                    });
+                                }
                             }
                         }
                         // One running may be from before the change.
@@ -359,6 +417,93 @@ impl AboutCard {
         })
     }
 
+    /// The branches made for an issue, each checked out by its button, and making one.
+    fn branches(&self, about: &About, cx: &Context<Self>) -> Option<AnyElement> {
+        if about.branches.is_empty() && !about.can_branch {
+            return None;
+        }
+        let new = about.can_branch.then(|| {
+            Button::new("new-branch")
+                .ghost()
+                .xsmall()
+                .label("New branch")
+                .selected(self.naming.is_some())
+                .disabled(self.acting)
+                .debug_selector(|| "new-branch".into())
+                .on_click(cx.listener(|this, _, window, cx| this.name_branch(window, cx)))
+                .into_any_element()
+        });
+        let rows = about.branches.iter().enumerate().map(|(i, branch)| {
+            let name = match branch.repository.same(&self.repository) {
+                true => branch.name.clone(),
+                false => format!("{}:{}", branch.repository, branch.name),
+            };
+            let copied = branch.name.clone();
+            let check_out = self.folder.clone().map(|root| {
+                let action = crate::CheckOutLinked {
+                    root,
+                    repository: branch.repository.clone(),
+                    name: branch.name.clone(),
+                };
+                Button::new(("check-out-linked", i))
+                    .ghost()
+                    .xsmall()
+                    .label("Check Out")
+                    .debug_selector(move || format!("check-out-linked-{i}"))
+                    .tooltip("Fetch the branch and switch to it")
+                    .on_click(move |_, window, cx| {
+                        window.dispatch_action(Box::new(action.clone()), cx)
+                    })
+            });
+            h_flex()
+                .debug_selector(move || format!("linked-branch-{i}"))
+                .gap_1()
+                .px_1()
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(
+                    Button::new(("copy-linked", i))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Copy)
+                        .tooltip("Copy the branch's name")
+                        .debug_selector(move || format!("copy-linked-{i}"))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+                        }),
+                )
+                .children(check_out)
+        });
+        let rows: Vec<_> = rows.collect();
+        let naming = self.naming.as_ref().map(|input| {
+            let make = Button::new("make-branch")
+                .primary()
+                .small()
+                .label("Create")
+                .loading(self.acting)
+                .disabled(self.acting || self.branch_named(cx).is_none())
+                .debug_selector(|| "make-branch".into())
+                .on_click(cx.listener(|this, _, _, cx| this.make_branch(cx)));
+            h_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(input).small().disabled(self.acting)),
+                )
+                .child(make)
+        });
+        let none = (rows.is_empty()).then(|| crate::chrome::none(cx));
+        Some(
+            v_flex()
+                .gap_1()
+                .child(field("Branches", none.into_iter().collect(), cx).child(field_end(new)))
+                .children(rows)
+                .children(naming)
+                .into_any_element(),
+        )
+    }
+
     /// What the last commit was deployed to, each a link to it where GitHub knows one.
     fn deployments(&self, deployments: &[Deployment], cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
@@ -482,6 +627,7 @@ impl Render for AboutCard {
                     .debug_selector(|| "issue-type".into())
             }))
             .children(self.milestone(about, cx))
+            .children(self.branches(about, cx))
             .children(self.subscription(about, cx))
             .children(self.lock(about, cx))
             .children(error)

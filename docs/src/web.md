@@ -18,8 +18,11 @@ After a push it can show only what changed since your last review, and it can sh
 
 - **Merging**: update the branch, merge, squash, or rebase, at once or when the checks pass. A stack of pull requests is shown in order and merged together.
 - **Suggestions, threads, and pending reviews**, as in the desktop app.
-- **Actions**: a run's jobs and logs, running them again or cancelling them, and approving a deployment that waits for you.
-- **Issues**: read, write, label, assign, and close them.
+- **Actions**: a run's jobs and logs, running them again or cancelling them, approving a deployment that waits for you, and starting a workflow by hand.
+- **Issues**: read, write, label, assign, and close them, and make a branch for one.
+- **Files by owner**: the files of a pull request can be narrowed to those of one owner in `CODEOWNERS`.
+- **Saved replies**: the replies you saved on GitHub are in the menu over a comment box, when you signed in with OAuth.
+- **Commits**: what a commit changed, and comments on it.
 - **Code**: a repository's files, their history and blame, its branches, and its releases. A file of a branch can be edited there.
 
 ## Signing in
