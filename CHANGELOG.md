@@ -9,7 +9,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - The headings of a Markdown file are its outline: `secondary-shift-o` lists them, the path bar names the sections the
-  cursor is in, and the list of what a diff changes names the sections changed.
+  cursor is in, and the list of what a diff changes names the sections changed. Choosing one in the preview scrolls the
+  preview to it.
 
 ### Fixed
 
