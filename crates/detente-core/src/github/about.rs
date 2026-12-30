@@ -67,6 +67,29 @@ pub struct Deployment {
     pub url: Option<String>,
 }
 
+/// A branch made for an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedBranch {
+    pub repository: Repository,
+    pub name: String,
+}
+
+/// A name for a branch of issue `number`, as GitHub gives it one: the number and the words of
+/// `title`.
+pub fn branch_for_issue(number: u64, title: &str) -> String {
+    const LONGEST: usize = 60;
+    let title = title.replace(['\'', '\u{2019}'], "").to_lowercase();
+    let words = title.split(|c: char| !c.is_alphanumeric());
+    let mut name = number.to_string();
+    for word in words.filter(|word| !word.is_empty()) {
+        if name.chars().count() + 1 + word.chars().count() > LONGEST {
+            break;
+        }
+        name = format!("{name}-{word}");
+    }
+    name
+}
+
 /// What [`Client::about`] reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct About {
@@ -96,6 +119,11 @@ pub struct About {
     /// The parts of an issue, the first 50 of `sub_issue_count`.
     pub sub_issues: Vec<Linked>,
     pub sub_issue_count: u64,
+    pub title: String,
+    /// The branches made for an issue.
+    pub branches: Vec<LinkedBranch>,
+    /// Whether the viewer can make one.
+    pub can_branch: bool,
     /// Whether the pull request's base branch is merged into through a queue.
     pub has_queue: bool,
     /// The place of the pull request in the queue, from 1; 0 while GitHub does not say.
@@ -140,7 +168,7 @@ pub(super) fn hiding(node: &Value) -> Hiding {
 
 /// The fields of an issue or pull request that both have.
 const SHARED: &str =
-    "id locked viewerSubscription viewerCanSubscribe milestone { id number title }";
+    "id title locked viewerSubscription viewerCanSubscribe milestone { id number title }";
 const ISSUE: &str = "number title state stateReason repository { nameWithOwner }";
 const PULL: &str = "number title state isDraft repository { nameWithOwner }";
 
@@ -235,6 +263,22 @@ fn about(repository: &Value, host: &str) -> Option<About> {
         blocking: all(&node["blocking"]),
         sub_issues: all(&node["subIssues"]),
         sub_issue_count: node["subIssues"]["totalCount"].as_u64().unwrap_or(0),
+        title: text(&node["title"]).unwrap_or_default(),
+        branches: (page_nodes(&node["linkedBranches"]).iter())
+            // One that was deleted since has no ref.
+            .filter_map(|branch| {
+                let of = branch["ref"]["repository"]["nameWithOwner"].as_str()?;
+                let (owner, name) = of.split_once('/')?;
+                Some(LinkedBranch {
+                    repository: Repository {
+                        host: host.to_owned(),
+                        ..Repository::new(owner, name)
+                    },
+                    name: text(&branch["ref"]["name"])?,
+                })
+            })
+            .collect(),
+        can_branch: writes && node["linkedBranches"].is_object(),
         has_queue: is("isMergeQueueEnabled"),
         queued: is("isInMergeQueue")
             .then(|| node["mergeQueueEntry"]["position"].as_u64().unwrap_or(0)),
@@ -264,7 +308,8 @@ impl Client {
             true => format!(
                 "issueType {{ name }} duplicateOf {{ {ISSUE} }}
         blockedBy(first: 20) {{ nodes {{ {ISSUE} }} }}
-        blocking(first: 20) {{ nodes {{ {ISSUE} }} }}"
+        blocking(first: 20) {{ nodes {{ {ISSUE} }} }}
+        linkedBranches(first: 10) {{ nodes {{ ref {{ name repository {{ nameWithOwner }} }} }} }}"
             ),
             false => String::new(),
         };
@@ -301,6 +346,7 @@ impl Client {
             "duplicateOf",
             "blockedBy",
             "blocking",
+            "linkedBranches",
             "deployments",
         ];
         let data = self.graphql_skipping(&query, variables, &others)?;
@@ -479,6 +525,35 @@ impl Client {
         self.graphql(query, variables).map(drop)
     }
 
+    /// Makes branch `name` for the issue with node id `issue` of `repository`, at the last commit
+    /// of its default branch.
+    pub fn branch_from_issue(
+        &mut self,
+        repository: &Repository,
+        issue: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        self.owns(repository)?;
+        let query = "query($owner: String!, $name: String!) { \
+             repository(owner: $owner, name: $name) { defaultBranchRef { target { oid } } } }";
+        let of = json!({ "owner": repository.owner, "name": repository.name });
+        let read = self.graphql(query, of)?;
+        let from = &read["repository"]["defaultBranchRef"]["target"]["oid"];
+        if from.is_null() {
+            return Err(format!("{repository} has no commit to make a branch at"));
+        }
+        let query = "mutation($issue: ID!, $name: String!, $oid: GitObjectID!) { \
+             createLinkedBranch(input: {issueId: $issue, name: $name, oid: $oid}) \
+             { linkedBranch { id } } }";
+        let made = self.graphql(query, json!({ "issue": issue, "name": name, "oid": from }))?;
+        match made["createLinkedBranch"]["linkedBranch"].is_null() {
+            true => Err(format!(
+                "GitHub made no branch {name}: there may be one of that name"
+            )),
+            false => Ok(()),
+        }
+    }
+
     /// Puts the pull request with node id `pull` in its base branch's merge queue, when its
     /// head is still `head`.
     pub fn enqueue(&mut self, pull: &str, head: &str) -> Result<(), String> {
@@ -605,6 +680,53 @@ mod tests {
         assert_eq!((open.queued, open.deleted), (Some(2), None));
         let none = client.about(&repository(), 7).unwrap_err();
         assert_eq!(none, "no issue or pull request o/n#7");
+    }
+
+    #[test]
+    fn a_branch_is_named_after_its_issue() {
+        assert_eq!(branch_for_issue(7, "It breaks"), "7-it-breaks");
+        assert_eq!(
+            branch_for_issue(7, "Can't `parse()` caf\u{e9}s"),
+            "7-cant-parse-caf\u{e9}s"
+        );
+        assert_eq!(branch_for_issue(7, "?!"), "7");
+        let long = branch_for_issue(12, &"long words ".repeat(20));
+        assert_eq!(long, format!("12{}", "-long-words".repeat(5)));
+    }
+
+    #[test]
+    fn a_branch_is_made_for_an_issue() {
+        let node = json!({"__typename": "Issue", "id": "I_7", "title": "It breaks",
+            "linkedBranches": {"nodes": [{"ref": null},
+                {"ref": {"name": "7-it-breaks", "repository": {"nameWithOwner": "o/n"}}}]}});
+        let of = |permission: &str| json!({"repository": {"viewerPermission": permission, "issueOrPullRequest": node}});
+        let at = |oid: Value| json!({"repository": {"defaultBranchRef": oid}});
+        let made = |branch: Value| json!({"createLinkedBranch": {"linkedBranch": branch}});
+        let main = json!({"target": {"oid": "abc"}});
+        let (mut client, sent) = client(vec![
+            of("WRITE"),
+            of("TRIAGE"),
+            at(main.clone()),
+            made(json!({"id": "LB_1"})),
+            at(main),
+            made(Value::Null),
+            at(Value::Null),
+        ]);
+        let about = client.about(&repository(), 7).unwrap();
+        let branch = LinkedBranch {
+            repository: repository(),
+            name: "7-it-breaks".into(),
+        };
+        assert_eq!((about.can_branch, about.branches), (true, vec![branch]));
+        assert!(!client.about(&repository(), 7).unwrap().can_branch);
+        let mut make = |name: &str| client.branch_from_issue(&repository(), "I_7", name);
+        assert_eq!(make("7-x"), Ok(()));
+        assert!(make("7-x").unwrap_err().contains("made no branch 7-x"));
+        assert!(make("7-x").unwrap_err().contains("no commit"));
+        let sent = sent.lock().unwrap();
+        let with = json!({"issue": "I_7", "name": "7-x", "oid": "abc"});
+        assert_eq!(sent[3]["variables"], with);
+        assert_eq!(sent.len(), 7);
     }
 
     #[test]

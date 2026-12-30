@@ -15,6 +15,7 @@ use crate::settings::TokenSource;
 
 mod about;
 mod actions;
+mod commit_comments;
 mod details;
 mod edits;
 mod inbox;
@@ -33,11 +34,13 @@ mod timeline;
 mod upstream;
 
 pub use about::{
-    About, Deleted, Deployment, HIDE_REASONS, Hiding, Linked, Milestone, Subscription,
+    About, Deleted, Deployment, HIDE_REASONS, Hiding, Linked, LinkedBranch, Milestone,
+    Subscription, branch_for_issue,
 };
 pub use actions::{
     ActionRun, Artifact, Gate, Job, RUNS_LISTED, RunFilter, RunPage, Runs, Step, Workflow,
 };
+pub use commit_comments::{CommitComment, CommitComments};
 pub use details::{DETAILS, Details, fold_details};
 pub use edits::{Edited, Saved, Texts, has_marks, join, same_text};
 pub use inbox::{Notice, Subject};

@@ -261,9 +261,11 @@ pub fn plain_links(
     found
 }
 
-/// The repository's URL and the host's, of a pull request's or an issue's URL.
+/// The repository's URL and the host's, of the URL of a pull request, an issue, a commit, or a
+/// release.
 fn page_parts(page: &str) -> Option<(&str, &str)> {
-    let at = page.rfind("/pull/").or_else(|| page.rfind("/issues/"))?;
+    let kinds = ["/pull/", "/issues/", "/commit/", "/releases/"];
+    let at = kinds.iter().find_map(|kind| page.rfind(kind))?;
     let repository = &page[..at];
     let start = repository.find("://")? + 3;
     let host = start + repository[start..].find('/')?;
@@ -890,10 +892,11 @@ mod tests {
             linked("- a\n\n    #6\n"),
             format!("- a\n\n    {}\n", issue(6))
         );
-        assert_eq!(
-            link_references("#1", "https://github.com/o/n/issues/2", &Tickets::default()),
-            issue(1)
-        );
+        for page in ["issues/2", "commit/6aa34bb", "releases/tag/v1.0.0"] {
+            let page = format!("https://github.com/o/n/{page}");
+            let linked = link_references("#1", &page, &Tickets::default());
+            assert_eq!(linked, issue(1), "{page}");
+        }
     }
 
     #[test]

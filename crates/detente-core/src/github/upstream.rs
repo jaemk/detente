@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use super::{PullRequest, named_repository};
+use super::{PullRequest, Repository, named_repository};
 use crate::branches::Switched;
 use crate::git::{Head, Repo};
 
@@ -44,6 +44,27 @@ impl Upstream {
 }
 
 impl Repo {
+    /// The branch to switch to for branch `name` of `repository` on GitHub: the local one of that
+    /// name, else that of the remote that is `repository`, once it is fetched.
+    pub fn branch_on(
+        &self,
+        repository: &Repository,
+        name: &str,
+    ) -> Result<crate::branches::Branch, String> {
+        let find = |remote: Option<&str>| {
+            let listed = self.branch_list().map_err(|e| e.to_string())?;
+            let mut listed = listed.into_iter();
+            Ok::<_, String>(listed.find(|b| b.name == name && b.remote.as_deref() == remote))
+        };
+        if let Some(local) = find(None)? {
+            return Ok(local);
+        }
+        let remote = self.remote_naming(repository);
+        let remote = remote.ok_or_else(|| format!("no remote here is {repository}"))?;
+        self.fetch_from(&remote, &format!("{remote}/{name}"))?;
+        find(Some(&remote))?.ok_or_else(|| format!("{repository} has no branch {name}"))
+    }
+
     /// Checks out `pull`'s branch at its head as `branch` ([`Repo::check_out`]), pulled from and
     /// pushed to where it is from.
     pub fn check_out_pull(&self, branch: &str, pull: &PullRequest) -> Result<Switched, String> {
@@ -249,6 +270,29 @@ impl Repo {
 mod tests {
     use super::super::resolve::tests::{git, work_tree, write};
     use super::*;
+
+    #[test]
+    fn a_branch_made_on_github_is_fetched_to_switch_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, pull) = work_tree(dir.path());
+        let there = dir.path().join("o/n.git");
+        git(&there, &["branch", "7-it-breaks", "main"]);
+        let on = |repository: &Repository, name: &str| repo.branch_on(repository, name);
+        let branch = on(&pull.repository, "7-it-breaks").unwrap();
+        assert_eq!(branch.rev(), "origin/7-it-breaks");
+        assert!(matches!(repo.switch_to(&branch), Ok(Switched::Done(_))));
+        // It is here from then on, whatever became of it there.
+        git(&there, &["branch", "-D", "7-it-breaks"]);
+        let branch = on(&pull.repository, "7-it-breaks").unwrap();
+        assert_eq!(
+            (branch.rev().as_str(), branch.current),
+            ("7-it-breaks", true)
+        );
+        let none = on(&pull.repository, "8-other").unwrap_err();
+        assert_eq!(none, "o/n has no branch 8-other");
+        let elsewhere = on(&Repository::new("x", "y"), "8-other").unwrap_err();
+        assert_eq!(elsewhere, "no remote here is x/y");
+    }
     use crate::operation::Started;
     use crate::remotes::{Kept, Push, Pushed};
     use std::path::Path;

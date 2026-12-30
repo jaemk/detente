@@ -841,6 +841,15 @@ pub struct ShowCommitDiff {
     pub rev: String,
 }
 
+/// Check out branch `name` of `repository` on GitHub in the work tree at `root` (REVIEW-15).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct CheckOutLinked {
+    pub root: std::path::PathBuf,
+    pub repository: detente_core::github::Repository,
+    pub name: String,
+}
+
 /// Open the pull request that commit `rev` of the repository at `root` came from (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]

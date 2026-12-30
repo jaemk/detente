@@ -1,7 +1,0 @@
-[advisories]
-ignore = [
-    # zbus 5: a message with an unknown header field cuts the app off from D-Bus (denial of service,
-    # local). No 5.x has the fix, and accesskit_unix, which gpui uses, needs 5. zbus 6 is on a fixed
-    # version. Remove this once `cargo tree --target all -i zbus@5` finds nothing.
-    "RUSTSEC-2026-0724",
-]

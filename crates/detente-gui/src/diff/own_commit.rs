@@ -170,6 +170,7 @@ impl DiffView {
         // Those of an agent are on the lines of the commit that was shown.
         self.marks.clear();
         self.ahead = None;
+        self.read_commit_talk(window, cx);
         let Some((at, computed)) = beside.shown else {
             return self.show_files(Vec::new(), window, cx);
         };
@@ -315,6 +316,7 @@ impl DiffView {
                 )
                 .children(made.ok().map(|at| crate::chrome::ago(&at)))
                 .children(whole)
+                .child(self.talk_button(cx))
                 .child(pull)
                 .into_any_element(),
         )

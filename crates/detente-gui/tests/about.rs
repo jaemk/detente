@@ -7,6 +7,7 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::diff::Row;
 use detente_core::github::{
     Client, Event, Hiding, MergeMethod, PullRequest, PullState, Repository, Subscription,
     TimelineItem,
@@ -93,13 +94,16 @@ impl Hub {
                 }
                 return Err("GitHub did not answer: timeout: global".into());
             }
-            json!({"revertPullRequest": {"revertPullRequest": {"number": 13}},
+            json!({"createLinkedBranch": {"linkedBranch": {"id": "LB_1"}},
+                "revertPullRequest": {"revertPullRequest": {"number": 13}},
                 "addComment": {"commentEdge": {"node": comment}}})
         } else if query.contains("... on PullRequest { state isDraft") {
             match &*self.look.lock().unwrap() {
                 Value::Null => return Err("not read".into()),
                 node => json!({ "node": node }),
             }
+        } else if query.contains("{ defaultBranchRef { target { oid } } }") {
+            json!({"repository": {"defaultBranchRef": {"target": {"oid": "abc"}}}})
         } else if query.contains("baseRefName: $branch") {
             json!({"repository": {"pullRequests": {"nodes": []}}})
         } else if query.contains("pullRequests(first: 20") {
@@ -777,6 +781,159 @@ fn an_issue_has_the_details_card_and_hides_comments(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("show-hidden-panel-C_2").is_none());
     let names: Vec<_> = hub.sent().into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["minimizeComment", "unminimizeComment"]);
+}
+
+#[gpui::test]
+fn a_branch_is_made_for_an_issue_and_checked_out(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.about.lock().unwrap() = json!({"__typename": "Issue", "id": "I_7", "title": "It breaks",
+        "linkedBranches": {"nodes": []}});
+    let (dir, _, vcx) = show_issue(cx, &hub);
+    let d = dir.path();
+    assert!(vcx.debug_bounds("linked-branch-0").is_none());
+    click(vcx, "new-branch");
+    *hub.refuses.lock().unwrap() = true;
+    click(vcx, "make-branch");
+    assert!(vcx.debug_bounds("about-error").is_some());
+    *hub.refuses.lock().unwrap() = false;
+    // The name offered stays to try again, and enter makes it.
+    let made = json!({"issue": "I_7", "name": "7-it-breaks", "oid": "abc"});
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(hub.sent(), [("createLinkedBranch".to_owned(), made)]);
+    assert!(vcx.debug_bounds("make-branch").is_none());
+    click(vcx, "copy-linked-0");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("7-it-breaks"));
+
+    // It is fetched, here from a repository a script reaches in place of ssh.
+    git(d, &["init", "-q", "--bare", "there/o/n.git"]);
+    git(d, &["push", "-q", "there/o/n.git", "main:7-it-breaks"]);
+    let ssh = format!("cd '{}/there' && eval \"git ${{2#git-}}\"\n", d.display());
+    std::fs::write(d.join("there/ssh.sh"), ssh).unwrap();
+    let ssh = format!("sh '{}/there/ssh.sh'", d.display());
+    git(d, &["config", "core.sshCommand", &ssh]);
+    git(d, &["config", "ssh.variant", "simple"]);
+    git(
+        d,
+        &["remote", "set-url", "origin", "git@github.com:o/n.git"],
+    );
+    vcx.executor().allow_parking();
+    click(vcx, "check-out-linked-0");
+    assert_eq!(git(d, &["branch", "--show-current"]), "7-it-breaks");
+    let follows = git(d, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
+    assert_eq!(follows, "origin/7-it-breaks");
+}
+
+#[gpui::test]
+fn what_is_said_of_a_commit_shows_over_its_diff_and_is_added_to(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let (dir, _, head) = clone(cx, &hub);
+    let d = dir.path();
+    // What GitHub has of each commit, and what it was sent; nothing refuses.
+    let said = Arc::new(Mutex::new(Some(json!([
+        {"url": "u1", "createdAt": "2026-12-01T00:00:00Z", "body": "Why two?",
+         "author": {"login": "ann"}, "path": null, "position": null},
+        {"url": "u2", "createdAt": "2026-12-01T00:00:00Z", "body": "Here\n\n".repeat(40), "author": null,
+         "path": "a.rs", "position": 2}]))));
+    let (asked, posted) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(Vec::new())));
+    let (has, reads, posts, last) = (said.clone(), asked.clone(), posted.clone(), head.clone());
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let (has, reads, posts) = (has.clone(), reads.clone(), posts.clone());
+            let last = last.clone();
+            let client = Client::new(Box::new(move |body| {
+                *reads.lock().unwrap() += 1;
+                let nodes = has.lock().unwrap().clone().ok_or("not reached")?;
+                let nodes = if body["variables"]["sha"] == *last {
+                    nodes
+                } else {
+                    json!([])
+                };
+                Ok(json!({"data": {"repository": {"object": {"comments": {
+                    "totalCount": nodes.as_array().unwrap().len(), "nodes": nodes}}}}}))
+            }));
+            Ok(client.with_rest(Box::new(move |method, path| {
+                posts
+                    .lock()
+                    .unwrap()
+                    .push((format!("{method:?}"), path.to_owned()));
+                match posts.lock().unwrap().len() {
+                    1 => Err("not allowed".into()),
+                    _ => Ok(json!({"user": {"login": "me"}, "html_url": "u3",
+                        "created_at": "2026-12-02T00:00:00Z"})
+                    .to_string()
+                    .into_bytes()),
+                }
+            })))
+        })))
+    });
+    let open = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: Some("".into()),
+        base: Some(format!("{head}^")),
+        rev: Some(head.clone()),
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let (ws, vcx) = front(cx);
+    let view = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone());
+    assert_eq!(*asked.lock().unwrap(), 0, "not read until it is asked for");
+    let kept = said.lock().unwrap().take();
+    click(vcx, "commit-comments");
+    assert!(vcx.debug_bounds("talk-error").is_some());
+    *said.lock().unwrap() = kept;
+    click(vcx, "talk-again");
+    assert!(vcx.debug_bounds("talk-error").is_none());
+    assert!(vcx.debug_bounds("commit-comment-1").is_some());
+    assert!(vcx.debug_bounds("said-place-0").is_none());
+    click(vcx, "said-place-1");
+    let at = vcx.update(|_, cx| view.read(cx).cursor_row());
+    assert!(matches!(at, Some(Row::Added { .. })), "{at:?}");
+
+    let talk = vcx.update(|_, cx| view.read(cx).commit_talk().unwrap().clone());
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        let text = text.to_owned();
+        vcx.update(|window, cx| {
+            let state = talk.read(cx).text.clone();
+            state.update(cx, |state, cx| state.set_value(text, window, cx))
+        });
+        vcx.run_until_parked();
+    };
+    let written = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| talk.read(cx).text.read(cx).value().to_string())
+    };
+    write(vcx, "Because.");
+    assert!(vcx.update(|_, cx| view.read(cx).has_unsent(cx)));
+    click(vcx, "post-commit-comment");
+    assert!(vcx.debug_bounds("talk-error").is_some());
+    assert_eq!(written(vcx), "Because.", "refused, it stays");
+    click(vcx, "post-commit-comment");
+    // The list goes to it, and the box stays under the list.
+    let list = vcx.debug_bounds("commit-talk-list").unwrap();
+    let new = vcx.debug_bounds("commit-comment-2").unwrap();
+    assert!(new.top() >= list.top() && new.bottom() <= list.bottom());
+    assert!(vcx.debug_bounds("post-commit-comment").unwrap().top() >= list.bottom());
+    assert_eq!(written(vcx), "");
+    assert!(!vcx.update(|_, cx| view.read(cx).has_unsent(cx)));
+    let (method, path) = posted.lock().unwrap()[1].clone();
+    assert!(method.contains("Because."), "{method}");
+    assert_eq!(path, format!("/repos/o/n/commits/{head}/comments"));
+
+    // Another commit's are its own, and what is being written stays with the one it is of.
+    write(vcx, "And");
+    let reads = *asked.lock().unwrap();
+    click(vcx, "previous-commit");
+    assert_eq!(*asked.lock().unwrap(), reads + 1);
+    assert!(vcx.debug_bounds("commit-talk").is_some());
+    assert!(vcx.debug_bounds("commit-comment-0").is_none());
+    assert!(vcx.update(|_, cx| view.read(cx).has_unsent(cx)));
+    click(vcx, "next-commit");
+    assert_eq!(*asked.lock().unwrap(), reads + 1);
+    assert_eq!(written(vcx), "And");
+    click(vcx, "commit-comments");
+    assert!(vcx.debug_bounds("commit-talk").is_none());
 }
 
 /// Issue 7 of `o/n`, shown in the list panel.

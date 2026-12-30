@@ -1044,7 +1044,10 @@ that close an issue, an issue's parent and sub-issues, the issue it is a duplica
 blocked by and those it blocks (each opens here, WORKSP-17), its type, the latest deployment of a
 pull request's last commit to each environment (`Deployment`), which opens in the browser when it
 succeeded and has an `http` or `https` address, the milestone,
-what the viewer is notified of, and whether only collaborators can comment. Those who can triage
+what the viewer is notified of, and whether only collaborators can comment. An issue lists the
+branches made for it on GitHub: Check Out fetches one and switches to it as Git > Switch Branch... does
+(`Repo::branch_on`), and those who can write make one with New branch, at the last commit of the
+default branch, whose name is offered as GitHub does (`github::branch_for_issue`). Those who can triage
 change the milestone and those who can write lock it, which asks first. It folds as the other
 sections do (REVIEW-5).
 
@@ -1108,3 +1111,18 @@ It is a link in what is written on GitHub (`github::link_references`), in a comm
 lists those its title and branch name, and that of an issue those of its title, in a Tickets row
 (`links::tickets_row`). A page opens in the browser, or here when it is one of GitHub's that the app
 shows (WORKSP-17). The settings tab adds, changes, and removes them.
+
+## REVIEW-18 Comments on a commit
+
+GitHub takes comments on a commit itself, apart from any pull request.
+
+Built: a button in the bar over a commit's diff (NAVIGA-12) shows them over its files
+(`crates/detente-gui/src/diff/commit_talk.rs`), read then and not before
+(`Client::commit_comments`, the last 100), with how many came before. One on a line leads to it: GitHub
+says how far below the first header of the file's patch it is, which is looked for in the patch git
+makes (`Repo::line_of_comment`); of one on a removed line the line after it is gone to. One hidden on
+GitHub shows why in place of its text. A box posts a comment on the whole commit
+(`Client::comment_on_commit`); refused, it stays in the box, and the comments are read again, as the
+answer may have been lost. What is being written stays with its commit while others are stepped to,
+and closing asks about it (`crates/detente-gui/tests/about.rs`). Not here: writing one on a line, and
+editing, deleting, and reacting to them, which the button on each opens GitHub for.

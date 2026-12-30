@@ -52,6 +52,7 @@ mod again;
 mod ahead;
 mod all;
 mod comments;
+mod commit_talk;
 mod conversation;
 mod declarations;
 mod drawn;
@@ -82,6 +83,7 @@ mod waiting_runs;
 
 pub use crate::picker::{PeopleChange, Pick};
 pub use actions::{PullAction, checkout_branch};
+pub use commit_talk::CommitTalk;
 pub use conversation::ThreadsOf;
 pub(crate) use conversation::{GoTo, check_icon, check_rank, counted, fold_heading, state_color};
 pub use declarations::{GoToChanged, ListChanged};
@@ -501,6 +503,9 @@ pub struct DiffView {
     pub commit: Option<detente_core::git::Commit>,
     /// Whether the commit's message is shown above its diff.
     message_shown: bool,
+    /// Whether what is said of the commit on GitHub is shown, and that of each it was read for.
+    talk_shown: bool,
+    talks: std::collections::HashMap<String, Entity<CommitTalk>>,
     /// The URL of the repository on GitHub, once the message was shown.
     on_github: Option<String>,
     /// Whether the commit beside it is being read, to show in its place.
@@ -1095,6 +1100,8 @@ impl DiffView {
         let mut view = DiffView {
             commit,
             message_shown: false,
+            talk_shown: false,
+            talks: Default::default(),
             on_github: None,
             glance: glance::Glance::new(cx),
             stepping: false,
@@ -2766,6 +2773,7 @@ impl DiffView {
             || self.merge_edited(cx)
             || self.unsaved_pull_edit(cx)
             || self.message_unsent(cx)
+            || self.commit_talk_unsent(cx)
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
@@ -4932,6 +4940,7 @@ impl Render for DiffView {
             .h_full()
             .children(commit_bar)
             .children(over)
+            .children(self.commit_talk().cloned())
             .child(
                 h_flex()
                     .h(px(28.))
