@@ -84,14 +84,22 @@ impl Workspace {
         cx.subscribe_in(&form, window, |this, form, event, window, cx| {
             let list = this.pull_list.as_mut();
             let list = list.filter(|list| list.runs.starting.as_ref() == Some(form));
-            if let Some(list) = list {
-                list.runs.starting = None;
-                cx.notify();
-                if let StartEvent::Started { workflow, run } = event {
-                    this.run_started(workflow, *run, window, cx);
+            match (list, event) {
+                // The form says why.
+                (Some(_), StartEvent::Failed(_)) | (None, StartEvent::Closed) => {}
+                (Some(list), StartEvent::Closed) => {
+                    list.runs.starting = None;
+                    cx.notify();
                 }
-            } else if let StartEvent::Started { workflow, .. } = event {
-                this.tell_done(format!("Started {workflow}."), cx);
+                (Some(list), StartEvent::Started { workflow, run }) => {
+                    list.runs.starting = None;
+                    this.run_started(workflow, *run, window, cx);
+                    cx.notify();
+                }
+                (None, StartEvent::Started { workflow, .. }) => {
+                    this.tell_done(format!("Started {workflow}."), cx)
+                }
+                (None, StartEvent::Failed(error)) => this.tell_failed(error.clone(), cx),
             }
         })
         .detach();

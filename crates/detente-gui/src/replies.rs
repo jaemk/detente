@@ -102,7 +102,7 @@ pub(crate) fn offered(
                     .text_sm()
                     .cursor_pointer()
                     .hover(move |row| row.bg(hover))
-                    .child(div().flex_none().child(reply.title.clone()))
+                    .child((div().flex_none().max_w_2_3().truncate()).child(reply.title.clone()))
                     .child(said(line).flex_1().min_w_0().truncate())
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();

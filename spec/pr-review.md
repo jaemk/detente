@@ -1019,8 +1019,11 @@ Run over the list shows a form that starts a workflow by hand (`crates/detente-g
 the workflow (first the one whose runs are listed), the branch or tag (first the default one), and the
 workflow's inputs as its file at that branch says (`crates/detente-core/src/github/start.rs`): text,
 a number, a check box, one of its options, or one of the repository's environments. Another branch
-written is read before anything is started from it. A required input left empty is named, and nothing
-sent. The run it became opens; a GitHub Enterprise Server does not say which it is, so there the list
+written is read before anything is started from it, and none written is the default one. A required
+input left empty is named, and nothing sent. What is filled in stays for the input of that name of
+another workflow; a box left as it was takes that one's default. The run it became opens, or when the
+form was closed meanwhile, what came of it is told at the foot of the window; a GitHub Enterprise
+Server does not say which it is, so there the list
 is read again. A user without write access is told so. A workflow that cannot be read is left out.
 
 Once a run is over, the first 5 of its jobs that failed or were cancelled, those that never started
@@ -1118,7 +1121,8 @@ GitHub takes comments on a commit itself, apart from any pull request.
 
 Built: a button in the bar over a commit's diff (NAVIGA-12) shows them over its files
 (`crates/detente-gui/src/diff/commit_talk.rs`), read then and not before
-(`Client::commit_comments`, the last 100), with how many came before. One on a line leads to it: GitHub
+(`Client::commit_comments`, the last 100), with how many came before, and again each time they are
+shown. One on a line leads to it: GitHub
 says how far below the first header of the file's patch it is, which is looked for in the patch git
 makes (`Repo::line_of_comment`); of one on a removed line the line after it is gone to. One hidden on
 GitHub shows why in place of its text. A box posts a comment on the whole commit

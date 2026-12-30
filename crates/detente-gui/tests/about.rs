@@ -915,6 +915,11 @@ fn what_is_said_of_a_commit_shows_over_its_diff_and_is_added_to(cx: &mut TestApp
     let new = vcx.debug_bounds("commit-comment-2").unwrap();
     assert!(new.top() >= list.top() && new.bottom() <= list.bottom());
     assert!(vcx.debug_bounds("post-commit-comment").unwrap().top() >= list.bottom());
+    let window = vcx.update(|window, _| window.viewport_size());
+    vcx.simulate_resize(gpui::size(window.width, gpui::px(400.)));
+    let low = vcx.debug_bounds("commit-talk-list").unwrap();
+    assert!(low.size.height <= gpui::px(140.), "{low:?}");
+    vcx.simulate_resize(window);
     assert_eq!(written(vcx), "");
     assert!(!vcx.update(|_, cx| view.read(cx).has_unsent(cx)));
     let (method, path) = posted.lock().unwrap()[1].clone();
@@ -934,6 +939,12 @@ fn what_is_said_of_a_commit_shows_over_its_diff_and_is_added_to(cx: &mut TestApp
     assert_eq!(written(vcx), "And");
     click(vcx, "commit-comments");
     assert!(vcx.debug_bounds("commit-talk").is_none());
+    // Shown again, they are read again, and what is being written stays.
+    *said.lock().unwrap() = Some(json!([]));
+    click(vcx, "commit-comments");
+    assert_eq!(*asked.lock().unwrap(), reads + 2);
+    assert!(vcx.debug_bounds("commit-comment-0").is_none());
+    assert_eq!(written(vcx), "And");
 }
 
 /// Issue 7 of `o/n`, shown in the list panel.
