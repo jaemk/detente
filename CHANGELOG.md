@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Buttons in the headers have a border, and those that belong together share one, so they are told apart from what the
+  headers only say: a pull request's, a diff's, a commit's, a file's, an issue's, a run's, the commit graph's, and a
+  conflict view's, and the filters of the lists.
+
 ## [0.21.3] - 2026-12-30
 
 ### Fixed

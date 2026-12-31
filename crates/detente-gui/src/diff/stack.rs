@@ -210,7 +210,7 @@ impl DiffView {
         let (at, all) = stack.at();
         let button = Button::new("stack")
             .debug_selector(|| "stack".into())
-            .ghost()
+            .outline()
             .xsmall()
             .icon(IconName::Layers)
             .label(format!("{at} of {all}"))

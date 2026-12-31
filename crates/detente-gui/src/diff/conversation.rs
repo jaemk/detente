@@ -833,7 +833,7 @@ impl DiffView {
         let open = self.pr.conversation;
         Button::new("conversation")
             .ghost()
-            .small()
+            .xsmall()
             .icon(IconName::MessagesSquare)
             .label(pull.timeline.len().to_string())
             .selected(open)
@@ -853,7 +853,7 @@ impl DiffView {
         let unresolved = pull.threads.iter().filter(|t| !t.resolved).count();
         Button::new("threads")
             .ghost()
-            .small()
+            .xsmall()
             .icon(IconName::MessageSquare)
             .label(format!("{unresolved}/{}", pull.threads.len()))
             .selected(open)

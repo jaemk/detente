@@ -909,7 +909,7 @@ impl DiffView {
         let comment = comments.then(|| {
             Button::new(("comment-file", index))
                 .debug_selector(move || format!("comment-file-{index}"))
-                .ghost()
+                .outline()
                 .xsmall()
                 .label("Comment on file")
                 .on_click(cx.listener(move |this, _, window, cx| {

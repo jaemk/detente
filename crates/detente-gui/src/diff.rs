@@ -4737,8 +4737,7 @@ impl Render for DiffView {
                 )
         });
         let changes = self.change_place().map(|place| {
-            h_flex()
-                .flex_none()
+            crate::chrome::group(cx)
                 .gap_1()
                 .text_xs()
                 .child(
@@ -4765,7 +4764,7 @@ impl Render for DiffView {
         let viewed = self.viewed(self.path()).filter(|_| shown).map(|state| {
             let button = Button::new("file-viewed")
                 .debug_selector(|| "file-viewed".into())
-                .ghost()
+                .outline()
                 .xsmall()
                 .when(room == Room::Wide, |button| button.label("Viewed"));
             match state {
@@ -4810,7 +4809,7 @@ impl Render for DiffView {
         let comment_on_file = on_files.then(|| {
             Button::new("comment-file")
                 .debug_selector(|| "comment-file".into())
-                .ghost()
+                .outline()
                 .xsmall()
                 .map(|button| match room {
                     Room::Wide => button.label("Comment on file"),
@@ -4997,11 +4996,15 @@ impl Render for DiffView {
                         let commits = self.commits().len();
                         let work_tree = self.local();
                         let view = cx.entity().downgrade();
+                        let one_by_one = commits > 1 && self.pr.full_range.is_none();
                         div()
                             .id("revs")
                             .debug_selector(|| "revs".into())
                             .flex_none()
-                            .child(crate::chrome::chip(self.revs(), muted))
+                            .child(match message.is_some() || work_tree || one_by_one {
+                                true => crate::chrome::pressed_chip(self.revs(), cx),
+                                false => crate::chrome::chip(self.revs(), muted),
+                            })
                             .when_some(message, |d, message| {
                                 d.cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.toggle_message(cx)))
@@ -5029,7 +5032,7 @@ impl Render for DiffView {
                                             .build(window, cx)
                                     })
                             })
-                            .when(commits > 1 && self.pr.full_range.is_none(), |d| {
+                            .when(one_by_one, |d| {
                                 d.cursor_pointer()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         let result = this.step_commit(1, window, cx);
@@ -5044,46 +5047,55 @@ impl Render for DiffView {
                                     })
                             })
                     }))
-                    .when(self.files.len() > 1 || all, |d| {
-                        d.child(
-                            Button::new("all-files")
-                                .debug_selector(|| "all-files".into())
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::GalleryVertical)
-                                .selected(all)
-                                .tooltip_with_action(
-                                    "All files in one scroll",
-                                    &crate::ToggleAllFiles,
-                                    context,
+                    .child(
+                        crate::chrome::group(cx)
+                            .when(self.files.len() > 1 || all, |d| {
+                                d.child(
+                                    Button::new("all-files")
+                                        .debug_selector(|| "all-files".into())
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::GalleryVertical)
+                                        .selected(all)
+                                        .tooltip_with_action(
+                                            "All files in one scroll",
+                                            &crate::ToggleAllFiles,
+                                            context,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.toggle_all_files(cx)),
+                                        ),
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))),
-                        )
-                    })
-                    .child(
-                        Button::new("whitespace")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Pilcrow)
-                            .selected(self.ignore_whitespace)
-                            .tooltip_with_action(
-                                "Ignore whitespace",
-                                &crate::ToggleWhitespace,
-                                context,
+                            })
+                            .child(
+                                Button::new("whitespace")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Pilcrow)
+                                    .selected(self.ignore_whitespace)
+                                    .tooltip_with_action(
+                                        "Ignore whitespace",
+                                        &crate::ToggleWhitespace,
+                                        context,
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_whitespace(window, cx)
+                                    })),
                             )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_whitespace(window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("split")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Columns2)
-                            .selected(self.split)
-                            .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
+                            .child(
+                                Button::new("split")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Columns2)
+                                    .selected(self.split)
+                                    .tooltip_with_action(
+                                        "Side by side",
+                                        &crate::ToggleSplit,
+                                        context,
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_split(window, cx)
+                                    })),
                             ),
                     )
                     .children(viewed),

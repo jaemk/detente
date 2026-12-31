@@ -299,8 +299,8 @@ impl Workspace {
             Button::new(id)
                 .xsmall()
                 .map(|b| match runs.which == which {
-                    true => b.secondary().selected(true),
-                    false => b.ghost(),
+                    true => b.secondary().border_1().selected(true),
+                    false => b.outline(),
                 })
                 .label(which.name())
                 .debug_selector(move || id.into())
@@ -312,7 +312,7 @@ impl Workspace {
             .gap_1()
             .child(
                 Button::new("runs-here")
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .flex_none()
                     .label("This branch")
@@ -323,7 +323,7 @@ impl Workspace {
             )
             .child(
                 Button::new("runs-workflow")
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .min_w_0()
                     .label(match &runs.workflow {
@@ -338,7 +338,7 @@ impl Workspace {
             .child(div().flex_1())
             .child(
                 Button::new("runs-start")
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .flex_none()
                     .icon(IconName::Play)

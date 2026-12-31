@@ -375,7 +375,7 @@ impl RunTab {
             .child(
                 Button::new("run-page")
                     .small()
-                    .ghost()
+                    .outline()
                     .icon(IconName::ExternalLink)
                     .label("Open on GitHub")
                     .debug_selector(|| "run-page".into())

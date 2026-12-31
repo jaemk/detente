@@ -21,7 +21,8 @@ fetch brings only what is new and `git gc` keeps them; when the lists are read, 
 requests with no kept copy (ARCH-5), or closed with a copy over 30 days old, are removed
 (`detente_core::saved::prune`). The window shows it as a diff view
 (WORKSP-8) from the merge base to the head, under a header with its state, number, title,
-author, branches, and file and line counts; its description is the first card of the
+author, branches, and file and line counts (in this header and every view's, a button has a border, its own or
+that of its group, `chrome::group`, and what only informs has none); its description is the first card of the
 conversation (REVIEW-2), which opens with the pull request when it has one, so the diff starts
 under the header. Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). `detente review`
 without a pull request, and the MCP tool `list_pull_requests`, list the repository's open pull

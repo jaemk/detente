@@ -199,8 +199,8 @@ impl Workspace {
                     .debug_selector(move || format!("kept-search-{at}"))
                     .xsmall()
                     .map(|b| match shown == Some(search.trim()) {
-                        true => b.secondary().selected(true),
-                        false => b.ghost(),
+                        true => b.secondary().border_1().selected(true),
+                        false => b.outline(),
                     })
                     .icon(IconName::Search)
                     .label(crate::truncate(&search, KEPT_CHARS))

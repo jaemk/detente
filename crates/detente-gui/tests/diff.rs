@@ -2928,6 +2928,21 @@ fn a_narrow_diff_keeps_its_files_name_and_buttons_in_view(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn revisions_that_lead_nowhere_are_not_drawn_as_a_button(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    git(dir.path(), &["commit", "-qam", "three"]);
+    let command = diff(dir.path(), "", Some("HEAD~2"), Some("HEAD"));
+    assert_eq!(run(cx, command), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(700.)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("revs").is_some());
+    assert!(vcx.debug_bounds("pressed-chip").is_none());
+}
+
+#[gpui::test]
 fn a_narrow_diff_says_only_whole_words_in_its_status_bar(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -2971,8 +2986,10 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.dispatch_action(detente_gui::MarkReviewed);
     vcx.run_until_parked();
-    // The revisions in the diff's header lead to it.
+    // The revisions in the diff's header lead to it, drawn as what is pressed.
     let revs = vcx.debug_bounds("revs").unwrap().center();
+    let pressed = vcx.debug_bounds("pressed-chip").unwrap();
+    assert!(pressed.contains(&revs), "{pressed:?}");
     vcx.simulate_click(revs, gpui::Modifiers::none());
     vcx.run_until_parked();
     let titles = vcx.update(|_, cx| {

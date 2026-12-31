@@ -774,7 +774,7 @@ impl Render for GraphView {
             )
             .child(
                 Button::new("graph-fetch")
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .label("Fetch")
                     .on_click(|_, window, cx| {

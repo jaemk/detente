@@ -1190,7 +1190,7 @@ impl DiffView {
     pub(super) fn actions_button(&self, cx: &mut Context<Self>) -> Button {
         let open = self.pr.actions_open;
         Button::new("pull-actions")
-            .ghost()
+            .outline()
             .small()
             .label("Actions")
             .icon(IconName::ChevronDown)

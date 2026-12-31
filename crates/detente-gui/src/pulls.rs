@@ -1843,7 +1843,7 @@ impl Workspace {
             .filter(|_| yours && !empty);
         if let (true, Some(search)) = (searched, &list.search) {
             let issues = list.tab == ListTab::Issues;
-            let states = h_flex().gap_1().children(
+            let states = crate::chrome::group(cx).children(
                 [
                     (Open::Open, "state-open", "Open"),
                     (Open::Closed, "state-closed", "Closed"),
@@ -1866,7 +1866,7 @@ impl Workspace {
                 .gap_1()
                 .child(
                     Button::new("filter-author")
-                        .ghost()
+                        .outline()
                         .xsmall()
                         .label("Author")
                         .debug_selector(|| "filter-author".into())
@@ -1877,7 +1877,7 @@ impl Workspace {
                 )
                 .child(
                     Button::new("filter-label")
-                        .ghost()
+                        .outline()
                         .xsmall()
                         .label("Label")
                         .debug_selector(|| "filter-label".into())
@@ -1887,7 +1887,7 @@ impl Workspace {
                 )
                 .child(
                     Button::new("filter-assigned")
-                        .ghost()
+                        .outline()
                         .xsmall()
                         .label("Assigned")
                         .debug_selector(|| "filter-assigned".into())
@@ -1900,7 +1900,7 @@ impl Workspace {
                 .when(!issues, |d| {
                     d.child(
                         Button::new("filter-draft")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .label("Draft")
                             .debug_selector(|| "filter-draft".into())
@@ -1963,7 +1963,7 @@ impl Workspace {
             let view = cx.entity().downgrade();
             let sort = Button::new("sort-search")
                 .debug_selector(|| "sort-search".into())
-                .ghost()
+                .outline()
                 .xsmall()
                 .icon(IconName::ArrowDownUp)
                 .label(sorted.map_or("Sorted", |(name, _)| name))
@@ -2126,8 +2126,8 @@ impl Workspace {
                         .xsmall()
                         .map(
                             |b| match for_you.concern == concern && !inbox && !searching {
-                                true => b.secondary().selected(true),
-                                false => b.ghost(),
+                                true => b.secondary().border_1().selected(true),
+                                false => b.outline(),
                             },
                         )
                         .label(label)
@@ -2140,8 +2140,8 @@ impl Workspace {
                 Button::new("show-inbox")
                     .xsmall()
                     .map(|b| match inbox {
-                        true => b.secondary().selected(true),
-                        false => b.ghost(),
+                        true => b.secondary().border_1().selected(true),
+                        false => b.outline(),
                     })
                     .label(list.inbox.label())
                     .tooltip("Your unread notifications on GitHub")

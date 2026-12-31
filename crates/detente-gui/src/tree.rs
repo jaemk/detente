@@ -1246,22 +1246,29 @@ impl Workspace {
                 .px_1()
                 .pt_1()
                 .child(
-                    Button::new("list-changes")
-                        .ghost()
-                        .xsmall()
-                        .label("Changes")
-                        .selected(!all)
-                        .tooltip("List the diff's changed files")
-                        .on_click(cx.listener(|this, _, _, cx| this.list_all_files(false, cx))),
-                )
-                .child(
-                    Button::new("list-files")
-                        .ghost()
-                        .xsmall()
-                        .label("Files")
-                        .selected(all)
-                        .tooltip("List the repository's files")
-                        .on_click(cx.listener(|this, _, _, cx| this.list_all_files(true, cx))),
+                    crate::chrome::group(cx)
+                        .child(
+                            Button::new("list-changes")
+                                .ghost()
+                                .xsmall()
+                                .label("Changes")
+                                .selected(!all)
+                                .tooltip("List the diff's changed files")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.list_all_files(false, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("list-files")
+                                .ghost()
+                                .xsmall()
+                                .label("Files")
+                                .selected(all)
+                                .tooltip("List the repository's files")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.list_all_files(true, cx)),
+                                ),
+                        ),
                 )
                 .child(div().flex_1())
                 // The header of the files has them too.

@@ -212,8 +212,7 @@ impl DiffView {
             ),
             false => ("Previous commit", "Next commit"),
         };
-        let steps = h_flex()
-            .flex_none()
+        let steps = crate::chrome::group(cx)
             .child(step(
                 "previous-commit",
                 false,
@@ -272,7 +271,7 @@ impl DiffView {
             let (root, rev) = (root.clone(), rev.clone());
             Button::new("whole-commit")
                 .debug_selector(|| "whole-commit".into())
-                .ghost()
+                .outline()
                 .xsmall()
                 .label("Whole commit")
                 .tooltip("Show everything the commit changed")
@@ -316,8 +315,11 @@ impl DiffView {
                 )
                 .children(made.ok().map(|at| crate::chrome::ago(&at)))
                 .children(whole)
-                .child(self.talk_button(cx))
-                .child(pull)
+                .child(
+                    crate::chrome::group(cx)
+                        .child(self.talk_button(cx))
+                        .child(pull),
+                )
                 .into_any_element(),
         )
     }
