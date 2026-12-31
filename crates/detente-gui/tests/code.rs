@@ -3526,6 +3526,38 @@ fn vim_keys_that_are_no_command_end_the_operator(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_a_count_that_cannot_be_met_does_nothing(cx: &mut TestAppContext) {
+    let source = "one \"two\" x\n\n  three\nfour\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 1);
+    for keys in [
+        "3 }", "3 {", "d 3 }", "d 2 {", "d 4 i p", "d 3 a p", "c 4 i p",
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(text(&view, cx), source, "{keys}");
+        assert_eq!(cursor(&view, cx), (0, 1), "{keys}");
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.vim_mode(cx), Some("NORMAL"), "{keys}")
+        });
+    }
+    // A macro ends at one, as at any motion that fails.
+    cx.simulate_keystrokes("q a 3 } x q");
+    assert_eq!(text(&view, cx), source.replacen("one", "oe", 1));
+    cx.simulate_keystrokes("u @ a");
+    assert_eq!(text(&view, cx), source, "x is not done");
+
+    cx.simulate_keystrokes("g g d a \"");
+    assert_eq!(text(&view, cx), source.replacen("\"two\" ", "", 1));
+    // Lines with nothing left in them go, and are put back as lines.
+    cx.simulate_keystrokes("u j j ^ d 2 e");
+    assert_eq!(text(&view, cx), "one \"two\" x\n\n");
+    cx.simulate_keystrokes("g g shift-p");
+    assert_eq!(text(&view, cx), "  three\nfour\none \"two\" x\n\n");
+    cx.simulate_keystrokes("j j 3 shift-j");
+    assert_eq!(text(&view, cx), "  three\nfour\none \"two\" x\n");
+    assert_eq!(cursor(&view, cx), (2, 10));
+}
+
+#[gpui::test]
 fn vim_a_sequence_waits_for_the_rest_of_it(cx: &mut TestAppContext) {
     let source = "foo bar baz\n";
     let (_dir, view, cx) = vim_on_text(cx, source, 0);

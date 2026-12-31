@@ -127,7 +127,7 @@ Block visual mode (`ctrl-v`) selects the same columns on each line between the c
 | `gc` | comment the lines out, or back in when all are (`gcc` the cursor's line) |
 | `=` | indent the lines from the line above and their brackets (`==` the cursor's line) |
 
-An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Any other key ends it, and does nothing itself; so do keys that begin a command and do not end one (`gx`). Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
+An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Any other key ends it, and does nothing itself; so do keys that begin a command and do not end one (`gx`). It also does nothing with a count that cannot be met (`d3}` with two paragraphs left). A deletion over more than a line that leaves only blanks takes those lines whole, as in vim. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
 
 `gc` knows comments by file extension (`//`, `#`, `--`, `;`, `%`, `"`, and `/* */` or `<!-- -->` around the line for CSS, HTML, XML, and Markdown); other files say so in the status line. `=` does not know a language's rules: each line gets the indentation of the line above it, a level more after an opening bracket and a level less before a closing one.
 
@@ -137,9 +137,9 @@ An operator works on what the motion, search, mark, or text object typed after i
 |------|--------|
 | `iw`, `aw` | the word (or punctuation, or blanks); `aw` with the blanks after it, or on a blank the word after those |
 | `iW`, `aW` | the same of a run of non-blank characters (`a.b` is one) |
-| `i" a"`, `i' a'`, `` i` a` `` | the string around the cursor in its line, else the next; `a` with its quotes |
+| `i" a"`, `i' a'`, `` i` a` `` | the string around the cursor in its line, else the next; `a` with its quotes and the blanks after it, else before; `2i"` with its quotes only |
 | `i( a(` (`ib ab`), `i{ a{` (`iB aB`), `i[ a[`, `i< a<` | inside the brackets around the cursor, or with them; a count goes further out. With none around it, the next ones after it, in its line or below |
-| `ip`, `ap` | the paragraph's whole lines (or the blank lines'); `ap` with the blank lines after it |
+| `ip`, `ap` | the paragraph's whole lines (or the blank lines'); `ap` with the blank lines after it, else before |
 | `it`, `at` | inside the XML or HTML element around the cursor, or with its tags; a count goes further out |
 
 ### Delete and change

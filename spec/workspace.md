@@ -1072,9 +1072,10 @@ wait for the rest without a time limit (`CodeView::vim_wait`), unless they are a
 visual mode (which selects them): `iw` and `aw` (a word, run of punctuation, or blanks; `aw` with
 the blanks after, else before, or on a blank with the word after; as many as the count, over line ends
 too), `iW` and `aW` (the same with punctuation in the word), `i" a" i' a' i` a`` (the string around the cursor in its line,
-else the next; inside, or with its quotes), and `i( a( ib ab`, `i{ a{ iB aB`, `i[ a[`, and
+else the next; inside, or with its quotes and the blanks after it, else before; `2i"` with its quotes), and `i( a( ib ab`, `i{ a{ iB aB`, `i[ a[`, and
 `i< a<` (the brackets around the cursor, nested, the count's pair out, else the next after it; inside, or
-with them; `vim::object_range`). In a visual mode with more than a character selected `iw aw` take the next words
+with them; `vim::object_range`). A count that cannot be met fails (`vim::motion_fails`), and a deletion over
+more than a line that leaves only blanks takes whole lines (`vim::motion_range`, `vim::operator_object`). In a visual mode with more than a character selected `iw aw` take the next words
 too, with more than a line `ip ap` the next paragraphs, and `a(` and `at` selected the ones around them
 (`vim::select_object`).
 

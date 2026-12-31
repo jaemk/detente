@@ -43,8 +43,7 @@ impl EventEmitter<RunTestAt> for CodeView {}
 
 /// The declarations `line` is in, outermost first.
 fn around(symbols: &[Symbol], line: usize) -> Vec<&Symbol> {
-    let holds = |symbol: &&Symbol| (symbol.line..=symbol.end).contains(&line);
-    symbols.iter().filter(holds).collect()
+    symbols.iter().filter(|s| s.holds(line)).collect()
 }
 
 impl CodeView {

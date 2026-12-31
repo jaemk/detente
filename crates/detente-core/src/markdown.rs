@@ -133,6 +133,7 @@ pub(crate) fn sections(text: &str) -> Vec<Symbol> {
         found.push(Symbol {
             line,
             column: before.chars().count(),
+            start: line,
             end: last,
             kind: KINDS[level.clamp(1, 6) - 1],
             name,

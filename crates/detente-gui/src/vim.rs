@@ -1889,7 +1889,7 @@ impl CodeView {
                 | Motion::LineOn
                 | Motion::Column
         );
-        if to == at && !there {
+        if to == at && (!there || vim::motion_fails(&text, at, motion, count)) {
             self.vim_beep(cx);
         }
         // `j` and `k` keep the column they started in, past shorter lines, and `$` the end.
@@ -3031,24 +3031,10 @@ impl CodeView {
         let Some((operator, _)) = waiting else {
             return;
         };
-        let Some(range) = vim::object_range(&text, at, object, around, count) else {
+        let Some((range, line)) = vim::operator_object(&text, at, object, around, count, operator)
+        else {
             self.vim_beep(cx);
             return;
-        };
-        // An inner block of whole lines is taken as lines, as vim's exclusive rule makes it.
-        let line = match object {
-            vim::Object::Pair(..) => !around && vim::whole_lines_in(&text, &range),
-            vim::Object::Word | vim::Object::BigWord => {
-                operator == Operator::Delete && vim::takes_lines(&text, &range)
-            }
-            _ => object.linewise(),
-        };
-        let range = match line {
-            true => {
-                let last = vim::last_in(&text, object, &range);
-                vim::line_range(&text, range.start, last, operator)
-            }
-            false => range,
         };
         self.vim_operate(operator, &text, range, line, window, cx);
     }

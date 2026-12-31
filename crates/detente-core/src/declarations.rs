@@ -99,7 +99,7 @@ impl Version {
 
     /// The innermost declaration of the line `line`.
     fn holding(&self, line: usize) -> Option<usize> {
-        (self.symbols.iter()).rposition(|s| (s.line..=s.end).contains(&line))
+        self.symbols.iter().rposition(|s| s.holds(line))
     }
 }
 
@@ -414,6 +414,7 @@ fn parsed(language: &str, text: &str) -> Option<Vec<Symbol>> {
             symbols.push(Symbol {
                 line: start.row,
                 column: line.chars().count(),
+                start: node.start_position().row,
                 end: last_line(node),
                 kind,
                 name,
@@ -493,6 +494,12 @@ fn declared<'t>(
                 .or_else(|| at.named_child(0).filter(|_| wraps_name(at)))
             {
                 at = inner;
+            }
+            // `typedef struct a { .. } a;` is one declaration.
+            let of_type = field("type").filter(|t| t.child_by_field_name("body").is_some());
+            let named = of_type.and_then(|t| t.child_by_field_name("name"));
+            if named.is_some_and(|name| of(name) == of(at)) {
+                return None;
             }
             at
         }
@@ -814,6 +821,35 @@ using Id = int;
         // As deep as it is long.
         let deep = format!("const A: u32 = {}1;\nfn b() {{}}\n", "1 + ".repeat(50_000));
         assert_eq!(names("a.rs", &deep), ["A", "b"]);
+    }
+
+    #[test]
+    fn a_typedef_has_the_lines_of_its_struct() {
+        let old = "\
+typedef struct {
+  int a;
+  int b;
+} plain;
+typedef struct same {
+  int c;
+} same;
+";
+        assert_eq!(
+            listed("a.c", old),
+            ["3-3:2 typedef plain", "4-6:15 struct same"]
+        );
+        let new = old.replace("int b", "long b").replace("int c", "long c");
+        let found = in_diff(Path::new("a.c"), &Diff::lines(old, &new)).changed;
+        let found: Vec<_> = (found.iter())
+            .map(|e| (e.kind, e.name.as_str(), e.within.len(), e.how, e.additions))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("typedef", "plain", 0, How::Changed, 1),
+                ("struct", "same", 0, How::Changed, 1)
+            ]
+        );
     }
 
     #[test]

@@ -96,6 +96,8 @@ pub struct Symbol {
     pub line: usize,
     /// Of the name, 0-based, in chars.
     pub column: usize,
+    /// The first line it takes, 0-based: before its name's for C's `typedef struct { .. } Name;`.
+    pub start: usize,
     /// The last line it takes, 0-based.
     pub end: usize,
     /// The keyword declaring it: `fn`, `struct`, `class`, ...
@@ -107,6 +109,11 @@ pub struct Symbol {
 }
 
 impl Symbol {
+    /// Whether the line `line` is one of its.
+    pub fn holds(&self, line: usize) -> bool {
+        (self.start..=self.end).contains(&line)
+    }
+
     /// Where its name is, in the file at `path`.
     fn at(&self, path: &std::path::Path) -> Location {
         Location {
@@ -194,6 +201,7 @@ pub(crate) fn outline_lines(text: &str) -> Vec<Symbol> {
         symbols.push(Symbol {
             line,
             column,
+            start: line,
             end: line,
             kind,
             name,
@@ -571,6 +579,7 @@ impl Repo {
             let declared = declared.map(|(column, kind, name)| Symbol {
                 line,
                 column,
+                start: line,
                 end: line,
                 kind,
                 name,
