@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-30
+
 ### Fixed
 
 - The outline of a Markdown file shows a link in a heading by its text when the link is defined elsewhere in the file, as
@@ -16,8 +18,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `typedef struct Name { ... } Name;` is in the outline once.
 - Vim keys, where they did something else than vim:
   - `J` with a count puts a space between two lines with an empty one between them.
-  - `{`, `}`, `ip`, `ap`, and `$` do nothing with a count that cannot be met (`d3}` with two paragraphs left), and
-    `2ap` takes two paragraphs.
+  - `{`, `}`, `ip`, and `ap` do nothing with a count that cannot be met (`d3}` with two paragraphs left), nor does `$`
+    with a count on the last line. `2ap` takes two paragraphs.
   - `dge` at the start of the file deletes nothing.
   - A deletion over more than a line that leaves only blanks takes those lines.
   - `da"` takes the blanks after the string, else before it, and `di"` with a count its quotes.
