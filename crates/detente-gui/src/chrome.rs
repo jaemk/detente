@@ -566,6 +566,40 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> gpui::Div {
         .child(text.into())
 }
 
+/// A [`chip`] that is pressed: with the border a button has, which one that only informs has not.
+pub(crate) fn pressed_chip(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    div()
+        .debug_selector(|| "pressed-chip".into())
+        .flex_none()
+        .px(px(6.))
+        .rounded(theme.radius)
+        .text_xs()
+        .border_1()
+        .border_color(theme.input)
+        .text_color(theme.foreground)
+        .cursor_pointer()
+        .hover(|d| d.bg(cx.theme().secondary_hover))
+        .child(text.into())
+}
+
+/// A box around the buttons of a header that belong together, and what is said between them. A button
+/// with words alone has a border of its own (`outline`), so that it does not read as something said.
+pub(crate) fn group(cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    h_flex()
+        .flex_none()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.input)
+}
+
+/// A line between the parts of a header.
+pub(crate) fn separator(cx: &App) -> gpui::Div {
+    let border = cx.theme().border;
+    div().flex_none().w(px(1.)).h(px(16.)).mx_1().bg(border)
+}
+
 /// A fill of `share` of `color`, one of the theme's for what is good, bad, or to be seen. In the light
 /// theme these are dark, for text to read well in, and a fill of one as dark would be dull.
 pub fn tint(color: Hsla, share: f32) -> Hsla {

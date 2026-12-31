@@ -2495,6 +2495,17 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
 
     // Those assigned to the viewer, or mentioning them, list there too, and those they reviewed.
     let reviewed = "reviewed-by:@me -author:@me -review-requested:@me";
+    let places = |vcx: &mut VisualTestContext| {
+        [
+            "concern-review",
+            "concern-reviewed",
+            "concern-opened",
+            "concern-mentioned",
+            "show-inbox",
+        ]
+        .map(|id| vcx.debug_bounds(id).expect("a choice"))
+    };
+    let placed = places(vcx);
     for (button, qualifiers, first) in [
         ("concern-opened", "author:@me", "#3 Fix tool"),
         ("concern-reviewed", reviewed, "#4 Fix else"),
@@ -2509,6 +2520,7 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
         let query = format!("is:pr is:open {qualifiers} archived:false sort:updated-desc");
         assert_eq!(last, Some(query));
         assert!(rows(vcx) == (ListTab::ForYou, both.clone(), 2));
+        assert_eq!(places(vcx), placed, "choosing one moved a button");
         // Those pushed to since the review come first, and say so.
         let pushed = ["pushed-3", "pushed-4"].map(|chip| vcx.debug_bounds(chip).is_some());
         assert_eq!(pushed, [false, qualifiers == reviewed]);

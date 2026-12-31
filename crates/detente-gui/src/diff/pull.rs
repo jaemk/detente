@@ -1875,7 +1875,7 @@ impl DiffView {
             let view = view.clone();
             let commits = (commits > 0).then(|| {
                 let button = Button::new("pull-commits")
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .when(!words, |b| b.icon(IconName::GitCommitHorizontal))
                     .label(said(commits, "commit"))
@@ -1971,8 +1971,7 @@ impl DiffView {
                     }))
             };
             let steps = (self.commits().len() > 1).then(|| {
-                h_flex()
-                    .flex_none()
+                crate::chrome::group(cx)
                     .child(step(
                         "previous-commit",
                         -1,
@@ -2001,7 +2000,7 @@ impl DiffView {
                     .children(steps)
                     .child(
                         Button::new("all-changes")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .label("All changes")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -2038,7 +2037,7 @@ impl DiffView {
                 };
                 Button::new("since-review")
                     .debug_selector(|| "since-review".into())
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .label(label)
                     .disabled(unready.is_some() || none)
@@ -2052,7 +2051,7 @@ impl DiffView {
                 let files = crate::activity::counted(since.files, "file");
                 Button::new("since-left")
                     .debug_selector(|| "since-left".into())
-                    .ghost()
+                    .outline()
                     .xsmall()
                     .label(format!("{files} changed since you were here"))
                     .tooltip(format!(
@@ -2067,16 +2066,17 @@ impl DiffView {
                 .then(|| h_flex().gap_2().children(review).children(left))
         };
         let messages = self.header_messages(cx);
+        let [threads, talk, page] = std::array::from_fn(|_| crate::chrome::group(cx));
         let url = pull.url.clone();
         let github = Button::new("open-on-github")
             .ghost()
-            .small()
+            .xsmall()
             .icon(IconName::ExternalLink)
             .tooltip(format!("Open {url}"))
             .on_click(move |_, _, cx| cx.open_url(&url));
         let refresh = Button::new("refresh-pull")
             .ghost()
-            .small()
+            .xsmall()
             .icon(IconName::RefreshCw)
             .loading(self.pr.refreshing)
             .disabled(self.pr.refreshing)
@@ -2089,7 +2089,7 @@ impl DiffView {
             Button::new("edit-pull")
                 .debug_selector(|| "edit-pull".into())
                 .ghost()
-                .small()
+                .xsmall()
                 .icon(IconName::Pencil)
                 .selected(self.pr.editing_pull)
                 .tooltip("Edit the title and description")
@@ -2162,13 +2162,12 @@ impl DiffView {
                     .child(
                         h_flex()
                             .flex_none()
-                            .gap_0p5()
+                            .gap_2()
                             .when(!unread, |d| {
-                                d.child(threads_button).children(arrows).child(conversation)
+                                d.child(threads.child(threads_button).children(arrows))
+                                    .child(talk.child(conversation))
                             })
-                            .child(refresh)
-                            .child(github)
-                            .children(edit)
+                            .child(page.child(refresh).child(github).children(edit))
                             .when(!unread, |d| d.child(actions).child(review)),
                     ),
             )

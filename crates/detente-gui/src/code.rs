@@ -4107,7 +4107,7 @@ impl CodeView {
                 |d| {
                     d.child(
                         Button::new("show-image")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .label(match self.drawn {
                                 Some(_) => "Show Text",
@@ -4121,7 +4121,7 @@ impl CodeView {
                 d.child(
                     Button::new("show-preview")
                         .debug_selector(|| "show-preview".into())
-                        .ghost()
+                        .outline()
                         .xsmall()
                         .label(match self.previewing() {
                             true => "Show Text",

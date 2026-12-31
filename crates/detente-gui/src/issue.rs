@@ -1997,7 +1997,7 @@ impl Workspace {
             .or_else(|| shown.repository.as_ref().map(page));
         let back = shown.tab.is_none().then(|| {
             Button::new("issue-back")
-                .ghost()
+                .outline()
                 .xsmall()
                 .icon(IconName::ChevronLeft)
                 .label("Issues")

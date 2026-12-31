@@ -190,7 +190,7 @@ pub fn error_line(id: &'static str, error: &str, page: Option<String>, cx: &App)
         let id = SharedString::from(format!("{id}-page"));
         Button::new(id.clone())
             .debug_selector(move || id.to_string())
-            .ghost()
+            .outline()
             .xsmall()
             .label("Open on GitHub")
             .on_click(move |_, _, cx| cx.open_url(&url))

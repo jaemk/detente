@@ -1566,18 +1566,27 @@ impl ConflictView {
     /// Each button's tooltip shows its key.
     fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        let muted = theme.muted_foreground;
         let context = Some(crate::CONFLICTS_CONTEXT);
         let button = |id: &'static str, tip: &'static str, action: Box<dyn gpui::Action>| {
             Button::new(id)
-                .ghost()
                 .small()
                 .tooltip_with_action(tip, &*action, context)
                 .on_click(move |_, window, cx| {
                     window.dispatch_action(action.boxed_clone(), cx);
                 })
         };
-        let separator = || div().flex_none().w(px(1.)).h(px(16.)).mx_1().bg(border);
+        let separator = || crate::chrome::separator(cx);
+        let group = || crate::chrome::group(cx);
+        // The next step is filled, with a border too so that it keeps its width. The others only
+        // have a border.
+        let step = |b: Button, next: bool| {
+            if next {
+                b.primary().border_1()
+            } else {
+                b.outline()
+            }
+        };
         // The current conflict's choice, shown chosen in the control.
         let chosen = self.cursor.and_then(|c| {
             match self.session.files.get(c.file)?.regions.get(c.region)? {
@@ -1598,57 +1607,52 @@ impl ConflictView {
                 .get(self.file)
                 .is_some_and(|f| f.open().count() == 0);
         // What the result takes for the current conflict, as one segmented control.
-        let take = h_flex()
-            .gap(px(2.))
-            .p(px(1.))
-            .rounded_md()
-            .border_1()
-            .border_color(border)
-            .children(
-                [
-                    (
-                        "ours",
-                        "Ours",
-                        "Take ours",
-                        Choice::Ours,
-                        Box::new(AcceptOurs) as Box<dyn gpui::Action>,
-                    ),
-                    (
-                        "theirs",
-                        "Theirs",
-                        "Take theirs",
-                        Choice::Theirs,
-                        Box::new(AcceptTheirs),
-                    ),
-                    (
-                        "ours-theirs",
-                        "Ours + theirs",
-                        "Take ours, then theirs",
-                        Choice::OursThenTheirs,
-                        Box::new(AcceptOursThenTheirs),
-                    ),
-                    (
-                        "theirs-ours",
-                        "Theirs + ours",
-                        "Take theirs, then ours",
-                        Choice::TheirsThenOurs,
-                        Box::new(AcceptTheirsThenOurs),
-                    ),
-                    (
-                        "base",
-                        "Base",
-                        "Take the base",
-                        Choice::Base,
-                        Box::new(AcceptBase),
-                    ),
-                ]
-                .map(|(id, label, tip, choice, action)| {
-                    button(id, tip, action)
-                        .xsmall()
-                        .label(label)
-                        .selected(chosen.as_ref() == Some(&choice))
-                }),
-            );
+        let take = group().gap(px(2.)).p(px(1.)).children(
+            [
+                (
+                    "ours",
+                    "Ours",
+                    "Take ours",
+                    Choice::Ours,
+                    Box::new(AcceptOurs) as Box<dyn gpui::Action>,
+                ),
+                (
+                    "theirs",
+                    "Theirs",
+                    "Take theirs",
+                    Choice::Theirs,
+                    Box::new(AcceptTheirs),
+                ),
+                (
+                    "ours-theirs",
+                    "Ours + theirs",
+                    "Take ours, then theirs",
+                    Choice::OursThenTheirs,
+                    Box::new(AcceptOursThenTheirs),
+                ),
+                (
+                    "theirs-ours",
+                    "Theirs + ours",
+                    "Take theirs, then ours",
+                    Choice::TheirsThenOurs,
+                    Box::new(AcceptTheirsThenOurs),
+                ),
+                (
+                    "base",
+                    "Base",
+                    "Take the base",
+                    Choice::Base,
+                    Box::new(AcceptBase),
+                ),
+            ]
+            .map(|(id, label, tip, choice, action)| {
+                button(id, tip, action)
+                    .ghost()
+                    .xsmall()
+                    .label(label)
+                    .selected(chosen.as_ref() == Some(&choice))
+            }),
+        );
         // A narrow tab wraps it, so that no button is out of reach.
         h_flex()
             .min_h(px(36.))
@@ -1661,19 +1665,29 @@ impl ConflictView {
                     "Apply every obvious resolution",
                     Box::new(MagicWand),
                 )
+                .outline()
                 .icon(IconName::WandSparkles)
                 .label("Magic wand"),
             )
             .child(separator())
             .child(
-                button("previous", "Previous conflict", Box::new(PreviousConflict))
-                    .icon(IconName::ChevronUp),
-            )
-            .child(
-                button("next", "Next conflict", Box::new(NextConflict)).icon(IconName::ChevronDown),
+                group()
+                    .child(
+                        button("previous", "Previous conflict", Box::new(PreviousConflict))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ChevronUp),
+                    )
+                    .child(
+                        button("next", "Next conflict", Box::new(NextConflict))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ChevronDown),
+                    ),
             )
             .child(
                 button("show-base", "Show the merge base", Box::new(ToggleBase))
+                    .outline()
                     .icon(IconName::GitCommitHorizontal)
                     .label("Base")
                     .selected(self.show_base),
@@ -1681,37 +1695,49 @@ impl ConflictView {
             .child(separator())
             .child(div().text_xs().text_color(muted).child("Take"))
             .child(take)
-            .child(button("reopen", "Reopen the conflict", Box::new(Reopen)).icon(IconName::Undo2))
+            .child(
+                button("reopen", "Reopen the conflict", Box::new(Reopen))
+                    .outline()
+                    .icon(IconName::Undo2),
+            )
             .child(
                 button("undo", "Undo the last choice", Box::new(UndoChoice))
+                    .outline()
                     .label("Undo")
                     .disabled(self.undo.is_empty()),
             )
             .child(separator())
             .child(
-                button("edit", "Edit the result", Box::new(EditResult))
-                    .icon(IconName::Pencil)
-                    .debug_selector(|| "edit-result".into())
-                    // Not by the action, which a button with the focus does not take.
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.edit(window, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                button(
-                    "edit-whole",
-                    "Edit the file's whole result",
-                    Box::new(EditWholeResult),
-                )
-                .icon(IconName::FileCode)
-                .selected(whole)
-                .debug_selector(|| "edit-whole".into()),
+                group()
+                    .child(
+                        button("edit", "Edit the result", Box::new(EditResult))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Pencil)
+                            .debug_selector(|| "edit-result".into())
+                            // Not by the action, which a button with the focus does not take.
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.edit(window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button(
+                            "edit-whole",
+                            "Edit the file's whole result",
+                            Box::new(EditWholeResult),
+                        )
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::FileCode)
+                        .selected(whole)
+                        .debug_selector(|| "edit-whole".into()),
+                    ),
             )
             .child(
                 self.asking(
                     button("resolved", "Mark the file resolved", Box::new(MarkResolved))
-                        .when(ready, |b| b.primary())
+                        .map(|b| step(b, ready))
                         .icon(IconName::Check)
                         .label("Mark resolved"),
                     self.overwrite == Some(self.file) || self.markers == Some(self.file),
@@ -1724,6 +1750,7 @@ impl ConflictView {
                     .child(
                         self.asking(
                             button("take-stash-out", title, Box::new(TakeStashOut))
+                                .outline()
                                 .icon(IconName::Undo2)
                                 .label("Take the stash back out")
                                 .debug_selector(|| "take-stash-out".into()),
@@ -1749,7 +1776,7 @@ impl ConflictView {
                         )
                         // The next step only once every conflict is settled, and not when
                         // nothing is left of the commit.
-                        .when(open == 0 && !self.nothing_left, |b| b.primary())
+                        .map(|b| step(b, open == 0 && !self.nothing_left))
                         .debug_selector(|| "continue".into())
                         .icon(IconName::Play)
                         .label("Continue"),
@@ -1758,7 +1785,7 @@ impl ConflictView {
                         bar.child(
                             self.asking(
                                 button("skip", "Skip this commit", Box::new(SkipOperation))
-                                    .when(self.nothing_left, |b| b.primary())
+                                    .map(|b| step(b, self.nothing_left))
                                     .icon(IconName::SkipForward)
                                     .label("Skip"),
                                 self.confirming == Some(Asked::Step(Step::Skip)),
@@ -1768,6 +1795,7 @@ impl ConflictView {
                     .child(
                         self.asking(
                             button("abort", "Abort the operation", Box::new(AbortOperation))
+                                .outline()
                                 .debug_selector(|| "abort".into())
                                 .icon(IconName::Ban)
                                 .label("Abort"),
