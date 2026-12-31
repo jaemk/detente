@@ -12,6 +12,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in `## [1.0.0]`, and leaves out such pictures. `#anchor` leads to those headings.
 - A heading in a list has its own level in the outline.
 - detente said at its start that it had crashed when it had only shown a comment its Markdown parser fails on.
+- A change to a field of C's `typedef struct { ... } Name;` is listed under `Name`, and the path bar names it there.
+  `typedef struct Name { ... } Name;` is in the outline once.
+- Vim keys, where they did something else than vim:
+  - `J` with a count puts a space between two lines with an empty one between them.
+  - `{`, `}`, `ip`, `ap`, and `$` do nothing with a count that cannot be met (`d3}` with two paragraphs left), and
+    `2ap` takes two paragraphs.
+  - `dge` at the start of the file deletes nothing.
+  - A deletion over more than a line that leaves only blanks takes those lines.
+  - `da"` takes the blanks after the string, else before it, and `di"` with a count its quotes.
 
 ## [0.21.2] - 2026-12-30
 
