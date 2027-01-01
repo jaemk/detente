@@ -105,12 +105,17 @@ fn the_settings_file_is_read_again_when_it_changes(cx: &mut TestAppContext) {
         "no file is the defaults"
     );
     assert_eq!(mode(cx), ThemeMode::Light);
+    let blinks = |cx: &mut TestAppContext| {
+        cx.update(|cx| Theme::global(cx).cursor_blink.idle_timeout().is_some())
+    };
+    assert!(blinks(cx), "a text cursor left alone does not draw forever");
 
     write(&path, "theme = \"dark\"\nraise = false\n", 1000);
     assert!(cx.update(settings::reload));
     let read = cx.update(|cx| settings::settings(cx));
     assert_eq!((read.theme, read.raise), (ThemeChoice::Dark, false));
     assert_eq!(mode(cx), ThemeMode::Dark);
+    assert!(blinks(cx));
     assert!(
         !cx.update(settings::reload),
         "an unchanged file is not read"

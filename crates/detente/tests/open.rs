@@ -168,7 +168,6 @@ fn diff_ranges_name_both_revisions() {
     };
     git(&["checkout", "-qb", "main"]);
     git(&["commit", "-qm", "base", "--allow-empty"]);
-    let base = git(&["rev-parse", "HEAD"]);
     git(&["checkout", "-qb", "topic"]);
     git(&["commit", "-qm", "topic", "--allow-empty"]);
     git(&["checkout", "-q", "main"]);
@@ -204,7 +203,8 @@ fn diff_ranges_name_both_revisions() {
         sent,
         [
             both("main", "topic"),
-            both(&base, "topic"),
+            // The app finds where topic left it, and follows that.
+            both("main...", "topic"),
             both("HEAD", "topic"),
             both("topic", "HEAD"),
         ]

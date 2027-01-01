@@ -76,7 +76,8 @@ the acceptance suite's `staging`.
 
 Commit the index with a message; amend; sign-off and signing follow git config.
 
-Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
+Built: a box under the list of a work tree diff's changed files says the branch the commit goes to, or that
+it goes to none (`StagingState::branch`), and holds the message (WriteCommit,
 alt-m, goes to it, from any view of the repository; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
 and, when it cannot, why. Amend gives the last commit's message to edit when none is written, and says when
 a remote's branch has that commit. It is for the commit it was ticked for (`staging::Amended`): when another one is the last,

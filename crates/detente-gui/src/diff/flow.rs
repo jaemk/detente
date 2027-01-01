@@ -142,7 +142,7 @@ impl DiffView {
         let doing = match self.begin(format!("Approved. {then}..."), cx) {
             Ok(doing) => doing,
             Err(why) => {
-                self.report(Err(format!("approved, but not merged: {why}")), cx);
+                self.fail(format!("approved, but not merged: {why}"), cx);
                 return;
             }
         };
@@ -276,7 +276,7 @@ impl DiffView {
             return Err(format!("no {what} is left to view"));
         }
         let done = format!("marked {} viewed", counted(left.len(), what));
-        if self.local() {
+        if self.keeps_marks() {
             for path in &left {
                 self.set_viewed(path, true, cx)?;
             }

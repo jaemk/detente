@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use detente_core::settings::{Choice, Color, Colors, Palette, Settings, ThemeChoice};
+use gpui::component::input::CursorBlink;
 use gpui::component::theme::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui::{
     Action, App, Global, Hsla, KeyBinding, KeyBindingContextPredicate, NoAction, Window,
@@ -323,6 +324,9 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     apply_fonts(cx);
 }
 
+/// How long a text cursor blinks with nothing typed.
+const CURSOR_BLINKS: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Sets the fonts the settings give (WORKSP-11): the code's family (the system's monospace one
 /// when empty) and size, and the window's (the code's family when empty). A family that is not
 /// installed is logged and kept in [`AppSettings::error`]; the text system then picks one.
@@ -359,6 +363,8 @@ fn apply_fonts(cx: &mut App) {
     theme.mono_font_family = code;
     theme.font_size = gpui::px(zoomed(font.size, zoom));
     theme.mono_font_size = gpui::px(zoomed(font.code_size, zoom));
+    // Each blink draws the window.
+    theme.cursor_blink = CursorBlink::default().with_idle_timeout(CURSOR_BLINKS);
     // Text views draw code with the kit's copy of these.
     Theme::sync_base(cx);
 }

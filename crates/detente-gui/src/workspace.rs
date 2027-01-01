@@ -2810,7 +2810,7 @@ impl Workspace {
             (entries, whole.in_use(shown.is_empty()))
         };
         if entries.is_empty() {
-            self.tell("the pull request's commits are not read yet", cx);
+            self.tell("its commits are not read yet", cx);
             return;
         }
         let entries = std::iter::once(all).chain(entries).collect();
@@ -2847,7 +2847,18 @@ impl Workspace {
         let from_review = shown.is_some_and(|diff| diff.since_reviewed);
         let root = repo.root().to_path_buf();
         let read = move || {
-            let branches = repo.branches().map_err(|e| e.to_string())?;
+            let mut branches = repo.branches().map_err(|e| e.to_string())?;
+            // What a branch is compared with most comes before the others, which are by date.
+            let (remotes, names) = repo.default_branches();
+            branches.sort_by_key(|branch| {
+                let name = branch.name.as_str();
+                let own = match names.is_empty() {
+                    true => matches!(name, "main" | "master"),
+                    false => names.iter().any(|of| of == name),
+                };
+                let of_remote = |of: &String| of.strip_prefix("refs/remotes/") == Some(name);
+                (!own, !remotes.iter().any(of_remote))
+            });
             let commits = repo.history(0, 50).map_err(|e| e.to_string())?;
             Ok((repo.last_reviewed_at(), branches, commits))
         };
@@ -3431,7 +3442,7 @@ impl Workspace {
     }
 
     /// [`Workspace::open_diff`], with the changed files and the first one's diff when they
-    /// were read already.
+    /// were read already. `base` is as it was asked for ([`DiffView::asked`]).
     #[allow(clippy::too_many_arguments)]
     pub fn open_diff_read(
         &mut self,
@@ -3446,26 +3457,22 @@ impl Workspace {
     ) -> Result<u64, String> {
         // One since the last review is one also when the work tree was marked again.
         let since_reviewed = read.as_ref().is_some_and(|read| read.since_reviewed);
+        let asked = (base.clone(), rev.clone());
         let existing = self.find_tab(pane, cx, |view, cx| {
             view.diff().is_some_and(|v| {
                 let v = v.read(cx);
                 v.pull.is_none()
                     && v.repo().root() == repo.root()
-                    && (v.base == base || since_reviewed && v.since_reviewed)
-                    && v.rev == rev
                     && v.scope == scope
+                    && (v.asked() == asked || since_reviewed && v.since_reviewed && v.rev.is_none())
             })
         });
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
                 if let Some(view) = view.diff() {
                     view.update(cx, |view, cx| match read {
-                        Some(read) if view.base != base => {
-                            view.start_from(base, Ok(read.files), window, cx);
-                            Ok(())
-                        }
                         Some(read) => {
-                            view.reload_with(read.files, window, cx);
+                            view.take_read(read, window, cx);
                             Ok(())
                         }
                         None => view.reload(window, cx),
@@ -3485,8 +3492,7 @@ impl Workspace {
                     base: base.clone(),
                     rev: rev.clone(),
                 };
-                let view =
-                    cx.new(|cx| DiffView::with_read(repo, scope, base, rev, read, window, cx));
+                let view = cx.new(|cx| DiffView::with_read(repo, scope, rev, read, window, cx));
                 self.follow_diff(&view, window, cx);
                 let view = View::Diff(view);
                 match self.fill_waiting(pane, cx, |what| *what == asked, &view) {
@@ -3907,7 +3913,7 @@ impl Workspace {
                 let described = !pull.body.trim().is_empty();
                 let (repository, number) = (pull.repository.clone(), pull.number);
                 let view = cx.new(|cx| {
-                    let mut view = DiffView::with_read(repo, None, base, rev, read, window, cx);
+                    let mut view = DiffView::with_read(repo, None, rev, read, window, cx);
                     view.set_pull(pull, window, cx);
                     view.pr.conversation = described;
                     view.recall(window, cx);
@@ -5924,7 +5930,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
                 );
             }
             if view.label.is_none()
-                && let Some(commit) = &view.commit
+                && let Some(commit) = view.own_commit()
                 && view.scope.is_none()
             {
                 return format!(
@@ -5941,7 +5947,8 @@ fn label(view: &View, cx: &gpui::App) -> String {
             if view.since_reviewed {
                 return format!("Since review ({scope})");
             }
-            format!("{scope} ({})", view.revs())
+            // What it is of first: that is what tells its tab from another.
+            format!("{} ({scope})", view.whole_revs())
         }
         View::Conflicts(view) => view.read(cx).label(),
         View::Issue(view) => {
@@ -6943,8 +6950,7 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, chosen: &crate::CompareWithRevision, window, cx| {
                     let crate::CompareWithRevision { root, rev } = chosen.clone();
-                    let base =
-                        move |repo: &Repo| repo.merge_base(&rev, "HEAD").map_err(|e| e.to_string());
+                    let base = move |_: &Repo| Ok(format!("{rev}..."));
                     let of = Some(Repo::at(root));
                     this.show_changes_then(of, base, |_, _, _| {}, window, cx)
                 }),

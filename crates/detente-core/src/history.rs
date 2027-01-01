@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::git::{Error, Repo};
+use crate::git::{Commit, Error, Repo};
 
 /// The ids of the tree with no files, in SHA-1 and SHA-256 repositories.
 const EMPTY_TREES: [&str; 2] = [
@@ -280,6 +280,34 @@ impl Repo {
         Ok(commits)
     }
 
+    /// The commits of `rev` that `base` does not have, oldest first, the newest 1000 at most; with
+    /// `path` those that changed something in it.
+    pub fn commits_between(
+        &self,
+        base: &str,
+        rev: &str,
+        path: Option<&Path>,
+    ) -> Result<Vec<Commit>, Error> {
+        let range = format!("{base}..{rev}");
+        let within = path.map(literal);
+        let mut args = vec![
+            "log",
+            "-z",
+            "-n1000",
+            "--topo-order",
+            "--reverse",
+            "--no-show-signature",
+            Commit::FORMAT,
+            "--end-of-options",
+            &range,
+            "--",
+        ];
+        args.extend(within.as_deref());
+        let out = self.git(&args)?;
+        let out = String::from_utf8_lossy(&out);
+        Ok(out.split('\0').filter_map(Commit::read).collect())
+    }
+
     /// The base to diff commit `rev` from to show what it changed: its first parent, else
     /// the empty tree.
     pub fn parent_or_empty(&self, rev: &str) -> String {
@@ -426,6 +454,45 @@ mod tests {
         );
         let repo = Repo::discover(d).unwrap();
         (dir, repo)
+    }
+
+    #[test]
+    fn the_commits_between_two_are_oldest_first_and_names_have_ids() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        let at = "1000259200 +0000";
+        git(d, &["branch", "left"], at);
+        for (file, text) in [("x y.txt", "x\n"), ("z.txt", "z\n")] {
+            std::fs::write(d.join(file), text).unwrap();
+            git(d, &["add", "."], at);
+            git(d, &["commit", "-qm", file], at);
+        }
+        let subjects = |path: Option<&str>| -> Vec<String> {
+            let commits = repo.commits_between("left", "HEAD", path.map(Path::new));
+            let commits = commits.unwrap();
+            commits.iter().map(|c| c.subject().to_owned()).collect()
+        };
+        assert_eq!(subjects(None), ["x y.txt", "z.txt"]);
+        assert_eq!(subjects(Some("z.txt")), ["z.txt"]);
+        assert!(
+            repo.commits_between("HEAD", "left", None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(repo.commits_between("none", "left", None).is_err());
+
+        let names = [
+            "HEAD:x y.txt",
+            "left:x y.txt",
+            "HEAD:a\nb",
+            "HEAD^{commit}",
+            "none",
+        ];
+        let ids = repo.ids(&names.map(str::to_owned)).unwrap();
+        assert_eq!(ids.len(), names.len());
+        let known: Vec<bool> = ids.iter().map(Option::is_some).collect();
+        assert_eq!(known, [true, false, false, true, false]);
+        assert_eq!(ids[3], repo.head_id());
     }
 
     #[test]

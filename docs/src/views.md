@@ -21,11 +21,11 @@ A repository opened for the first time shows its merge conflicts, else its uncom
 
 Outside a repository, or with every tab closed, the window shows a welcome page: the pull requests on github.com that wait for your review, the repositories shown lately, and what to do in the one shown. Open Pull Request, Issue, or Link... on it takes a link or `OWNER/NAME#N`. Until a repository was opened it also signs you in to GitHub and has the line that connects an agent.
 
-Compare With..., or a click on the revisions over a work tree diff, lists the last commit, the last review, the branches, and the last 50 commits. The diff goes from where the chosen one and `HEAD` meet (their merge base) to the work tree, so a branch shows what you changed since you left it.
+Compare With..., or a click on the revisions over a work tree diff, lists the last commit, the last review, the branches, the default one first, and the last 50 commits. The diff goes from where the chosen one and `HEAD` meet (their merge base) to the work tree, so a branch shows what you changed since you left it. `detente diff main...` shows the commits alone, without what is not committed.
 
 ## Diff view
 
-The changed files are listed on the left, beside the diff of the selected one. Changes and Files over the list switch between it and the file tree. Removed lines are red and added lines green, with the changed words filled more. A diff of the work tree follows the files as they change and keeps your place.
+The changed files are listed on the left, beside the diff of the selected one. Changes and Files over the list switch between it and the file tree. Removed lines are red and added lines green, with the changed words filled more. A diff of the work tree follows the files as they change and keeps your place, and one between branches their commits. `f5` reads it again at once.
 
 ![A diff with removed lines in red, added lines in green, and the changed words filled more](images/diff.png)
 
@@ -39,7 +39,7 @@ The changed files are listed on the left, beside the diff of the selected one. C
 | `secondary-shift-o` | a list of the changed declarations, to filter by name |
 | `m` | where moved code came from, or went to |
 | `f6`, `shift-f6` | the next or previous unresolved thread of a pull request |
-| `f4`, `shift-f4` | the next or previous commit, from the diff of one or in a pull request |
+| `f4`, `shift-f4` | the next or previous commit, from the diff of one, in a pull request, or in a branch's diff |
 | `alt-f8`, `alt-shift-f8` | the next or previous problem a language server reports in the file |
 | `secondary-f`, then `f3` and `shift-f3` | text in the file, or with All files in the bar in every file of the diff |
 

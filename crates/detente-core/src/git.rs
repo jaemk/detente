@@ -463,6 +463,12 @@ impl Repo {
         Some(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
+    /// The branch checked out, also before its first commit; `None` when none is.
+    pub fn branch(&self) -> Option<String> {
+        let out = self.git(&["symbolic-ref", "--short", "-q", "HEAD"]).ok()?;
+        Some(String::from_utf8_lossy(&out).trim().to_owned())
+    }
+
     /// The files of the work tree that differ from the index or `HEAD`, untracked ones
     /// included, each with whether it is new (untracked or added). Both names of a rename are
     /// listed; a repository inside the work tree is not.
@@ -1283,6 +1289,25 @@ impl Repo {
         let git = git.args(args).envs(env.iter().copied());
         let out = output(git, Some(input)).map_err(|e| not_run(&self.root, &command, &e))?;
         finish(&self.root, command, out)
+    }
+
+    /// The id of what each of `names` is now, a revision (`main^{commit}`) or a file of one
+    /// (`main:a.rs`); `None` for one that is not there.
+    pub fn ids(&self, names: &[String]) -> Result<Vec<Option<String>>, Error> {
+        let mut asked = String::new();
+        for name in names {
+            // One a line, so a name with a line break is asked for as one that is not there.
+            asked.push_str(&name.replace('\n', "//"));
+            asked.push('\n');
+        }
+        let args = ["cat-file", "--batch-check=%(objectname)"];
+        let out = self.git_with(&args, &[], asked.as_bytes())?;
+        let out = String::from_utf8_lossy(&out);
+        // `NAME missing`, or `NAME ambiguous`.
+        let id = |line: &str| (!line.contains(' ')).then(|| line.to_owned());
+        let mut ids: Vec<_> = out.lines().map(id).collect();
+        ids.resize(names.len(), None);
+        Ok(ids)
     }
 
     /// The text of each of `paths` in revision `rev`, or in the work tree when `None`; `None`

@@ -1,7 +1,7 @@
 //! Hunks marked read (REVIEW-3), so a large file can be left half done: they are dimmed, and
 //! their lines count in the progress. A hunk is known by its lines, so it stays read when others
 //! change. A pull request's marks are kept beside its copy (`detente_core::saved`), a work tree
-//! diff's with its files marked viewed.
+//! or branch diff's with its files marked viewed.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ pub(super) type Marks = Rc<RefCell<Vec<ReadHunk>>>;
 #[derive(PartialEq, Eq, Hash)]
 enum Of {
     Pull(Repository, u64),
-    /// The work tree at a root, changed from a base.
+    /// The work tree at a root, or a revision of its repository, changed from a base.
     Tree(PathBuf, String),
 }
 
@@ -65,10 +65,11 @@ impl DiffView {
         }
     }
 
-    /// Whether the hunks shown can be marked read: those of a whole pull request, or of the
-    /// work tree.
+    /// Whether the hunks shown can be marked read: those of a whole pull request or branch, or of
+    /// the work tree.
     pub(super) fn marks_read(&self) -> bool {
-        self.local() || (self.pull.is_some() && self.pr.full_range.is_none())
+        let whole = self.pr.full_range.is_none();
+        self.local() || whole && (self.pull.is_some() || self.between())
     }
 
     /// Whether the user who read the shown file's changes has seen it as it is now: they are all
@@ -76,7 +77,7 @@ impl DiffView {
     pub(super) fn shows_whole(&self) -> bool {
         let to_head = |full: &(String, Option<String>)| full.1 == self.rev;
         self.marks_read()
-            || self.pull.is_none()
+            || self.pull.is_none() && !self.between()
             || (self.pr.since.is_some() && self.pr.full_range.as_ref().is_some_and(to_head))
     }
 
@@ -147,7 +148,10 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if !self.marks_read() {
-            return Err("only changes of a whole pull request or the work tree are marked".into());
+            return Err(
+                "only changes of a whole pull request, a branch, or the work tree are marked"
+                    .into(),
+            );
         }
         let at: Vec<_> = self.touched_hunks().collect();
         let Some((last, _)) = at.last() else {
@@ -189,7 +193,7 @@ impl DiffView {
 
     /// Keeps the marks on disk.
     fn keep_read(&mut self, cx: &mut Context<Self>) {
-        if self.local() {
+        if self.keeps_marks() {
             return self.keep_tree_marks(cx);
         }
         let dir = cx.try_global::<PullCopies>().and_then(|dir| dir.0.as_ref());

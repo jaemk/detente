@@ -6,6 +6,29 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A diff between two revisions, as `detente diff main...`, follows its branches: it is read again once one of them is at
+  another commit, and where the branch left `main` is found again. `f5` reads any diff again at once.
+- Files and changes of such a diff are marked viewed and read as those of the work tree and a pull request are.
+- The commits of such a diff are gone through one by one: `f4` and `shift-f4`, a click on the revisions in its header, and
+  the list of commits. All changes goes back to the whole.
+- The box for the commit message says which branch the commit goes to.
+
+### Changed
+
+- The tab and the header of a diff from where a branch left another say `main...HEAD`, not a hash, and the tab says that
+  before the repository.
+- Compare With... lists the default branch before the others.
+- Why an action did nothing in a diff leaves by itself after a while. What failed stays until dismissed.
+- A text cursor stops blinking after 10 seconds without input, so an idle window does not draw.
+
+### Fixed
+
+- A backtick without its other in a Markdown file had the rest of the file colored as code, and a long file had no
+  colors in its text.
+- After an edit in a file the window kept drawing with a diff shown.
+
 ## [0.21.4] - 2026-12-31
 
 ### Changed

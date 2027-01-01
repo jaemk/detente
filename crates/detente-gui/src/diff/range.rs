@@ -1,9 +1,13 @@
 //! Limiting a pull request's diff to one commit, a range of commits, or the changes since the
-//! viewer's last review (REVIEW-7).
+//! viewer's last review (REVIEW-7), and a diff between two revisions to some of its commits
+//! (WORKSP-8).
 
 use detente_core::git::Commit;
 use detente_core::github::{Event, ReviewThread, Side};
-use gpui::{Context, Task, Window};
+use gpui::assets::IconName;
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::{ActiveTheme, Sizable, h_flex};
+use gpui::{Context, Div, Task, Window, div, prelude::*};
 
 use super::own_commit::Showing;
 use super::{DiffView, changed};
@@ -42,10 +46,12 @@ pub(super) fn has_body(commit: &Commit) -> bool {
 }
 
 impl DiffView {
-    /// The pull request's commits in its timeline, oldest first: their oids and headlines.
+    /// The pull request's commits in its timeline, or those between the two revisions, oldest
+    /// first: their oids and headlines.
     pub fn commits(&self) -> Vec<(String, String)> {
         let Some(pull) = &self.pull else {
-            return Vec::new();
+            let named = |c: &Commit| (c.id.clone(), c.subject().to_owned());
+            return self.between.commits.iter().map(named).collect();
         };
         pull.timeline
             .iter()
@@ -64,9 +70,19 @@ impl DiffView {
             .max(self.commits().len())
     }
 
-    /// The pull request's commits, oldest first, for a list of them: each one's oid, its subject,
-    /// and its place among them, hash, author, and when it was made.
+    /// [`Self::commits`] for a list of them: each one's oid, its subject, and its place among
+    /// them, hash, author, and when it was made.
     pub(crate) fn commit_rows(&self) -> Vec<(String, String, String)> {
+        if self.pull.is_none() {
+            let all = self.between.commits.len();
+            let row = |(i, commit): (usize, &Commit)| {
+                let made = crate::code::history::date(commit.time);
+                let (hash, author) = (&commit.hash, &commit.author);
+                let about = format!("{} of {all}: {hash} {author}, {made}", i + 1);
+                (commit.id.clone(), commit.subject().to_owned(), about)
+            };
+            return self.between.commits.iter().enumerate().map(row).collect();
+        }
         let timeline = self.pull.iter().flat_map(|pull| &pull.timeline);
         let commits = timeline.filter_map(|item| match &item.event {
             Event::Commit { oid, headline } => Some((item, oid, headline)),
@@ -121,7 +137,9 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if self.pull.is_none() && !self.between() {
+            return Err("this diff has no commits to go through".into());
+        }
         if self.pr.opening.is_some() {
             return Err("the pull request's commits are not here yet".into());
         }
@@ -137,7 +155,8 @@ impl DiffView {
             Range::Since(earlier, later, when) => (earlier, Some(later), Some(when)),
         };
         // A head pushed over may have left the base branch at another commit.
-        let base_tip = (rev != head).then(|| pull.base_oid.clone());
+        let pull = self.pull.as_ref().filter(|_| rev != head);
+        let base_tip = pull.map(|pull| pull.base_oid.clone());
         let full = ((base.clone(), rev.clone()) != full).then_some(full);
         // One commit has its message over the diff, and may have changed nothing.
         let one = (rev.clone().filter(|_| full.is_some()))
@@ -276,7 +295,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.pull.is_none() {
+        if self.pull.is_none() && self.between.commits.is_empty() {
             return self.step_own_commit(by > 0, window, cx);
         }
         // Pressed again before what it led to shows, it goes on from there.
@@ -338,6 +357,55 @@ impl DiffView {
         }
     }
 
+    /// While the diff is limited: to what, the steps to the commits beside it, and All changes.
+    pub(super) fn part_shown(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.pr.full_range.as_ref()?;
+        let step = |id: &'static str, by: isize, icon, words, action: &dyn gpui::Action| {
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip_with_action(words, action, Some(crate::DIFF_CONTEXT))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let result = this.step_commit(by, window, cx);
+                    this.report(result, cx);
+                }))
+        };
+        let steps = (self.commits().len() > 1).then(|| {
+            crate::chrome::group(cx)
+                .child(step(
+                    "previous-commit",
+                    -1,
+                    IconName::ChevronUp,
+                    "Previous commit",
+                    &crate::PreviousCommit,
+                ))
+                .child(step(
+                    "next-commit",
+                    1,
+                    IconName::ChevronDown,
+                    "Next commit",
+                    &crate::NextCommit,
+                ))
+        });
+        let all = Button::new("all-changes")
+            .debug_selector(|| "all-changes".into())
+            .outline()
+            .xsmall()
+            .label("All changes")
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.limit(None, window, cx);
+                this.report(result, cx);
+            }));
+        let to = div()
+            .min_w_0()
+            .truncate()
+            .text_color(cx.theme().warning)
+            .child(self.limited_to());
+        Some(h_flex().gap_2().child(to).children(steps).child(all))
+    }
+
     /// Limits the diff to commit `oid`, or with `extend` to the commits from the first one it
     /// is limited to through `oid` (in either order).
     pub fn limit_to_commit(
@@ -349,7 +417,10 @@ impl DiffView {
     ) -> Result<(), String> {
         let commits = self.commits();
         let at = |oid: &str| commits.iter().position(|(c, _)| c == oid);
-        let to = at(oid).ok_or(format!("{oid} is not a commit of the pull request"))?;
+        let to = at(oid).ok_or_else(|| match self.pull {
+            Some(_) => format!("{oid} is not a commit of the pull request"),
+            None => format!("{oid} is not a commit of the diff"),
+        })?;
         let from = match self.pr.range_start.as_deref().filter(|_| extend) {
             Some(start) => at(start).unwrap_or(to),
             None => to,

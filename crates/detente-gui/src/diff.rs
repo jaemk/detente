@@ -51,6 +51,7 @@ mod actions;
 mod again;
 mod ahead;
 mod all;
+mod between;
 mod comments;
 mod commit_talk;
 mod conversation;
@@ -561,8 +562,14 @@ pub struct DiffView {
     reloading: Option<again::Again>,
     /// The shown work tree file's stamp when its diff was computed.
     shown_stamp: Stamp,
-    /// Whether a check of the work tree is out.
+    /// Whether a check of the work tree, or of the revisions, is out.
     checking: bool,
+    /// Whether the user asked for one, to say when it is done.
+    check_asked: bool,
+    /// What the diff is from where the branch left (`main`), when it is.
+    fork: Option<String>,
+    /// Of a diff between two revisions, what those were and the commits from one to the other.
+    between: between::Between,
     /// The last check that left nothing to do, by what it was for.
     settled: Option<Settled<CheckedFor>>,
     /// How long the last check took.
@@ -933,8 +940,14 @@ pub struct Read {
     pub files: Vec<Changed>,
     /// Whether they are the work tree's changes since it was last marked reviewed.
     pub since_reviewed: bool,
+    /// The base they are changed from: where `fork` was left when there is one.
+    base: String,
+    /// What the base was asked for as with `...` after it.
+    fork: Option<String>,
     /// `None` when only the files were listed.
     first: Option<Computed>,
+    /// Of a diff between two revisions, what those were when it was read.
+    between: between::Between,
 }
 
 impl Read {
@@ -950,8 +963,23 @@ impl Read {
         Ok(Read {
             files,
             since_reviewed,
+            base: base.to_owned(),
+            fork: None,
             first: None,
+            between: Default::default(),
         })
+    }
+
+    /// The same without the first file's diff.
+    fn list(&self) -> Read {
+        Read {
+            files: self.files.clone(),
+            since_reviewed: self.since_reviewed,
+            base: self.base.clone(),
+            fork: self.fork.clone(),
+            first: None,
+            between: self.between.clone(),
+        }
     }
 
     /// Lists the files changed from `base` to `rev` within `scope`, refusing when there are
@@ -962,7 +990,14 @@ impl Read {
         rev: Option<&str>,
         scope: Option<&Path>,
     ) -> Result<Read, String> {
-        let since_reviewed = is_last_review(repo, base, rev);
+        let fork = base.strip_suffix("...");
+        let left = match fork {
+            Some(_) => crate::instance::diff_base(repo, Some(base.to_owned()), rev)?,
+            None => base.to_owned(),
+        };
+        let base = left.as_str();
+        let since_reviewed = fork.is_none() && is_last_review(repo, base, rev);
+        let between = between::Between::read(repo, base, fork, rev, scope);
         let files = changed_since(repo, base, rev, scope, since_reviewed)?;
         let first = match files.first() {
             Some(file) if !folds_unseen(file, &HashSet::new()) => {
@@ -978,7 +1013,10 @@ impl Read {
         Ok(Read {
             files,
             since_reviewed,
+            fork: fork.map(str::to_owned),
+            base: left,
             first: Some(first),
+            between,
         })
     }
 }
@@ -1057,19 +1095,21 @@ impl DiffView {
         Self::build(repo, scope, base, rev, files, None, window, cx)
     }
 
-    /// A view of what `read` read, changed from `base` to `rev` within `scope` in `repo`.
+    /// A view of what `read` read, changed to `rev` within `scope` in `repo`.
     pub fn with_read(
         repo: Repo,
         scope: Option<PathBuf>,
-        base: String,
         rev: Option<String>,
         read: Read,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let since_reviewed = read.since_reviewed;
-        let mut view = Self::build(repo, scope, base, rev, read.files, read.first, window, cx);
+        let (base, files) = (read.base, read.files);
+        let mut view = Self::build(repo, scope, base, rev, files, read.first, window, cx);
         view.since_reviewed = since_reviewed;
+        view.between = read.between;
+        view.take_fork(read.fork, cx);
         view
     }
 
@@ -1086,8 +1126,9 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let viewed_marks = local_viewed::marks(repo.root(), &base, cx);
-        let read_marks = read_hunks::of_tree(repo.root(), &base, cx);
+        let key = between::marks_key(&base, rev.as_deref());
+        let viewed_marks = local_viewed::marks(repo.root(), &key, cx);
+        let read_marks = read_hunks::of_tree(repo.root(), &key, cx);
         let commit = rev
             .as_deref()
             .filter(|rev| {
@@ -1120,6 +1161,9 @@ impl DiffView {
             words: Vec::new(),
             unfolded: Vec::new(),
             reloading: None,
+            fork: None,
+            between: Default::default(),
+            check_asked: false,
             shown_stamp: None,
             checking: false,
             settled: None,
@@ -1315,17 +1359,24 @@ impl DiffView {
         if view.rev.is_none() {
             view.polls_server = true;
             view.poll_server(cx);
+        }
+        if view.rev.is_none() || view.between() {
             cx.spawn_in(window, async move |this, cx| {
                 let mut wait = WORK_TREE_POLL;
                 loop {
                     cx.background_executor().timer(wait).await;
                     let next = this.update_in(cx, |this, window, cx| {
-                        if this.in_front.get() {
-                            this.follow_work_tree(window, cx);
+                        let between = this.between();
+                        match this.in_front.get() {
+                            true if between => this.follow_revisions(window, cx),
+                            true => this.follow_work_tree(window, cx),
+                            false => {}
                         }
-                        looks::rest(this.check_took, WORK_TREE_POLL)
+                        // A pull request's, or a patch's, is not followed so.
+                        let follows = between || this.rev.is_none();
+                        follows.then(|| looks::rest(this.check_took, WORK_TREE_POLL))
                     });
-                    let Ok(next) = next else {
+                    let Ok(Some(next)) = next else {
                         break;
                     };
                     wait = next;
@@ -1730,9 +1781,13 @@ impl DiffView {
 
     /// Checks whether the work tree changed under a work tree diff: the files changed, or the
     /// shown file's size or time. One that did is listed again and the shown file diffed again,
-    /// keeping its place. Read off the UI thread.
+    /// keeping its place. Read off the UI thread. One between two revisions is checked for
+    /// those being other commits.
     pub fn check_work_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.check_unless(None, window, cx);
+        match self.between() {
+            true => self.follow_revisions(window, cx),
+            false => self.check_unless(None, window, cx),
+        }
     }
 
     /// As [`Self::check_work_tree`], unless the work tree is as the last check left it.
@@ -1767,7 +1822,7 @@ impl DiffView {
         let began = cx.background_executor().now();
         let checked_for = self.checked_for();
         let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
-        let follows = self.since_reviewed;
+        let (follows, fork) = (self.since_reviewed, self.fork.clone());
         let shown = self.path().to_path_buf();
         let marked = self.marked_viewed();
         let others = self.other_stamps();
@@ -1776,6 +1831,7 @@ impl DiffView {
             // Before the rest: what changes while that is read differs from it.
             let mut revs = vec![base.as_str()];
             revs.extend(follows.then_some(REVIEWED_REF));
+            revs.extend(fork.as_deref());
             let pulse = repo.pulse(&revs).ok();
             if settled.is_some() && pulse == settled {
                 return None;
@@ -1784,6 +1840,11 @@ impl DiffView {
             // Marked reviewed again, here or by an agent: the diff starts over from there.
             let mut again =
                 (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
+            // Where the branch left the other is elsewhere once it is rebased, or has that.
+            if let Some(fork) = &fork {
+                let left = repo.merge_base(fork, "HEAD").ok();
+                again = left.filter(|left| *left != base);
+            }
             let from = |base: &str| repo.changed(base, None, scope.as_deref());
             let mut files = from(again.as_ref().unwrap_or(&base));
             if let Some(now) = head_moved(&repo, &base, files.is_err()) {
@@ -1791,7 +1852,7 @@ impl DiffView {
                 again = Some(now);
             }
             let files = files.map_err(|error| error.to_string());
-            let found = local_viewed::compare(repo.root(), marked);
+            let found = local_viewed::compare(&repo, None, marked);
             let edited: Vec<PathBuf> = (others.into_iter())
                 .filter(|(path, was)| stamp(&repo.root().join(path)) != *was)
                 .map(|(path, _)| path)
@@ -1805,6 +1866,7 @@ impl DiffView {
                 this.checking = false;
                 let now = cx.background_executor().now();
                 this.check_took = now.saturating_duration_since(began);
+                this.say_checked(cx);
                 let Some((pulse, again, files, stamp, shown, found, edited, staged)) = read else {
                     return;
                 };
@@ -1839,11 +1901,10 @@ impl DiffView {
         let files = match files {
             Ok(files) if self.held_open(&files) => return,
             Ok(files) => files,
-            Err(error) => return self.report(Err(error), cx),
+            Err(error) => return self.fail(error, cx),
         };
-        self.viewed_marks = local_viewed::marks(self.repo.root(), &base, cx);
-        self.read_marks = read_hunks::of_tree(self.repo.root(), &base, cx);
         self.base = base;
+        self.take_local_marks(cx);
         self.show_files(files, window, cx);
     }
 
@@ -3209,28 +3270,29 @@ impl DiffView {
         true
     }
 
-    /// `base..rev`, with the work tree named, or the commit's hash and subject when it shows
-    /// one.
+    /// `base..rev`, with the work tree named, `...` when it is from where that left the base, or
+    /// the commit's hash and subject when it shows one.
     pub fn revs(&self) -> String {
         if let Some(label) = &self.label {
             return label.clone();
         }
         if let Some(commit) = self.commit.as_ref().filter(|_| self.pull.is_none()) {
+            // The bar over it has the rest.
+            if self.pr.full_range.is_some() {
+                return commit.hash.clone();
+            }
             return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 50));
         }
         if self.since_reviewed {
             return "last review..work tree".into();
         }
+        if self.fork.is_some() && self.pr.full_range.is_none() {
+            return self.asked_revs();
+        }
         // One of detente's own is not said: the head it stands for is.
         let since = self.pr.since.as_ref();
         let base = since.map_or(&self.base, |since| &since.earlier);
-        format!(
-            "{}..{}",
-            crate::short_rev(base),
-            self.rev
-                .as_deref()
-                .map_or("work tree".into(), crate::short_rev)
-        )
+        crate::range(base, self.rev.as_deref())
     }
 
     /// Shows the commit's message above its diff, or hides it.
@@ -4926,6 +4988,7 @@ impl Render for DiffView {
         let searching = cx.theme().info;
         // It says what its header would.
         let commit_bar = self.commit_bar(cx);
+        let part_bar = self.part_bar(cx);
         let barred = commit_bar.is_some();
         let message = self.commit_message(cx);
         let (over, under) = match barred {
@@ -4938,6 +5001,7 @@ impl Render for DiffView {
             .min_w(px(DIFF_MIN_WIDTH))
             .h_full()
             .children(commit_bar)
+            .children(part_bar)
             .children(over)
             .children(self.commit_talk().cloned())
             .child(
@@ -5239,7 +5303,7 @@ impl Render for DiffView {
                 }
             }))
             // Off in the menu where there is no commit to go to.
-            .when(self.pull.is_some() || self.own_commit().is_some(), |d| {
+            .when(self.steps_commits(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::NextCommit, window, cx| {
                     let result = this.step_commit(1, window, cx);
                     this.report(result, cx);
@@ -5375,7 +5439,7 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &MarkViewedAndNext, window, cx| {
                 this.mark_viewed_and_next(window, cx)
             }))
-            .when(self.pull.is_some() || self.local(), |d| {
+            .when(self.pull.is_some() || self.keeps_marks(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::MarkChangeRead, window, cx| {
                     let result = this.mark_hunk_read(window, cx);
                     this.report(result, cx);
@@ -5597,7 +5661,7 @@ impl DiffView {
                                 })
                             }),
                     )
-                    .when(self.pull.is_some() || self.local(), |d| {
+                    .when(self.pull.is_some() || self.keeps_marks(), |d| {
                         d.child(
                             Button::new("unviewed-only")
                                 .ghost()

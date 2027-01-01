@@ -117,7 +117,8 @@ another host. Data residency hosts (`*.ghe.com`), whose API is on `api.HOST`, ar
 
 ## ARCH-4 Code intelligence
 
-- Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Declarations (the
+- Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Each paragraph of a Markdown
+  file is read by itself (`markdown::color_by_paragraph`), not all of its text as one. Declarations (the
   outline, a fold's name, and the search by name) from the same grammars
   (`detente_core::declarations`): Rust, Python, JavaScript, TypeScript, Go, C, C++, C#, Java,
   Kotlin, Scala, Swift, Ruby, PHP, Lua, and shell. Other languages, and texts over 2 MB, are read

@@ -153,7 +153,7 @@ impl Repo {
 
     /// The remotes' default branches as last seen, and their names. Where a remote's is not known
     /// (`git remote set-head`), its `main` and `master`.
-    fn default_branches(&self) -> (Vec<String>, Vec<String>) {
+    pub fn default_branches(&self) -> (Vec<String>, Vec<String>) {
         let format = "--format=%(refname) %(symref)";
         let out = self.git(&["for-each-ref", format, "refs/remotes/"]);
         let out = String::from_utf8_lossy(&out.unwrap_or_default()).into_owned();
