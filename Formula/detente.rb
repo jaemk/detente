@@ -3,28 +3,28 @@
 class Detente < Formula
   desc "Review code changes and GitHub pull requests, alone or with a coding agent"
   homepage "https://github.com/jaemk/detente"
-  version "0.21.3"
+  version "0.21.4"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/jaemk/detente/releases/download/v0.21.3/detente-0.21.3-aarch64-apple-darwin.tar.gz"
-      sha256 "8b1c871740c2196929f7320712f2e0bf04fdad7273cd87f7d41f4044e280c236"
+      url "https://github.com/jaemk/detente/releases/download/v0.21.4/detente-0.21.4-aarch64-apple-darwin.tar.gz"
+      sha256 "61952df6f9e1388c33e2976c7e4077f4814b5102d71a74427075c5fb12cbbb66"
     end
     on_intel do
-      url "https://github.com/jaemk/detente/releases/download/v0.21.3/detente-0.21.3-x86_64-apple-darwin.tar.gz"
-      sha256 "a1834abcf05450a7671cf93582561399501e88b366d3624676b1fe4abb2cf12f"
+      url "https://github.com/jaemk/detente/releases/download/v0.21.4/detente-0.21.4-x86_64-apple-darwin.tar.gz"
+      sha256 "64d9b98ca028334381b3016980c5f83e6fea59f8e2d57a3365273a95392f927f"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/jaemk/detente/releases/download/v0.21.3/detente-0.21.3-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "531e90b58a68cff0a63c82f5667884e8ce34a7aa2e96f5734b54f16942c7dd92"
+      url "https://github.com/jaemk/detente/releases/download/v0.21.4/detente-0.21.4-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "f143b01f102663a26ed10c6bb1e91c31d6edca3c3aa31cacc52ffa50d64a6b86"
     end
     on_intel do
-      url "https://github.com/jaemk/detente/releases/download/v0.21.3/detente-0.21.3-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "882d7ad375436df6e756722d59155bb98c8c01de031ae3130558e0ea7f04cfee"
+      url "https://github.com/jaemk/detente/releases/download/v0.21.4/detente-0.21.4-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "58866a79ec8d796d73f228b567169c1c132392e577fbc4926e256bd4089459f6"
     end
   end
 
