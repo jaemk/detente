@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.5] - 2027-01-01
+
 ### Added
 
 - A diff between two revisions, as `detente diff main...`, follows its branches: it is read again once one of them is at
