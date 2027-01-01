@@ -222,8 +222,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
 | `alt-f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `alt-shift-f8` | `PreviousProblem` | Go to the previous error or warning. |
-| `f5` | `RefreshPull` | Read the shown pull request from GitHub again. |
-| `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again. |
+| `f5` | `RefreshPull` | Read the shown pull request from GitHub again, or what another diff is of. |
+| `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again, or what another diff is of. |
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |

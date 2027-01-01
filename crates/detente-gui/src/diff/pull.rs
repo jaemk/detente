@@ -62,6 +62,8 @@ pub struct PullViewState {
     pub(super) pull_files: HashMap<String, usize>,
     /// Why the last change sent to GitHub failed, or reading the pull request again.
     pub sync_error: Option<String>,
+    /// Takes that away after a while when it is why something was refused.
+    pub(super) refusal_leaves: Option<Task<()>>,
     /// What the last read that failed had `sync_error` say.
     read_failed: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
@@ -271,6 +273,7 @@ impl PullViewState {
         PullViewState {
             pull_files: HashMap::new(),
             sync_error: None,
+            refusal_leaves: None,
             read_failed: None,
             replying: None,
             replies: HashMap::new(),
@@ -723,13 +726,14 @@ impl DiffView {
     /// Only for what the user does to have it read (Refresh, Try Again, a link to a comment that
     /// is not among those read): it is read though something holds that, and a diff limited to
     /// some commits then shows all the changes. Anything else calls [`DiffView::read_again`].
+    /// Another diff is checked at once for what changed.
     pub fn refresh_asked(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if self.pull.is_none() {
-            return Err("not a pull request".into());
+            return self.check_now(window, cx);
         }
         if self.pr.refreshing {
             return Err("the pull request is being read".into());
@@ -779,16 +783,12 @@ impl DiffView {
                     let fetching = fetch(overview, opening, cx);
                     cx.spawn_in(window, async move |this, cx| {
                         let (base, read) = fetching.await?;
-                        let files = read.files.clone();
+                        // Only the list of its files is wanted then.
+                        let listed = read.list();
                         let _ = this.update_in(cx, |this, window, cx| {
                             this.show_overview(&base, read, window, cx)
                         });
-                        let read = Read {
-                            files,
-                            since_reviewed: false,
-                            first: None,
-                        };
-                        Ok((base, read))
+                        Ok((base, listed))
                     })
                 });
                 match fetching {
@@ -1118,9 +1118,9 @@ impl DiffView {
     }
 
     /// Whether the user marked file `path` viewed: on GitHub for a pull request, here for a
-    /// diff of the work tree, else `None`.
+    /// diff of the work tree or between two revisions, else `None`.
     pub fn viewed(&self, path: &Path) -> Option<Viewed> {
-        if self.local() {
+        if self.keeps_marks() {
             return Some(self.local_viewed(path));
         }
         let pull = self.pull.as_ref()?;
@@ -1134,11 +1134,11 @@ impl DiffView {
             .map(|f| f.viewed)
     }
 
-    /// The review progress of a pull request or work tree diff (REVIEW-3): files viewed of
+    /// The review progress of a pull request, branch, or work tree diff (REVIEW-3): files viewed of
     /// the files listed, and their changed lines, with those of the changes marked read in the
     /// others, of all changed lines.
     pub fn progress(&self) -> Option<Progress> {
-        if self.pull.is_none() && !self.local() {
+        if self.pull.is_none() && !self.keeps_marks() {
             return None;
         }
         let mut progress = Progress::default();
@@ -1163,20 +1163,19 @@ impl DiffView {
     }
 
     /// Marks file `path` viewed, or not: in a pull request here and then on GitHub, going back
-    /// to how it was and showing the error when GitHub refuses; in a diff of the work tree
-    /// for the app's run.
+    /// to how it was and showing the error when GitHub refuses; else here alone.
     pub fn set_viewed(
         &mut self,
         path: &Path,
         viewed: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.local() {
+        if self.keeps_marks() {
             return self.set_local_viewed(path, viewed, cx);
         }
         let shown = path.display().to_string();
         let pull = (self.pull.as_mut())
-            .ok_or("only a pull request's files and the work tree's are marked viewed")?;
+            .ok_or("only files of a pull request, a branch, or the work tree are marked viewed")?;
         let file = pull
             .files
             .iter_mut()
@@ -1957,58 +1956,8 @@ impl DiffView {
         let unread = self.unread();
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
-        let range = if self.pr.full_range.is_some() {
-            let step = |id: &'static str, by: isize, icon, words, action: &dyn gpui::Action| {
-                Button::new(id)
-                    .debug_selector(move || id.into())
-                    .ghost()
-                    .xsmall()
-                    .icon(icon)
-                    .tooltip_with_action(words, action, Some(crate::DIFF_CONTEXT))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let result = this.step_commit(by, window, cx);
-                        this.report(result, cx);
-                    }))
-            };
-            let steps = (self.commits().len() > 1).then(|| {
-                crate::chrome::group(cx)
-                    .child(step(
-                        "previous-commit",
-                        -1,
-                        IconName::ChevronUp,
-                        "Previous commit",
-                        &crate::PreviousCommit,
-                    ))
-                    .child(step(
-                        "next-commit",
-                        1,
-                        IconName::ChevronDown,
-                        "Next commit",
-                        &crate::NextCommit,
-                    ))
-            });
-            Some(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.warning)
-                            .child(self.limited_to()),
-                    )
-                    .children(steps)
-                    .child(
-                        Button::new("all-changes")
-                            .outline()
-                            .xsmall()
-                            .label("All changes")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let result = this.limit(None, window, cx);
-                                this.report(result, cx);
-                            })),
-                    ),
-            )
+        let range = if let Some(part) = self.part_shown(cx) {
+            Some(part)
         } else {
             let reviewed = (pull.reviewed_oid.as_ref()).filter(|oid| **oid != pull.head_oid);
             let since = self.pr.since_left.as_ref();

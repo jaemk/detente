@@ -774,7 +774,11 @@ fn read(command: &Command) -> Result<Read, String> {
                 None => None,
             }
             .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
-            let base = diff_base(&repo, base.clone(), rev.as_deref())?;
+            let base = match base {
+                // Where the branch left it is found as the diff is read, and again later.
+                Some(base) if base.ends_with("...") => base.clone(),
+                _ => diff_base(&repo, base.clone(), rev.as_deref())?,
+            };
             let read = crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?;
             if let Some(lines) = lines {
                 let file = (scope.as_ref())

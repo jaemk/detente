@@ -88,7 +88,8 @@ with unsaved edits opened in a second tab: what goes to it shows the tab that ha
 What the window has to say, its notice and where the agent went, and what the diff in front has (why the last
 thing asked for failed, what was done, a discard asked about or done) is over the foot of the panes, with a
 button that takes it away (`Workspace::said_bars`, `chrome::over_foot`); escape does too, when nothing else takes
-it (`DismissNotice`, in a file with vim's keys from normal mode). The panes keep their size and place
+it (`DismissNotice`, in a file with vim's keys from normal mode). Why an action did nothing leaves by
+itself after 12 seconds, as what was done does; what failed stays (`DiffView::report`, `DiffView::fail`). The panes keep their size and place
 as it comes and goes, so a click lands on what was under the pointer. Keys,
 in the `Workspace` key context:
 
@@ -586,6 +587,16 @@ files whose size or time changed, off the UI thread, and one with another text s
 since viewed. The marks are kept by the work tree's root and base, of the 100 diffs marked last,
 in `.trees/` with the copies of pull requests (`saved::TreeMarks`), so the diff has them after a
 restart.
+A diff between two revisions that is not one commit's (`diff/between.rs`) follows them: every 2 seconds it
+looks which commits they are (`Repo::ids`, none asked for two whole hashes), and with another one lists
+the changed files again as above, not while it is limited to a commit or a comment is being written.
+Asked for from `main...`, it is from the merge base of `main` and the revision, found again each
+time, and a work tree diff from there likewise; its tab and header say `main...HEAD`
+(`DiffView::asked`). Its files and changes are marked as a work tree diff's, under what was asked
+for, a file by its blob's id. Its commits, oldest first and the newest 1000 at most
+(`Repo::commits_between`), are gone through as a pull request's (REVIEW-7), with a bar that says which one
+shows and has All changes. Read again with f5 (`DiffView::check_now`), it shows all the changes; a
+commit's diff says that its changes stay as they are (`crates/detente-gui/tests/between.rs`).
 One from `HEAD` also stages, discards, and commits its changes (GITOPS-1, GITOPS-2).
 Keys, in the `Diff` key context (the single letters, those with alt, space, and `?` in `DiffRows`, while no box
 in the diff has the focus):
@@ -599,11 +610,11 @@ in the diff has the focus):
 | ChangedDeclarations (REVIEW-3) | secondary-shift-o |
 | NextDeclaration / PreviousDeclaration (across files, REVIEW-3) | alt-shift-down / alt-shift-up |
 | NextComment / PreviousComment (a pull request's unresolved threads, across files and around, REVIEW-5) | f6 / shift-f6 |
-| NextCommit / PreviousCommit (a pull request's diff limited to one commit, REVIEW-7; the commit beside the one shown, NAVIGA-12) | f4 / shift-f4 |
+| NextCommit / PreviousCommit (a pull request's or a branch's diff limited to one commit, REVIEW-7; the commit beside the one shown, NAVIGA-12) | f4 / shift-f4 |
 | NextFile / PreviousFile | f8 / shift-f8 |
-| ToggleViewed (the shown file of a pull request or work tree diff, REVIEW-3) | alt-v |
+| ToggleViewed (the shown file of a pull request, branch, or work tree diff, REVIEW-3) | alt-v |
 | MarkViewedAndNext (then the next file not viewed, REVIEW-3) | alt-shift-v, v |
-| RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
+| RefreshPull (read the shown pull request again, REVIEW-1, or what another diff is of) | f5, secondary-r |
 | ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |
 | OpenInGitHub (in any view, `Workspace` context: the selected lines at the commit, `Workspace::github_link`; `CopyGitHubLink` copies it, no key) | cmd-ctrl-b (macOS), ctrl-shift-b |
@@ -726,8 +737,8 @@ shows in the notice bar (`Workspace::show_changes`). A diff, or a folder, asked 
 tab the user went on to while it was read, which the notice bar says (`Workspace::keep_front`); of
 two diffs asked for, only the later opens. `detente diff` (CLI-13) does the same from
 the shell. `CompareWith` (Compare With..., or a click on the revisions in the header of a work tree
-diff) lists the last commit, the last review and when it was, the repository's branches, most recently
-committed to first, and `HEAD`'s last 50 commits, each with its date and author, in the palette's
+diff) lists the last commit, the last review and when it was, the repository's branches, the default one (`Repo::default_branches`)
+first and then those most recently committed to, and `HEAD`'s last 50 commits, each with its date and author, in the palette's
 picker (`Repo::branches`, `Repo::history`), which opens at once and says `reading...` until they are
 read off the UI thread (`Workspace::palette_read`, as the lists of History, branches, and stashes);
 what is typed meanwhile narrows them. Choosing one diffs the work tree from its merge base with

@@ -184,8 +184,7 @@ impl Activity {
         match &self.did {
             Did::Opened { lines } => format!("open {}{}", path.unwrap_or_default(), at(*lines)),
             Did::Diffed { base, rev } => {
-                let rev = rev.as_deref().map_or("work tree".into(), crate::short_rev);
-                let range = format!("{}..{rev}", crate::short_rev(base));
+                let range = crate::range(base, rev.as_deref());
                 match path {
                     Some(path) => format!("diff {path} {range}"),
                     None => format!("diff {range}"),
@@ -314,8 +313,7 @@ impl Activity {
                 (crate::tree::file_icon(&place(None)), what, folder)
             }
             Did::Diffed { base, rev } => {
-                let rev = rev.as_deref().map_or("work tree".into(), crate::short_rev);
-                let range = format!("{}..{rev}", crate::short_rev(base));
+                let range = crate::range(base, rev.as_deref());
                 match path {
                     Some(_) => (IconName::GitCompare, place(None), range),
                     None => (IconName::GitCompare, range, String::new()),

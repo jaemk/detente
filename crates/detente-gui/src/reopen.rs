@@ -72,12 +72,16 @@ pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Reopen> {
                 }),
                 // A labeled diff is of a patch, which its base and revision do not give.
                 None if diff.label.is_some() => None,
-                None => Some(Reopen::Diff {
-                    root,
-                    scope: diff.scope.clone(),
-                    base: diff.base.clone(),
-                    rev: diff.rev.clone(),
-                }),
+                None => {
+                    let (base, rev) = diff.asked();
+                    let scope = diff.scope.clone();
+                    Some(Reopen::Diff {
+                        root,
+                        scope,
+                        base,
+                        rev,
+                    })
+                }
             }
         }
         View::Conflicts(_) | View::Settings(_) | View::Graph(_) | View::TestRun(_) => None,
@@ -404,12 +408,11 @@ impl Workspace {
             Reading::Diff {
                 repo,
                 scope,
-                base,
+                base: _,
                 rev,
                 read,
             } => {
-                let view =
-                    cx.new(|cx| DiffView::with_read(repo, scope, base, rev, *read, window, cx));
+                let view = cx.new(|cx| DiffView::with_read(repo, scope, rev, *read, window, cx));
                 self.follow_diff(&view, window, cx);
                 View::Diff(view)
             }

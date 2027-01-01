@@ -1,5 +1,6 @@
-//! Files of a work tree diff marked viewed (WORKSP-8). The marks are kept by repository root and
-//! base, also on disk (`detente_core::saved::TreeMarks`), so opening the diff again has them.
+//! Files of a diff of the work tree, or between two revisions, marked viewed (WORKSP-8). The marks
+//! are kept by repository root and what is compared, also on disk
+//! (`detente_core::saved::TreeMarks`), so opening the diff again has them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use detente_core::diff::StableHash;
+use detente_core::git::Repo;
 use detente_core::github::Viewed;
 use detente_core::saved::{self, TreeMarks};
 use gpui::{App, AppContext, Context};
@@ -87,8 +89,30 @@ pub(super) type Marked = (PathBuf, Stamp, u64);
 /// A marked file as found: its path, the hash it was compared with, its stamp, and its hash.
 pub(super) type Found = (PathBuf, u64, Stamp, u64);
 
-/// Reads the files of `marked` in the work tree at `root` whose stamp is not the one kept.
-pub(super) fn compare(root: &Path, marked: Vec<Marked>) -> Vec<Found> {
+/// The hashes of the files at `paths` in `rev`, by their ids; of nothing for one not there.
+fn hashes_in(repo: &Repo, rev: &str, paths: &[&Path]) -> Vec<u64> {
+    let names = paths.iter().map(|path| format!("{rev}:{}", path.display()));
+    let ids = repo.ids(&names.collect::<Vec<_>>()).unwrap_or_default();
+    let hash = |id: &Option<String>| {
+        let mut hash = StableHash::default();
+        if let Some(id) = id {
+            hash.add(id.as_bytes());
+        }
+        hash.0
+    };
+    ids.iter().map(hash).collect()
+}
+
+/// Reads the files of `marked` in the work tree whose stamp is not the one kept, or all of them in
+/// `rev`.
+pub(super) fn compare(repo: &Repo, rev: Option<&str>, marked: Vec<Marked>) -> Vec<Found> {
+    if let Some(rev) = rev {
+        let paths: Vec<&Path> = marked.iter().map(|(path, ..)| path.as_path()).collect();
+        let hashes = hashes_in(repo, rev, &paths);
+        let found = marked.iter().zip(hashes);
+        return (found.map(|((path, _, was), now)| (path.clone(), *was, None, now))).collect();
+    }
+    let root = repo.root();
     let changed = marked.into_iter().filter_map(|(path, stamp, hash)| {
         let at = root.join(&path);
         let now = stamp_of(&at);
@@ -139,7 +163,13 @@ impl DiffView {
             .insert(path.to_path_buf(), seen);
         let at = self.repo.root().join(path);
         let shown = self.shown_stamp.filter(|_| path == self.path());
+        // Of all the changes, also while some of its commits show.
+        let (repo, rev, of) = (self.repo.clone(), self.asked().1, path.to_path_buf());
         let read = cx.background_spawn(async move {
+            if let Some(rev) = rev {
+                let hash = hashes_in(&repo, &rev, &[&of]).first().copied();
+                return (None, hash.unwrap_or_default(), false);
+            }
             // One that changed since it was shown was not read as it is.
             let changed = shown.is_some() && super::stamp(&at) != shown;
             (stamp_of(&at), hash_of(&at), changed)
@@ -157,19 +187,19 @@ impl DiffView {
         Ok(())
     }
 
-    /// Writes what is marked of the work tree's diff to disk in a moment, also when the view is
+    /// Writes what is marked of the diff to disk in a moment, also when the view is
     /// closed by then.
     pub(super) fn keep_tree_marks(&mut self, cx: &mut Context<Self>) {
         let dir = cx.try_global::<PullCopies>().and_then(|dir| dir.0.clone());
-        let Some(dir) = dir.filter(|_| self.local()) else {
+        let Some(dir) = dir.filter(|_| self.keeps_marks()) else {
             return;
         };
         // One write takes what is marked until then.
-        if self.keeping_marks.as_ref() == Some(&self.base) {
+        let (root, base) = (self.repo.root().to_path_buf(), self.marks_key());
+        if self.keeping_marks.as_ref() == Some(&base) {
             return;
         }
-        self.keeping_marks = Some(self.base.clone());
-        let (root, base) = (self.repo.root().to_path_buf(), self.base.clone());
+        self.keeping_marks = Some(base.clone());
         let (viewed, read) = (self.viewed_marks.clone(), self.read_marks.clone());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(KEPT_AFTER).await;
@@ -190,9 +220,9 @@ impl DiffView {
         .detach();
     }
 
-    /// The marked files, to compare with the work tree.
+    /// The marked files, to compare with the work tree, or the revision.
     pub(super) fn marked_viewed(&self) -> Vec<Marked> {
-        if !self.local() {
+        if !self.keeps_marks() {
             return Vec::new();
         }
         let marks = self.viewed_marks.borrow();

@@ -2932,7 +2932,8 @@ fn revisions_that_lead_nowhere_are_not_drawn_as_a_button(cx: &mut TestAppContext
     cx.update(detente_gui::init);
     let dir = repo();
     git(dir.path(), &["commit", "-qam", "three"]);
-    let command = diff(dir.path(), "", Some("HEAD~2"), Some("HEAD"));
+    // No commit of the older one is not in the newer one, to go through.
+    let command = diff(dir.path(), "", Some("HEAD"), Some("HEAD~2"));
     assert_eq!(run(cx, command), opened(1));
     let w = window(cx);
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
@@ -2981,6 +2982,8 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
     let dir = repo();
     let d = dir.path();
     git(d, &["branch", "old", "HEAD~1"]);
+    git(d, &["checkout", "-q", "-b", "aside"]);
+    git(d, &["branch", "-f", "master", "HEAD~1"]);
     assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
     let w = window(cx);
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
@@ -3012,6 +3015,9 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
         .unwrap()
         .hash;
     assert!(titles.contains(&"old".to_owned()), "{titles:?}");
+    // The default branch is before the one committed to last.
+    let place = |name: &str| titles.iter().position(|title| title == name);
+    assert!(place("master") < place("aside"), "{titles:?}");
     assert!(titles.contains(&format!("{head} two")), "{titles:?}");
 
     // Choosing the branch diffs the work tree from where it and HEAD meet: the commit before.
@@ -3024,11 +3030,6 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
         })
     });
     vcx.run_until_parked();
-    let base = detente_core::git::Repo::discover(d)
-        .unwrap()
-        .commit("HEAD~1")
-        .unwrap()
-        .hash;
     let (summary, text) = vcx.update(|_, cx| {
         let ws = w.workspace.read(cx);
         let diff = ws.diff(ws.shown().unwrap()).unwrap().read(cx);
@@ -3037,7 +3038,7 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
             diff.diff.text.clone(),
         )
     });
-    assert_eq!(summary, format!("diff {base}..work tree"));
+    assert_eq!(summary, "diff old...work tree");
     assert_eq!(text, "one\ntwo\nTWO\nthree\nfour");
 }
 

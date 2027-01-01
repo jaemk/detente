@@ -1200,12 +1200,30 @@ impl DiffView {
         Ok(what)
     }
 
-    /// Reports `result`'s error in the header.
+    /// Says why what the user asked for was not done, `result`'s error. It leaves after a while,
+    /// unless something could not be done or it offers to sign in ([`Self::fail`]).
     pub(crate) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
-        if let Err(error) = result {
-            self.pr.sync_error = Some(error);
-            cx.notify();
-        }
+        let Err(error) = result else {
+            return;
+        };
+        let stays = error.contains("could not") || crate::sign_in::of_token(&error);
+        self.fail(error.clone(), cx);
+        self.pr.refusal_leaves = (!stays).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::NOTICE_LASTS).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.pr.sync_error.take_if(|said| *said == error);
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    /// Says that something failed, until the user takes it away or does something else.
+    pub(super) fn fail(&mut self, error: String, cx: &mut Context<Self>) {
+        self.pr.refusal_leaves = None;
+        self.pr.sync_error = Some(error);
+        cx.notify();
     }
 
     /// Says `what` was done in the header, for a while.

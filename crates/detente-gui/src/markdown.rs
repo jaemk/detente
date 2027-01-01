@@ -7,6 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::sync::OnceLock;
 
 use detente_core::github::{DETAILS, Details, fold_details, link_references, task_at};
+use gpui::component::highlighter::LanguageRegistry;
 use gpui::component::text::{
     MarkdownExtensions, MarkdownNode, TextView, TextViewStyle, markdown_ast,
 };
@@ -259,6 +260,20 @@ fn details(node: &MarkdownNode, _: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+/// Has each paragraph, item, and heading of a Markdown file's source colored by itself: read as
+/// one text, a backtick without its other took the rest of the file, and a long file had no time
+/// for any.
+pub(crate) fn color_by_paragraph() {
+    let registry = LanguageRegistry::singleton();
+    let together = "(#set! injection.combined)";
+    if let Some(mut markdown) = registry.language("markdown")
+        && markdown.injections.contains(together)
+    {
+        markdown.injections = markdown.injections.replace(together, "").into();
+        registry.register("markdown", &markdown);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::prelude::*;
@@ -271,6 +286,31 @@ mod tests {
             let text = super::text("text", "Text\n\n```\na\nb\nc\n```\n");
             div().child(div().debug_selector(|| "text".into()).child(text))
         }
+    }
+
+    #[gpui::test]
+    fn each_paragraph_of_a_source_is_colored_by_itself(cx: &mut TestAppContext) {
+        use gpui::component::ActiveTheme as _;
+        use gpui::component::highlighter::SyntaxHighlighter;
+
+        cx.update(crate::init);
+        let items = "- an item with `some` code\n".repeat(1500);
+        let text = format!("One ` alone.\n\nThen `first` here.\n\n{items}- and `last` too\n");
+        let mut highlighter = SyntaxHighlighter::new("markdown");
+        // With as long for a part as an editor gives it.
+        let took = std::time::Duration::from_secs(20);
+        assert!(highlighter.update(None, &ropey::Rope::from_str(&text), Some(took)));
+        cx.update(|cx| {
+            let color = |word: &str| {
+                let at = text.find(word).unwrap();
+                let range = at..at + word.len();
+                let styles = highlighter.styles(&range, &*cx.theme().highlight_theme);
+                styles.first().and_then(|(_, style)| style.color)
+            };
+            assert_eq!(color("Then"), color("alone"));
+            assert_ne!(color("first"), color("Then"));
+            assert_eq!(color("last"), color("first"));
+        });
     }
 
     #[gpui::test]

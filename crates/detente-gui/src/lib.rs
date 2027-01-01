@@ -486,7 +486,7 @@ actions!(
         /// Move the file or directory at the file tree's cursor, or the shown file, to the
         /// trash, once confirmed (WORKSP-18).
         TrashFile,
-        /// Read the shown pull request from GitHub again (REVIEW-1).
+        /// Read the shown pull request from GitHub again (REVIEW-1), or what another diff is of.
         RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
         /// its cursor is on in a code view, at its revision (REVIEW-8).
@@ -1537,6 +1537,17 @@ pub fn truncate(text: &str, chars: usize) -> String {
     }
 }
 
+/// `base..rev` for display, without `rev` to the work tree; `...` between them when `base` was
+/// given with it, as where `rev` left it.
+pub(crate) fn range(base: &str, rev: Option<&str>) -> String {
+    let (base, dots) = match base.strip_suffix("...") {
+        Some(fork) => (fork, "..."),
+        None => (base, ".."),
+    };
+    let rev = rev.map_or("work tree".into(), short_rev);
+    format!("{}{dots}{rev}", short_rev(base))
+}
+
 /// `rev` for display: a full commit id (40 or 64 hex digits) shortened to 7, keeping any
 /// suffix (`^`, `~2`); the tree with no files as `nothing`; a branch or a tag without the
 /// directory of its ref; any other revision as is.
@@ -1843,7 +1854,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Show Conversation", ShowConversation),
                 MenuItem::action("Show Threads", ShowThreads),
                 MenuItem::action("Only Threads Waiting for You", ToggleWaitingThreads),
-                MenuItem::action("Refresh Pull Request", RefreshPull),
+                MenuItem::action("Refresh", RefreshPull),
                 MenuItem::separator(),
                 MenuItem::action("Comment on Lines", NewComment),
                 MenuItem::action("Suggest a Change", SuggestChange),
@@ -1984,6 +1995,7 @@ pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";
 /// Initializes GPUI Kit and registers key bindings, the menus, and app-wide actions.
 pub fn init(cx: &mut App) {
     gpui::init(cx);
+    markdown::color_by_paragraph();
     busy::init(cx);
     cx.set_global(vim::Shared::default());
     // Notifications are sent under this name.

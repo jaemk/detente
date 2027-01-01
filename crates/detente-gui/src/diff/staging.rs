@@ -95,6 +95,8 @@ impl Discard {
 
 /// What a work tree diff knows of the index, and the commit being written.
 pub struct StagingState {
+    /// The branch a commit goes to, once read: none when a commit is checked out instead.
+    pub branch: Option<Option<String>>,
     /// How much of each changed file is staged.
     pub files: BTreeMap<PathBuf, Staged>,
     /// The submodules that changed.
@@ -169,6 +171,7 @@ impl StagingState {
         .detach();
         StagingState {
             files: BTreeMap::new(),
+            branch: None,
             submodules: BTreeMap::new(),
             listed: Vec::new(),
             unlisted: Vec::new(),
@@ -200,6 +203,7 @@ impl StagingState {
 pub(super) struct ReadStaging {
     /// [`StagingState::turn`] when it was asked for.
     turn: u64,
+    branch: Option<String>,
     files: Result<StagedAndSubmodules, String>,
     /// The shown file's staged lines, when they were read again.
     lines: Option<(LinesOf, Option<ChangedLines>)>,
@@ -245,6 +249,7 @@ pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
     let prepared = repo.prepared_message();
     ReadStaging {
         turn: *turn,
+        branch: repo.branch(),
         files,
         lines,
         template: (prepared.is_none())
@@ -336,6 +341,10 @@ impl DiffView {
         // Not an answer from before what is being done now, or was done last.
         if self.staging.working || read.turn != self.staging.turn {
             return false;
+        }
+        if self.staging.branch.as_ref() != Some(&read.branch) {
+            self.staging.branch = Some(read.branch);
+            cx.notify();
         }
         self.staging.in_progress = read.prepared.is_some();
         let prepared = read.prepared.or(read.template);
@@ -998,7 +1007,7 @@ impl DiffView {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| match read {
                 Ok(files) => this.show_files(files, window, cx),
-                Err(error) => this.report(Err(error.to_string()), cx),
+                Err(error) => this.fail(error.to_string(), cx),
             });
         })
         .detach();
@@ -1196,6 +1205,29 @@ impl DiffView {
             .collect()
     }
 
+    /// The branch a commit goes to, over the message.
+    fn commit_branch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let branch = self.staging.branch.as_ref()?;
+        let muted = cx.theme().muted_foreground;
+        let (said, tip) = match branch {
+            Some(name) => (name.clone(), format!("The commit goes to {name}")),
+            None => (
+                "on no branch".to_owned(),
+                "A commit is checked out, and no branch".to_owned(),
+            ),
+        };
+        let row = h_flex()
+            .id("commit-branch")
+            .debug_selector(|| "commit-branch".into())
+            .gap_1()
+            .text_xs()
+            .text_color(muted)
+            .child(Icon::from(IconName::GitBranch).xsmall())
+            .child(div().min_w_0().truncate().child(said))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+        Some(row.into_any_element())
+    }
+
     /// The commit message and its button, under the list of changed files.
     pub(super) fn commit_box(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
@@ -1271,6 +1303,7 @@ impl DiffView {
                     .text_color(red)
                     .child(crate::chrome::Said::new("commit-error", error))
             }))
+            .children(self.commit_branch(cx))
             .child(Textarea::new(&self.staging.message))
             .when(long > SUMMARY, |d| {
                 d.child(

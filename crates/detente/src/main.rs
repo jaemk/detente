@@ -1628,8 +1628,9 @@ fn revisions(
     if rev.is_some() {
         return Err("give either A..B or two revisions".into());
     }
+    // The app finds where B left A, and follows it.
     let from = match merged {
-        true => repo.merge_base(a, b).map_err(|e| e.to_string())?,
+        true => format!("{a}..."),
         false => a.to_owned(),
     };
     Ok((Some(from), Some(b.to_owned())))

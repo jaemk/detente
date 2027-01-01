@@ -195,6 +195,16 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("amends-pushed").is_some());
     write(vcx, &diff, "change all of it");
     assert!(unsent(vcx));
+    let branch = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_work_tree(window, cx)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("commit-branch").is_some());
+        vcx.update(|_, cx| diff.read(cx).staging.branch.clone().unwrap())
+    };
+    git(d, &["checkout", "-q", "--detach"]);
+    assert_eq!(branch(vcx), None);
+    git(d, &["checkout", "-q", "-b", "fix/it"]);
+    assert_eq!(branch(vcx).as_deref(), Some("fix/it"));
     let was = git(d, &["rev-parse", "--short=8", "HEAD"]);
     click(vcx, "commit");
     assert_eq!(git(d, &["log", "--format=%s"]), "change all of it\none\n");

@@ -12,9 +12,7 @@ use gpui::component::{ActiveTheme, Sizable, h_flex};
 use gpui::{AnyElement, ClipboardItem, Context, SharedString, Window, div, prelude::*, px};
 
 use super::range::has_body;
-use super::{
-    Compute, Computed, DiffView, compute_prepared, folds_unseen, local_viewed, read_hunks,
-};
+use super::{Compute, Computed, DiffView, compute_prepared, folds_unseen};
 
 /// A commit read to be shown in place of the one beside it.
 struct Beside {
@@ -100,9 +98,10 @@ impl Beside {
 }
 
 impl DiffView {
-    /// The commit shown, when it is not as part of a pull request.
-    pub(super) fn own_commit(&self) -> Option<&Commit> {
-        (self.commit.as_ref()).filter(|_| self.pull.is_none() && self.label.is_none())
+    /// The commit shown, when it is not as part of a pull request or a branch.
+    pub(crate) fn own_commit(&self) -> Option<&Commit> {
+        let part = self.pull.is_some() || self.pr.full_range.is_some();
+        (self.commit.as_ref()).filter(|_| !part && self.label.is_none())
     }
 
     /// What the diff compares: its base and revision. A commit is the same one however it was
@@ -161,12 +160,11 @@ impl DiffView {
     }
 
     fn show_beside(&mut self, beside: Beside, window: &mut Window, cx: &mut Context<Self>) {
-        self.viewed_marks = local_viewed::marks(self.repo.root(), &beside.base, cx);
-        self.read_marks = read_hunks::of_tree(self.repo.root(), &beside.base, cx);
         self.base = beside.base;
         self.rev = Some(beside.rev);
         self.scope = beside.scope;
         self.commit = beside.commit;
+        self.take_local_marks(cx);
         // Those of an agent are on the lines of the commit that was shown.
         self.marks.clear();
         self.ahead = None;
