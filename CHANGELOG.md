@@ -6,11 +6,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-31
+
 ### Changed
 
 - Buttons in the headers have a border, and those that belong together share one, so they are told apart from what the
   headers only say: a pull request's, a diff's, a commit's, a file's, an issue's, a run's, the commit graph's, and a
   conflict view's, and the filters of the lists.
+
+### Security
+
+- Update `zbus` to 5.19.3 and 6.12.0, which fix a deadlock in D-Bus calls (RUSTSEC-2026-0752). On Linux, detente
+  talks to the keychain, file dialogs, and notifications over D-Bus.
 
 ## [0.21.3] - 2026-12-30
 
